@@ -494,7 +494,9 @@ class DouYinBaseUploader(BaseVideoUploader):
         )
         editor_title = page.locator(
             '[contenteditable="true"][data-placeholder*="作品标题"], '
-            '[contenteditable="true"][data-placeholder*="视频标题"]'
+            '[contenteditable="true"][data-placeholder*="视频标题"], '
+            '[contenteditable="true"]:is([data-placeholder="标题"], [data-placeholder="请输入标题"], '
+            '[data-placeholder="填写标题"], [data-placeholder="添加标题"])'
         )
         title_input = (
             page.get_by_placeholder(title_name)
@@ -519,7 +521,11 @@ class DouYinBaseUploader(BaseVideoUploader):
             page.locator('div.zone-container[contenteditable="true"]')
             .or_(page.get_by_placeholder(description_name))
             .or_(page.get_by_role("textbox", name=description_name))
-            .or_(page.locator('[contenteditable="true"][data-placeholder*="作品描述"]'))
+            .or_(page.get_by_label(description_name))
+            .or_(page.locator(
+                '[contenteditable="true"]:is([data-placeholder*="作品描述"], '
+                '[data-placeholder*="视频简介"], [data-placeholder="请输入描述"], [data-placeholder="正文"])'
+            ))
             .and_(editable)
             .filter(visible=True)
             .first
@@ -970,7 +976,12 @@ class DouYinVideo(DouYinBaseUploader):
                 douyin_logger.warning(_msg("⚠️", f"上传服务 {host} 返回 HTTP {response.status}"))
 
     async def wait_for_video_upload(self, page: Page) -> None:
-        complete = page.locator('[class^="long-card"] div:has-text("重新上传")').filter(visible=True).first
+        complete = (
+            page.locator('[class^="long-card"] div:has-text("重新上传")')
+            .or_(page.get_by_text("视频上传成功", exact=True))
+            .or_(page.locator("div.progress-div").get_by_text("上传完成", exact=True))
+            .filter(visible=True).first
+        )
         failure = page.locator('div.progress-div > div:has-text("上传失败")').filter(visible=True).first
         retries = 0
         clock = asyncio.get_running_loop().time
@@ -1211,17 +1222,21 @@ class DouYinVideo(DouYinBaseUploader):
             )
         except PlaywrightTimeoutError as exc:
             raise RuntimeError("选中文件后 120 秒内未进入抖音发布页，未点击发布") from exc
-        douyin_logger.info(_msg("🥳", "已经进入抖音视频发布页面"))
+        douyin_logger.info(_msg("⏳", "已进入抖音视频发布地址，等待页面渲染和视频上传"))
+        try:
+            await page.locator("#root > *").first.wait_for(state="attached", timeout=30000)
+        except PlaywrightTimeoutError as exc:
+            fields = await _douyin_form_diagnostics(page)
+            raise RuntimeError(f"抖音发布页进入后 30 秒仍未渲染，未点击发布。页面输入控件：{fields}") from exc
 
-        await asyncio.sleep(1)
-        douyin_logger.info(_msg("✍️", "开始填标题、描述和话题"))
-        await self.fill_title_and_description(page, self.title, self.desc, self.tags)
-        douyin_logger.info(_msg("🏷️", f"一共贴了 {len(self.tags)} 个话题"))
-
-        douyin_logger.info(_msg("⏳", "正在等待抖音确认视频上传完成"))
+        douyin_logger.info(_msg("⏳", "发布页已渲染，正在等待抖音确认视频上传完成"))
         await self.wait_for_video_upload(page)
         page.remove_listener("requestfailed", self._log_upload_request_failure)
         page.remove_listener("response", self._log_upload_response)
+
+        douyin_logger.info(_msg("✍️", "开始填标题、描述和话题"))
+        await self.fill_title_and_description(page, self.title, self.desc, self.tags)
+        douyin_logger.info(_msg("🏷️", f"一共贴了 {len(self.tags)} 个话题"))
 
         if self.productLink and self.productTitle:
             douyin_logger.info(_msg("🛒", "正在设置商品链接"))

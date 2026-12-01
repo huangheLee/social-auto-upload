@@ -14,7 +14,7 @@ def test_douyin_title_accepts_editable_new_editor_and_ignores_readonly_placehold
                 for field in (
                     '<input id="title" placeholder="请输入视频标题（选填）">',
                     '<label for="title">作品标题</label><textarea id="title"></textarea>',
-                    '<div id="title" contenteditable="true" data-placeholder="填写作品标题"></div>',
+                    '<div id="title" contenteditable="true" data-placeholder="请输入标题"></div>',
                 ):
                     await page.set_content(
                         '<input placeholder="填写作品标题" value="只读" readonly>'
