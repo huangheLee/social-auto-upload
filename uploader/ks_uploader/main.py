@@ -219,7 +219,34 @@ async def _is_ks_login_page_gone(page: Page) -> bool:
             return True
         return not await login_form.is_visible()
     except Exception:
-        return True
+        return False
+
+
+async def _has_ks_upload_controls(page: Page, timeout: int = 10000) -> bool:
+    try:
+        await page.locator("button[class^='_upload-btn']").first.wait_for(state="visible", timeout=timeout)
+        return page.url.startswith(KUAISHOU_UPLOAD_URL)
+    except Exception:
+        return False
+
+
+async def _verify_ks_login_in_context(context, login_page: Page) -> bool:
+    if login_page.url.startswith(KUAISHOU_UPLOAD_URL):
+        return await _has_ks_upload_controls(login_page, timeout=5000)
+
+    probe = await context.new_page()
+    try:
+        await probe.goto(KUAISHOU_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
+        return await _has_ks_upload_controls(probe, timeout=5000)
+    except Exception:
+        return False
+    finally:
+        await probe.close()
+
+
+async def _ks_login_cookies(context):
+    cookies = await context.cookies([KUAISHOU_LOGIN_URL, KUAISHOU_UPLOAD_URL])
+    return {(cookie["domain"], cookie["path"], cookie["name"], cookie["value"]) for cookie in cookies}
 
 
 async def cookie_auth(account_file):
@@ -247,19 +274,14 @@ async def cookie_auth(account_file):
                 return False
 
             # 正向证明：上传按钮存在 = 真正已登录
-            try:
-                upload_btn = page.locator("button[class^='_upload-btn']")
-                await upload_btn.wait_for(state="visible", timeout=10000)
+            if await _has_ks_upload_controls(page):
                 kuaishou_logger.success(_msg("🥳", "cookie 有效"))
                 return True
-            except Exception:
-                # 兜底：旧版检测（"机构服务"元素出现在未登录介绍页）
-                if await _is_ks_cookie_invalid(page):
-                    kuaishou_logger.info(_msg("🥹", "cookie 已失效（机构服务页）"))
-                    return False
-                # 都没命中：保守判定为失效，避免假阳性
-                kuaishou_logger.warning(_msg("😵", "无法确认 cookie 有效性，按失效处理"))
+            if await _is_ks_cookie_invalid(page):
+                kuaishou_logger.info(_msg("🥹", "cookie 已失效（机构服务页）"))
                 return False
+            kuaishou_logger.warning(_msg("😵", "无法确认 cookie 有效性，按失效处理"))
+            return False
         except Exception as exc:
             kuaishou_logger.warning(_msg("😵", f"cookie 校验时出错，按失效处理: {exc}"))
             return False
@@ -313,26 +335,24 @@ async def get_ks_cookie(
             await page.goto(KUAISHOU_LOGIN_URL)
             kuaishou_logger.info(_msg("🧍", "请在浏览器里扫码登录快手，小人正在耐心等待"))
 
+            initial_cookies = await _ks_login_cookies(context)
             qrcode_info = await _save_ks_qrcode(page, account_file, qrcode_callback=qrcode_callback)
             qrcode_path = Path(qrcode_info["image_path"])
+            next_probe = 0
 
-            for _ in range(max_checks):
-                if page.url.startswith(KUAISHOU_UPLOAD_URL) or await _is_ks_login_page_gone(page):
-                    await context.storage_state(path=account_file)
-                    if await cookie_auth(account_file):
+            for attempt in range(max_checks):
+                if attempt >= next_probe:
+                    candidate = (page.url.startswith(KUAISHOU_UPLOAD_URL)
+                                 or await _is_ks_login_page_gone(page)
+                                 or await _ks_login_cookies(context) != initial_cookies)
+                    if candidate:
+                        kuaishou_logger.info(_msg("🔍", "快手登录状态有变化，正在验证创作者中心"))
+                        next_probe = attempt + 3
+                    if candidate and await _verify_ks_login_in_context(context, page):
+                        await context.storage_state(path=account_file)
                         kuaishou_logger.success(_msg("🥳", "快手扫码登录成功，小人开心收工"))
                         result = _build_login_result(True, "success", "快手扫码登录成功", account_file, qrcode_info, page.url)
-                    else:
-                        kuaishou_logger.error(_msg("😢", "快手扫码完成了，但 cookie 校验失败"))
-                        result = _build_login_result(
-                            False,
-                            "cookie_invalid",
-                            "快手扫码流程结束，但 cookie 校验失败",
-                            account_file,
-                            qrcode_info,
-                            page.url,
-                        )
-                    return result
+                        return result
 
                 if qrcode_info and await _is_ks_qrcode_expired(page):
                     kuaishou_logger.warning(_msg("😵", "二维码失效了，小人马上去刷新"))

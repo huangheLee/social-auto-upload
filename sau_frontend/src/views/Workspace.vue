@@ -109,7 +109,9 @@
           :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
           <span>{{ jobLabel(job) }}</span>
           <el-tag :type="job.state === 'failed' ? 'danger' : job.state === 'running' ? 'warning' : 'success'" size="small">
-            {{ { running: '运行中', finished: '命令完成', failed: '失败' }[job.state] }}
+            {{ job.state === 'finished' && job.action === 'login'
+              ? '登录成功'
+              : { running: '运行中', finished: '命令完成', failed: '失败' }[job.state] }}
           </el-tag>
         </button>
         <template v-if="selected">
