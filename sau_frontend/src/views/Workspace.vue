@@ -94,7 +94,8 @@
           <el-alert v-if="submitError" :title="submitError" type="error" show-icon :closable="false" />
           <el-button type="primary" native-type="submit" :loading="submitting"
             :disabled="running || !command || command.terminalOnly">{{ submitLabel }}</el-button>
-          <small v-if="running" class="hint busy">已有任务正在运行</small>
+          <small v-if="submissionStatus" class="hint busy" role="status">{{ submissionStatus }}</small>
+          <small v-else-if="running" class="hint busy">已有任务正在运行</small>
         </el-form>
       </section>
 
@@ -119,7 +120,7 @@
             <img :src="`${api}/jobs/${selected.id}/login-qrcode?v=${qrVersion}`" :alt="`${platformLabel(selected.platform)}登录二维码`" />
             <p>请使用{{ qrScanner(selected.platform) }}扫码。部分平台会自动刷新二维码；若二维码过期后没有更新，请重新发起登录。</p>
           </div>
-          <pre class="log" aria-label="任务日志">{{ cleanLog(currentLog) || '等待命令输出…' }}</pre>
+          <pre class="log" aria-label="任务日志">{{ cleanLog(currentLog) || '正在读取任务日志…' }}</pre>
           <a v-for="name in selected.artifacts" :key="name" class="artifact"
             :href="api + '/jobs/' + selected.id + '/files/' + name" download>
             {{ name === 'sau-rendered.html' ? '下载渲染后的 HTML' : name === 'article.zip' ? '下载 HTML 和配图' : '下载结果 JSON' }}
@@ -133,6 +134,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
+import axios from 'axios'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const catalog = ref([])
@@ -155,11 +157,13 @@ const files = ref({})
 const attachments = ref([])
 const loading = ref(true)
 const submitting = ref(false)
+const submissionStatus = ref('')
 const loadError = ref('')
 const submitError = ref('')
 const historyError = ref('')
 let timer
 let polling = false
+let jobsRevision = 0
 
 const labels = {
   account: '账号别名', file: '视频', title: '标题', desc: '简介', note: '正文',
@@ -292,14 +296,17 @@ async function refreshLog(id) {
 }
 
 watch(() => selected.value?.id, id => {
-  currentLog.value = ''
+  currentLog.value = selected.value?.log || ''
   qrVersion.value = ''
   refreshLog(id)
 })
 
 async function refresh() {
+  const revision = jobsRevision
   try {
-    jobs.value = await request('/jobs')
+    const updated = await request('/jobs')
+    if (revision !== jobsRevision) return
+    jobs.value = updated
     await refreshLog(selected.value?.id)
     historyError.value = ''
   } catch (error) {
@@ -370,12 +377,24 @@ async function submit() {
       )
       data.append('confirmed', '1')
     }
-    const job = await request('/jobs', { method: 'POST', body: data, headers: { 'X-SAU-Web': '1' } })
-    jobs.value = [job, ...jobs.value]
+    const hasFiles = Array.from(data.values()).some(value => value instanceof File)
+    submissionStatus.value = hasFiles ? '正在上传本地素材…' : '正在提交任务…'
+    const { data: job } = await axios.post(api + '/jobs', data, {
+      headers: { 'X-SAU-Web': '1' },
+      ...(hasFiles && { onUploadProgress: ({ progress }) => {
+        if (progress == null) return
+        submissionStatus.value = progress >= 1
+          ? '素材已传输，等待服务器接收任务…'
+          : `正在上传本地素材 ${Math.floor(progress * 100)}%`
+      } }),
+    })
+    jobsRevision++
+    jobs.value = [job, ...jobs.value.filter(item => item.id !== job.id)]
     selectedId.value = job.id
   } catch (error) {
-    if (error instanceof Error) submitError.value = error.message
+    if (error instanceof Error) submitError.value = error.response?.data?.error || error.message
   } finally {
+    submissionStatus.value = ''
     submitting.value = false
   }
 }

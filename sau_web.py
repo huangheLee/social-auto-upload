@@ -351,6 +351,8 @@ def run_job(job, argv):
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             encoding="utf-8", errors="replace", env=environment,
         ) as process:
+            with jobs_lock:
+                job["log"].append("CLI 已启动，正在初始化平台操作。\n")
             for line in process.stdout:
                 with jobs_lock:
                     job["log"].append(line[-4000:])
@@ -380,6 +382,8 @@ def run_job(job, argv):
     with jobs_lock:
         job["code"] = code
         job["state"] = "finished" if code == 0 else "failed"
+        if code != 0:
+            job["log"].append(f"CLI 已退出，退出码 {code}。\n")
     qr_path.unlink(missing_ok=True)
 
 
@@ -436,7 +440,7 @@ def job_collection():
         job_id = uuid4().hex
         job = {
             "platform": platform, "action": operation, "state": "running",
-            "code": None, "log": deque(maxlen=250), "temp": temp,
+            "code": None, "log": deque(["服务器已接收任务，正在启动 CLI。\n"], maxlen=250), "temp": temp,
             "attachments": [file.filename for file in request.files.getlist("attachments")],
         }
         jobs[job_id] = job

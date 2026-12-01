@@ -119,6 +119,7 @@ async def check_douyin_account(account_name: str) -> bool:
 
 async def upload_video(request: DouyinVideoUploadRequest) -> Path:
     account_file = resolve_account_file("douyin", request.account_name)
+    print("正在检查抖音登录状态，检查通过后开始上传视频。", flush=True)
     is_ready = await douyin_setup(str(account_file), handle=False)
     if not is_ready:
         raise RuntimeError(

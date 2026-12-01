@@ -58,6 +58,7 @@ class WebWorkspaceTests(unittest.TestCase):
             "attachments": (io.BytesIO(b"a"), "img/a.png"),
         })
         self.assertEqual(response.status_code, 202)
+        self.assertIn("服务器已接收任务", response.get_json()["log"])
         job_url = "/web/jobs/" + response.get_json()["id"]
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -66,6 +67,7 @@ class WebWorkspaceTests(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertEqual(job["state"], "finished", job["log"])
+        self.assertIn("CLI 已启动", job["log"])
         self.assertEqual(job["artifacts"], ["article.zip"])
         with self.client.get(job_url + "/files/article.zip") as download:
             with ZipFile(io.BytesIO(download.data)) as archive:
