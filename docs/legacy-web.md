@@ -30,7 +30,7 @@ docker compose logs -f web
 
 容器内由单个 Gunicorn worker 提供工作台和 API，并运行发布队列与账号定时检测。镜像包含 Chromium、FFmpeg 和文章渲染依赖，浏览器默认无头运行，需要扫码时在工作台任务中查看二维码。
 
-默认只绑定宿主机的 `127.0.0.1:5409`。已有 Nginx 时，把 HTTPS 站点的前端和 API 请求都转给该地址。若旧的宿主机后端正在占用 5409，先运行 `./start_backend.sh stop`，再启动容器。也可以在 `.env` 中设置 `SAU_WEB_PORT` 使用其他端口，并同步更新 Nginx。生产容器已内置构建后的前端。
+默认只绑定宿主机的 `127.0.0.1:5409`。已有 Nginx 时，把工作台的前端、登录和 API 请求都转给该地址。若旧的宿主机后端正在占用 5409，先运行 `./start_backend.sh stop`，再启动容器。也可以在 `.env` 中设置 `SAU_WEB_PORT` 使用其他端口，并同步更新 Nginx。生产容器已内置构建后的前端。
 
 ```nginx
 location / {
@@ -38,7 +38,6 @@ location / {
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header Authorization $http_authorization;
     client_max_body_size 21g;
     proxy_request_buffering off;
     proxy_read_timeout 300s;
@@ -72,13 +71,12 @@ ssh -N -L 5173:127.0.0.1:5173 用户名@服务器
 ## 域名访问验证
 
 Linux 直接启动时也可将 `.env.example` 复制为项目根目录的 `.env`，填写 `SAU_WEB_USERNAME` 和 `SAU_WEB_PASSWORD`。已有 `.env` 可直接沿用。进程环境变量优先，其次是 `.env`，最后是 `conf.py`。修改后重启后端。
-域名入口支持 HTTP 和 HTTPS，两种方式都会要求账号密码。同一套验证保护页面、API、视频预览和下载。
-配置 Nginx 反向代理时保留访问域名、HTTPS 协议和 Authorization 请求头：
+域名入口通过 `/sign-in` 页面登录，支持 HTTP 和 HTTPS。登录会话有效期为 12 小时，重启后端后需重新登录。页面、API、视频预览和下载共用同一会话。
+配置 Nginx 反向代理时保留访问域名、协议和 Cookie：
 
 ```nginx
 proxy_set_header Host $host;
 proxy_set_header X-Forwarded-Proto $scheme;
-proxy_set_header Authorization $http_authorization;
 ```
 
 公网 HTTP 入口可在 Nginx 重定向到 HTTPS。由 Nginx 统一提供站点时，将请求转给

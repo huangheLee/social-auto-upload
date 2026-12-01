@@ -9,8 +9,13 @@ const backendOrigin = 'http://127.0.0.1:5409'
 function webAccessGuard() {
   function protect(server) {
     server.middlewares.use((incoming, response, next) => {
+      const pathname = incoming.url?.split('?')[0]
+      if (pathname === '/sign-in' || pathname === '/sign-out') {
+        next()
+        return
+      }
       const headers = {}
-      for (const name of ['host', 'authorization', 'x-forwarded-proto']) {
+      for (const name of ['host', 'cookie', 'x-forwarded-proto', 'origin', 'sec-fetch-site']) {
         if (incoming.headers[name]) headers[name] = incoming.headers[name]
       }
       const check = httpRequest(backendOrigin + '/web/access', { headers }, upstream => {
@@ -19,8 +24,14 @@ function webAccessGuard() {
           next()
           return
         }
+        if (upstream.statusCode === 401 && pathname === '/') {
+          upstream.resume()
+          response.writeHead(302, { Location: '/sign-in', 'Cache-Control': 'no-store' })
+          response.end()
+          return
+        }
         response.statusCode = upstream.statusCode || 503
-        for (const name of ['www-authenticate', 'content-type', 'cache-control']) {
+        for (const name of ['content-type', 'cache-control']) {
           if (upstream.headers[name]) response.setHeader(name, upstream.headers[name])
         }
         upstream.pipe(response)
@@ -61,6 +72,10 @@ export default defineConfig({
     open: false,
     allowedHosts: [publicHost],
     proxy: {
+      '^/sign-(in|out)(?:\\?|$)': {
+        target: backendOrigin,
+        changeOrigin: false
+      },
       '/api': {
         target: backendOrigin,
         changeOrigin: false,

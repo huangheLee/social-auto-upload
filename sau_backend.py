@@ -1,14 +1,16 @@
 import asyncio
-from hmac import compare_digest
+from hmac import compare_digest, digest
 import ipaddress
 import os
+from secrets import token_bytes
 import sqlite3
 import threading
 import uuid
 from pathlib import Path
 from queue import Empty, Queue
 from dotenv import dotenv_values
-from flask import Flask, request, jsonify, Response, render_template, send_from_directory
+from flask import Flask, request, jsonify, Response, make_response, redirect, render_template, send_from_directory, url_for
+from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.utils import secure_filename
 import conf
 from conf import BASE_DIR
@@ -18,11 +20,34 @@ from sau_web import account_name, legacy_path, migrate_flat_cookies, start_accou
 
 app = Flask(__name__)
 PUBLIC_WEB_HOST = "video.zijing.org.cn"
+WEB_SESSION_COOKIE = "sau_workspace_session"
+WEB_SESSION_SECONDS = 12 * 60 * 60
+web_session_key = token_bytes(32)
+web_sessions = URLSafeTimedSerializer(web_session_key, salt="sau-workspace")
 
 app.register_blueprint(web)
 
 # Current CLI platforms support large videos. Legacy endpoints keep their previous limit.
 app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 ** 3
+
+
+def web_credentials():
+    return tuple(
+        os.environ.get(key, app.config.get(key, getattr(conf, key, "")))
+        for key in ("SAU_WEB_USERNAME", "SAU_WEB_PASSWORD")
+    )
+
+
+def session_stamp(username, password):
+    return digest(web_session_key, f"{username}\0{password}".encode(), "sha256").hex()
+
+
+def has_web_session(username, password):
+    try:
+        stamp = web_sessions.loads(request.cookies.get(WEB_SESSION_COOKIE, ""), max_age=WEB_SESSION_SECONDS)
+    except BadData:
+        return False
+    return isinstance(stamp, str) and compare_digest(stamp, session_stamp(username, password))
 
 
 @app.before_request
@@ -31,6 +56,7 @@ def protect_local_requests():
     origin = request.headers.get("Origin")
     allowed_origins = {
         f"http://{request.host}",
+        f"https://{request.host}",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         f"http://{PUBLIC_WEB_HOST}",
@@ -43,29 +69,67 @@ def protect_local_requests():
             or request.headers.get("Sec-Fetch-Site") == "cross-site"
             or (origin and origin not in allowed_origins)):
         return jsonify(error="仅支持本机访问"), 403
-    expected_user = os.environ.get("SAU_WEB_USERNAME", app.config.get("SAU_WEB_USERNAME", getattr(conf, "SAU_WEB_USERNAME", "")))
-    expected_password = os.environ.get("SAU_WEB_PASSWORD", app.config.get("SAU_WEB_PASSWORD", getattr(conf, "SAU_WEB_PASSWORD", "")))
+    expected_user, expected_password = web_credentials()
     if host == PUBLIC_WEB_HOST:
         if not expected_user or not expected_password:
             return jsonify(error="管理员尚未配置 Web 登录账号和密码"), 503
     if expected_user or expected_password:
         if not expected_user or not expected_password:
             return jsonify(error="Web 登录账号和密码必须同时配置"), 503
-        credentials = request.authorization
-        username_ok = compare_digest((credentials.username or "").encode(), expected_user.encode()) if credentials else False
-        password_ok = compare_digest((credentials.password or "").encode(), expected_password.encode()) if credentials else False
-        if not credentials or credentials.type != "basic" or not (username_ok and password_ok):
-            return jsonify(error="请登录工作台"), 401, {
-                "WWW-Authenticate": 'Basic realm="SAU Workspace", charset="UTF-8"',
-                "Cache-Control": "no-store",
-            }
+        if request.endpoint == "web_health" and peer.is_loopback and host in {"localhost", "127.0.0.1"}:
+            return None
+        if request.endpoint not in {"web_sign_in", "web_sign_out"} and not has_web_session(expected_user, expected_password):
+            if request.endpoint == "index":
+                return redirect(url_for("web_sign_in")), 302, {"Cache-Control": "no-store"}
+            return jsonify(error="请登录工作台"), 401, {"Cache-Control": "no-store"}
     if request.blueprint != "sau_web":
         request.max_content_length = 160 * 1024 * 1024
 
 
 @app.get("/web/access")
 def web_access():
+    username, password = web_credentials()
+    return "", 204, {"Cache-Control": "no-store", "X-SAU-Session": "active" if username and password else "disabled"}
+
+
+@app.get("/web/health")
+def web_health():
     return "", 204
+
+
+@app.route("/sign-in", methods=["GET", "POST"])
+def web_sign_in():
+    username, password = web_credentials()
+    if not username or has_web_session(username, password):
+        return redirect("/"), 303, {"Cache-Control": "no-store"}
+    error = None
+    if request.method == "POST":
+        request.max_content_length = 8 * 1024
+        username_ok = compare_digest(request.form.get("username", "").encode(), username.encode())
+        password_ok = compare_digest(request.form.get("password", "").encode(), password.encode())
+        if username_ok and password_ok:
+            response = redirect("/", 303)
+            response.set_cookie(
+                WEB_SESSION_COOKIE, web_sessions.dumps(session_stamp(username, password)),
+                max_age=WEB_SESSION_SECONDS, httponly=True, samesite="Lax",
+                secure=request.is_secure or request.headers.get("X-Forwarded-Proto") == "https",
+            )
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        error = "账号或密码错误，请重试。"
+    response = make_response(render_template("sign_in.html", error=error), 401 if error else 200)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+@app.post("/sign-out")
+def web_sign_out():
+    response = redirect(url_for("web_sign_in"), 303)
+    response.delete_cookie(WEB_SESSION_COOKIE, httponly=True, samesite="Lax",
+                           secure=request.is_secure or request.headers.get("X-Forwarded-Proto") == "https")
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.errorhandler(413)

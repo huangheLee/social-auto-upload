@@ -98,29 +98,38 @@ class WebWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.post("/web/jobs", data={"platform": "article", "action": "themes"}).status_code, 403)
 
     def test_local_reverse_proxy_can_forward_public_domain(self):
-        import base64
-
-        origin = "https://video.zijing.org.cn"
-        public = {"Host": "video.zijing.org.cn", "Origin": origin, "X-Forwarded-Proto": "https"}
-        auth = "Basic " + base64.b64encode(b"operator:test-password").decode()
+        host = "video.zijing.org.cn"
         with patch.dict(os.environ, {"SAU_WEB_USERNAME": "", "SAU_WEB_PASSWORD": ""}):
-            self.assertEqual(self.client.get("/", headers=public).status_code, 503)
+            self.assertEqual(self.client.get("/", headers={"Host": host}).status_code, 503)
+
         with patch.dict(os.environ, {"SAU_WEB_USERNAME": "operator", "SAU_WEB_PASSWORD": "test-password"}):
-            for path in ("/", "/web/catalog", "/web/jobs", "/getFile?filename=cover.png"):
-                unauthenticated = self.client.get(path, headers=public)
-                self.assertEqual(unauthenticated.status_code, 401)
-                self.assertIn("Basic", unauthenticated.headers["WWW-Authenticate"])
-            self.assertEqual(self.client.get(
-                "/web/catalog", headers={**public, "Authorization": "Basic d3Jvbmc6cGFzcw=="},
-            ).status_code, 401)
-            for host in ("video.zijing.org.cn", "127.0.0.1:5409"):
-                response = self.client.get("/web/catalog", headers={**public, "Host": host, "Authorization": auth})
-                self.assertEqual(response.status_code, 200)
-            http = {"Host": public["Host"], "Origin": "http://video.zijing.org.cn"}
-            self.assertEqual(self.client.get("/web/catalog", headers=http).status_code, 401)
-            self.assertEqual(self.client.get(
-                "/web/catalog", headers={**http, "Authorization": auth},
-            ).status_code, 200)
+            for scheme in ("http", "https"):
+                with self.subTest(scheme=scheme):
+                    public = {"Host": host, "Origin": f"{scheme}://{host}", "X-Forwarded-Proto": scheme}
+                    landing = self.client.get("/", headers=public)
+                    self.assertEqual((landing.status_code, landing.location), (302, "/sign-in"))
+                    page = self.client.get("/sign-in", headers=public)
+                    self.assertEqual(page.status_code, 200)
+                    self.assertIn('name="password"', page.get_data(as_text=True))
+                    for url in ("/web/catalog", "/web/jobs", "/getFile?filename=cover.png", "/assets/file.js"):
+                        anonymous = self.client.get(url, headers=public)
+                        self.assertEqual(anonymous.status_code, 401)
+                        self.assertNotIn("WWW-Authenticate", anonymous.headers)
+                    wrong = self.client.post("/sign-in", data={"username": "operator", "password": "wrong"}, headers=public)
+                    self.assertEqual(wrong.status_code, 401)
+                    self.assertIn("账号或密码错误", wrong.get_data(as_text=True))
+                    signed_in = self.client.post("/sign-in", data={"username": "operator", "password": "test-password"}, headers=public)
+                    self.assertEqual((signed_in.status_code, signed_in.location), (303, "/"))
+                    cookie = signed_in.headers["Set-Cookie"]
+                    self.assertIn("HttpOnly", cookie)
+                    self.assertIn("SameSite=Lax", cookie)
+                    self.assertEqual("Secure" in cookie, scheme == "https")
+                    self.assertEqual(self.client.get("/web/catalog", headers=public).status_code, 200)
+                    signed_out = self.client.post("/sign-out", headers=public)
+                    self.assertEqual((signed_out.status_code, signed_out.location), (303, "/sign-in"))
+                    self.assertEqual(self.client.get("/web/catalog", headers=public).status_code, 401)
+            self.assertEqual(self.client.get("/web/health").status_code, 204)
+            self.assertEqual(self.client.get("/web/health", headers={"Host": host}).status_code, 401)
         self.assertEqual(self.client.get(
             "/web/catalog", headers={"Host": "video.zijing.org.cn", "Origin": "https://example.com"},
         ).status_code, 403)

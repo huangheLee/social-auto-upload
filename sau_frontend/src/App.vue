@@ -38,7 +38,9 @@
               <el-icon class="toggle-sidebar" @click="toggleSidebar"><Fold /></el-icon>
             </div>
             <div class="header-right">
-              <!-- 账号信息已移除 -->
+              <form v-if="hasSession" action="/sign-out" method="post">
+                <el-button native-type="submit" text>退出登录</el-button>
+              </form>
             </div>
           </div>
         </el-header>
@@ -51,11 +53,26 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
 
 const route = useRoute()
+const hasSession = ref(false)
+
+onMounted(async () => {
+  const base = import.meta.env.VITE_API_BASE_URL || ''
+  try {
+    const response = await fetch(base + '/web/access', { cache: 'no-store' })
+    if (response.status === 401) {
+      window.location.replace('/sign-in')
+      return
+    }
+    hasSession.value = response.headers.get('X-SAU-Session') === 'active'
+  } catch {
+    // The workspace still loads when the status request is interrupted.
+  }
+})
 
 // 当前激活的菜单项
 const activeMenu = computed(() => {
