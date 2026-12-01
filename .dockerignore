@@ -16,3 +16,10 @@ utils/article_renderer/node_modules
 db/web_accounts.db*
 
 uploads
+
+.env
+.env.*
+**/__pycache__
+**/*.pyc
+*.egg-info
+db/database.db*
