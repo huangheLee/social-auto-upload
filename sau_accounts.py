@@ -52,3 +52,29 @@ def record_login(base, platform, alias, group_id):
                 ON CONFLICT(platform, alias) DO UPDATE SET
                     group_id=excluded.group_id, state='pending', checked_at=NULL
             """, (platform, alias, group_id or None))
+
+
+def group_folder_names(base, group_ids):
+    """Resolve group IDs to safe, human-readable directory names."""
+    with account_database(base) as connection:
+        names = {row["id"]: row["name"] for row in connection.execute("SELECT id, name FROM account_groups")}
+    names[0] = "未分组"
+    if any(type(group_id) is not int or group_id not in names for group_id in group_ids):
+        raise ValueError("账号分组不存在")
+    folders = []
+    for group_id in dict.fromkeys(group_ids):
+        name = names[group_id]
+        clean = "".join("_" if char in '/\\<>:"|?*' or ord(char) < 32 else char for char in name).strip(" .")
+        if not clean or clean != name or len(clean.encode("utf-8")) > 180:
+            clean = f"{clean[:40] or '分组'}~{group_id}"
+        folders.append(clean)
+    return list(dict.fromkeys(folders))
+
+
+def account_group_id(base, platform, alias):
+    if not alias:
+        return 0
+    with account_database(base) as connection:
+        row = connection.execute("SELECT group_id FROM accounts WHERE platform = ? AND alias = ?",
+                                 (platform, alias)).fetchone()
+    return (row["group_id"] or 0) if row else 0

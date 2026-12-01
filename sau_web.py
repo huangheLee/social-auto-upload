@@ -25,7 +25,7 @@ from flask import Blueprint, abort, jsonify, request, send_file
 
 from conf import BASE_DIR
 from sau_cli import build_parser
-from sau_accounts import CHECK_INTERVAL, account_database, record_check, record_login
+from sau_accounts import CHECK_INTERVAL, account_database, account_group_id, group_folder_names, record_check, record_login
 from sau_commands.arguments import existing_file_path
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 
@@ -311,11 +311,18 @@ def legacy_rows(query, parameters=()):
         return []
 
 
-def legacy_path(directory, filename):
-    if not filename or Path(filename).name != filename or "\\" in filename:
+def legacy_path(directory, filename, base=None):
+    if not filename or "\\" in filename:
         return None
-    path = Path(BASE_DIR) / directory / filename
-    return path if path.is_file() and not path.is_symlink() else None
+    relative = PurePosixPath(filename)
+    max_parts = 2 if directory == "videoFile" else 1
+    if relative.is_absolute() or ".." in relative.parts or not 1 <= len(relative.parts) <= max_parts:
+        return None
+    root = Path(BASE_DIR if base is None else base) / directory
+    path = root.joinpath(*relative.parts)
+    if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root.resolve()):
+        return path
+    return None
 
 
 @web.get("/legacy/materials")
@@ -369,6 +376,44 @@ def legacy_accounts(platform):
         except OSError:
             return jsonify(error="保存会话失败"), 500
     return jsonify(account=body["account"]), 201
+
+
+class GroupedUploadDirectory:
+    """Stage one copy of task media, with a hard link under each additional group."""
+
+    def __init__(self, base, group_ids):
+        self.roots = [base / "uploads" / name for name in group_folder_names(base, group_ids)]
+        self.roots[0].mkdir(parents=True, exist_ok=True)
+        self.directory = TemporaryDirectory(prefix="任务-", dir=self.roots[0])
+        self.name = self.directory.name
+        self.mirrors = []
+
+    def link_other_groups(self):
+        source = Path(self.name)
+        for root in self.roots[1:]:
+            target = root / source.name
+            target.mkdir(parents=True, exist_ok=False)
+            self.mirrors.append(target)
+            for item in source.rglob("*"):
+                destination = target / item.relative_to(source)
+                if item.is_dir():
+                    destination.mkdir(exist_ok=True)
+                elif item.is_file():
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    os.link(item, destination)
+
+    def cleanup_mirrors(self):
+        while self.mirrors:
+            target = self.mirrors[-1]
+            if target.exists():
+                rmtree(target)
+            self.mirrors.pop()
+
+    def cleanup(self):
+        try:
+            self.cleanup_mirrors()
+        finally:
+            self.directory.cleanup()
 
 
 def save_file(upload, directory, relative=False):
@@ -627,12 +672,18 @@ def job_collection():
             return jsonify(error="正在自动检查账号，请稍后提交"), 409
         if any(job["state"] == "running" for job in jobs.values()):
             return jsonify(error="已有任务运行中，完成后可提交下一项"), 409
-    temp = TemporaryDirectory(prefix="sau-web-")
+    temp = None
     try:
+        if request.files:
+            group = account_group_id(BASE_DIR, platform, request.form.get("account"))
+            temp = GroupedUploadDirectory(BASE_DIR, [group])
+        else:
+            temp = TemporaryDirectory(prefix="sau-web-")
         argv = command_args(platform, operation, platforms[platform].choices[operation], Path(temp.name))
         parser.parse_args(argv)
     except (ValueError, OSError) as exc:
-        temp.cleanup()
+        if temp is not None:
+            temp.cleanup()
         return jsonify(error=str(exc)), 400
 
     with jobs_lock:
@@ -782,6 +833,7 @@ def run_video_batch(job, commands):
             job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
                               f"{'命令完成' if code == 0 else f'失败（退出码 {code}）'}\n")
     try:
+        job["temp"].cleanup_mirrors()
         retain_artifacts(job, int(bool(failures)))
     except OSError as exc:
         with jobs_lock:
@@ -798,16 +850,19 @@ def submit_video_batch():
         abort(403)
     if request.form.get("confirmed") != "1":
         return jsonify(error="请确认发布范围"), 400
-    temp = TemporaryDirectory(prefix="sau-web-video-")
+    temp = None
     try:
         config = json.loads(request.form.get("config", ""))
-        if not isinstance(config, dict):
+        if not isinstance(config, dict) or not isinstance(config.get("groups"), list) or not config["groups"]:
             raise ValueError("批量发布配置无效")
+        temp = GroupedUploadDirectory(BASE_DIR, config["groups"])
         parser, commands = command_catalog()
         selected, video_path = video_batch_commands(parser, commands, config, Path(temp.name))
         duration = video_duration(config.get("duration"), video_path)
+        temp.link_other_groups()
     except (ValueError, OSError) as exc:
-        temp.cleanup()
+        if temp is not None:
+            temp.cleanup()
         return jsonify(error=str(exc)), 400
     with jobs_lock:
         if not make_job_history_space():

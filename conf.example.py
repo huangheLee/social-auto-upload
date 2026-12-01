@@ -12,3 +12,8 @@ YT_PROXY = None
 # Optional extra Chromium launch args, e.g. ["--no-proxy-server"] when the host
 # has a system proxy that patchright inherits but cannot reach. Default empty.
 BROWSER_LAUNCH_ARGS = []
+
+# Web login. Set both values in conf.py or export SAU_WEB_USERNAME and SAU_WEB_PASSWORD.
+# The public domain requires credentials and HTTPS. Local access can leave both empty.
+SAU_WEB_USERNAME = ""
+SAU_WEB_PASSWORD = ""

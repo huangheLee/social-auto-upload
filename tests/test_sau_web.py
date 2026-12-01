@@ -97,10 +97,27 @@ class WebWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.post("/web/jobs", data={"platform": "article", "action": "themes"}).status_code, 403)
 
     def test_local_reverse_proxy_can_forward_public_domain(self):
+        import base64
+
         origin = "https://video.zijing.org.cn"
-        for host in ("video.zijing.org.cn", "127.0.0.1:5409"):
-            response = self.client.get("/web/catalog", headers={"Host": host, "Origin": origin})
-            self.assertEqual(response.status_code, 200)
+        public = {"Host": "video.zijing.org.cn", "Origin": origin, "X-Forwarded-Proto": "https"}
+        auth = "Basic " + base64.b64encode(b"operator:test-password").decode()
+        with patch.dict(os.environ, {"SAU_WEB_USERNAME": "", "SAU_WEB_PASSWORD": ""}):
+            self.assertEqual(self.client.get("/", headers=public).status_code, 503)
+        with patch.dict(os.environ, {"SAU_WEB_USERNAME": "operator", "SAU_WEB_PASSWORD": "test-password"}):
+            for path in ("/", "/web/catalog", "/web/jobs", "/getFile?filename=cover.png"):
+                unauthenticated = self.client.get(path, headers=public)
+                self.assertEqual(unauthenticated.status_code, 401)
+                self.assertIn("Basic", unauthenticated.headers["WWW-Authenticate"])
+            self.assertEqual(self.client.get(
+                "/web/catalog", headers={**public, "Authorization": "Basic d3Jvbmc6cGFzcw=="},
+            ).status_code, 401)
+            for host in ("video.zijing.org.cn", "127.0.0.1:5409"):
+                response = self.client.get("/web/catalog", headers={**public, "Host": host, "Authorization": auth})
+                self.assertEqual(response.status_code, 200)
+            self.assertEqual(self.client.get(
+                "/web/catalog", headers={**public, "Authorization": auth, "X-Forwarded-Proto": "http"},
+            ).status_code, 403)
         self.assertEqual(self.client.get(
             "/web/catalog", headers={"Host": "video.zijing.org.cn", "Origin": "https://example.com"},
         ).status_code, 403)
@@ -354,3 +371,46 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(last["state"], "finished")
                 self.assertEqual(worker.call_count, 2)
                 self.assertIn("--title=下一条", worker.call_args.args[1])
+
+    def test_grouped_upload_uses_group_names_and_shared_disk_inode(self):
+        from sau_accounts import account_database
+        from sau_web import GroupedUploadDirectory
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            with account_database(base) as connection:
+                connection.executemany("INSERT INTO account_groups (name) VALUES (?)", [("运营组",), ("创作者组",)])
+            temp = GroupedUploadDirectory(base, [1, 2])
+            try:
+                first = Path(temp.name) / "video" / "clip.mp4"
+                first.parent.mkdir()
+                first.write_bytes(b"shared")
+                temp.link_other_groups()
+                second = base / "uploads" / "创作者组" / Path(temp.name).name / "video" / "clip.mp4"
+                self.assertEqual(first.parent.parent.parent.name, "运营组")
+                self.assertEqual(first.stat().st_ino, second.stat().st_ino)
+                self.assertEqual(second.read_bytes(), b"shared")
+            finally:
+                temp.cleanup()
+            self.assertFalse(first.exists())
+            self.assertFalse(second.exists())
+
+    def test_legacy_media_upload_defaults_to_ungrouped_and_can_select_group(self):
+        from sau_accounts import account_database
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            with account_database(base) as connection:
+                connection.execute("INSERT INTO account_groups (name) VALUES ('运营组')")
+            with patch("sau_backend.BASE_DIR", base):
+                for group_id, folder in ((None, "未分组"), ("1", "运营组")):
+                    data = {"file": (io.BytesIO(b"photo"), "cover.png")}
+                    if group_id is not None:
+                        data["group_id"] = group_id
+                    response = self.client.post("/upload", data=data)
+                    self.assertEqual(response.status_code, 200, response.get_json())
+                    relative = response.get_json()["data"]
+                    self.assertEqual(Path(relative).parent.name, folder)
+                    self.assertEqual((base / "videoFile" / relative).read_bytes(), b"photo")
+                    with self.client.get("/getFile", query_string={"filename": relative}) as retrieved:
+                        self.assertEqual(retrieved.data, b"photo")

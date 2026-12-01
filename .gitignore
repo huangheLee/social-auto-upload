@@ -201,3 +201,5 @@ videoFile
 /logs/frontend.pid
 
 /db/web_accounts.db*
+
+/uploads/

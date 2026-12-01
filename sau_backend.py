@@ -1,4 +1,5 @@
 import asyncio
+from hmac import compare_digest
 import ipaddress
 import os
 import sqlite3
@@ -8,8 +9,10 @@ from pathlib import Path
 from queue import Empty, Queue
 from flask import Flask, request, jsonify, Response, render_template, send_from_directory
 from werkzeug.utils import secure_filename
+import conf
 from conf import BASE_DIR
-from sau_web import account_name, start_account_scheduler, web
+from sau_accounts import group_folder_names
+from sau_web import account_name, legacy_path, start_account_scheduler, web
 
 app = Flask(__name__)
 PUBLIC_WEB_HOST = "video.zijing.org.cn"
@@ -38,8 +41,31 @@ def protect_local_requests():
             or request.headers.get("Sec-Fetch-Site") == "cross-site"
             or (origin and origin not in allowed_origins)):
         return jsonify(error="仅支持本机访问"), 403
+    expected_user = os.environ.get("SAU_WEB_USERNAME", getattr(conf, "SAU_WEB_USERNAME", ""))
+    expected_password = os.environ.get("SAU_WEB_PASSWORD", getattr(conf, "SAU_WEB_PASSWORD", ""))
+    if host == PUBLIC_WEB_HOST:
+        if not expected_user or not expected_password:
+            return jsonify(error="管理员尚未配置 Web 登录账号和密码"), 503
+        if not request.is_secure and request.headers.get("X-Forwarded-Proto") != "https":
+            return jsonify(error="请使用 HTTPS 打开工作台"), 403
+    if expected_user or expected_password:
+        if not expected_user or not expected_password:
+            return jsonify(error="Web 登录账号和密码必须同时配置"), 503
+        credentials = request.authorization
+        username_ok = compare_digest((credentials.username or "").encode(), expected_user.encode()) if credentials else False
+        password_ok = compare_digest((credentials.password or "").encode(), expected_password.encode()) if credentials else False
+        if not credentials or credentials.type != "basic" or not (username_ok and password_ok):
+            return jsonify(error="请登录工作台"), 401, {
+                "WWW-Authenticate": 'Basic realm="SAU Workspace", charset="UTF-8"',
+                "Cache-Control": "no-store",
+            }
     if request.blueprint != "sau_web":
         request.max_content_length = 160 * 1024 * 1024
+
+
+@app.get("/web/access")
+def web_access():
+    return "", 204
 
 
 @app.errorhandler(413)
@@ -77,6 +103,13 @@ def index():  # put application's code here
         return "请先在 sau_frontend 运行 npm install 和 npm run build", 503
     return send_from_directory(directory, "index.html")
 
+def grouped_material_name(filename):
+    raw_group = request.form.get("group_id")
+    group_id = int(raw_group) if raw_group is not None else 0
+    group, = group_folder_names(BASE_DIR, [group_id])
+    return (Path(group) / filename).as_posix()
+
+
 @app.route('/upload', methods=['POST'])
 def upload_file():
     if 'file' not in request.files:
@@ -99,10 +132,13 @@ def upload_file():
         safe_name = secure_filename(file.filename)
         if not safe_name:
             return jsonify({"code": 400, "data": None, "msg": "Invalid filename"}), 400
-        filepath = Path(BASE_DIR / "videoFile" / f"{uuid_v1}_{safe_name}")
+        relative_name = grouped_material_name(f"{uuid_v1}_{safe_name}")
+        filepath = Path(BASE_DIR / "videoFile" / relative_name)
         filepath.parent.mkdir(parents=True, exist_ok=True)
         file.save(filepath)
-        return jsonify({"code":200,"msg": "File uploaded successfully", "data": f"{uuid_v1}_{safe_name}"}), 200
+        return jsonify({"code":200,"msg": "File uploaded successfully", "data": relative_name}), 200
+    except ValueError as e:
+        return jsonify(code=400, msg=str(e), data=None), 400
     except Exception as e:
         return jsonify({"code":500,"msg": str(e),"data":None}), 500
 
@@ -115,14 +151,12 @@ def get_file():
         return jsonify({"code": 400, "msg": "filename is required", "data": None}), 400
 
     # 防止路径穿越攻击
-    if '..' in filename or filename.startswith('/'):
+    if '..' in filename.split('/') or filename.startswith('/'):
         return jsonify({"code": 400, "msg": "Invalid filename", "data": None}), 400
 
-    # 拼接完整路径
-    file_path = str(Path(BASE_DIR / "videoFile"))
-
-    # 返回文件
-    return send_from_directory(file_path,filename)
+    if legacy_path("videoFile", filename, BASE_DIR) is None:
+        return jsonify(code=404, msg="File not found", data=None), 404
+    return send_from_directory(Path(BASE_DIR) / "videoFile", filename)
 
 
 @app.route('/uploadSave', methods=['POST'])
@@ -157,8 +191,8 @@ def upload_save():
         print(f"UUID v1: {uuid_v1}")
 
         # 构造文件名和路径
-        final_filename = f"{uuid_v1}_{filename}"
-        filepath = Path(BASE_DIR / "videoFile" / f"{uuid_v1}_{filename}")
+        final_filename = grouped_material_name(f"{uuid_v1}_{filename}")
+        filepath = Path(BASE_DIR / "videoFile" / final_filename)
 
         # 保存文件
         filepath.parent.mkdir(parents=True, exist_ok=True)
@@ -182,6 +216,8 @@ def upload_save():
             }
         }), 200
 
+    except ValueError as e:
+        return jsonify(code=400, msg=str(e), data=None), 400
     except Exception as e:
         print(f"Upload failed: {e}")
         return jsonify({
@@ -208,7 +244,7 @@ def get_all_files():
                 row_dict = dict(row)
                 # 从 file_path 中提取 UUID (文件名的第一部分，下划线前)
                 if row_dict.get('file_path'):
-                    file_path_parts = row_dict['file_path'].split('_', 1)  # 只分割第一个下划线
+                    file_path_parts = Path(row_dict['file_path']).name.split('_', 1)  # 只分割第一个下划线
                     if len(file_path_parts) > 0:
                         row_dict['uuid'] = file_path_parts[0]  # UUID 部分
                     else:
@@ -325,8 +361,8 @@ def delete_file():
             record = dict(record)
 
             # 获取文件路径并删除实际文件
-            file_path = Path(BASE_DIR / "videoFile" / record['file_path'])
-            if file_path.exists():
+            file_path = legacy_path("videoFile", record['file_path'], BASE_DIR)
+            if file_path:
                 try:
                     file_path.unlink()  # 删除文件
                     print(f"✅ 实际文件已删除: {file_path}")

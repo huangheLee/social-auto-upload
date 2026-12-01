@@ -41,11 +41,27 @@ ssh -N -L 5173:127.0.0.1:5173 用户名@服务器
 需要清理卡住的自动化浏览器时，先运行 `./stop_browsers.sh --dry-run` 查看进程，再运行
 `./stop_browsers.sh`。它会停止服务器上的 Playwright / Patchright 浏览器，正在使用这些浏览器的任务也会中断。如果进程仍处于 `D` 状态，脚本会列出剩余 PID。
 
+## 域名访问验证
+
+在服务器的 `conf.py` 中填写 `SAU_WEB_USERNAME` 和 `SAU_WEB_PASSWORD`，或通过后端进程的环境变量设置。
+域名入口要求 HTTPS，浏览器会弹出账号密码窗口。同一套验证保护页面、API、视频预览和下载。
+配置 Nginx 反向代理时保留访问域名、HTTPS 协议和 Authorization 请求头：
+
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header Authorization $http_authorization;
+```
+
+公网 HTTP 入口可在 Nginx 重定向到 HTTPS。由 Nginx 统一提供站点时，将请求转给
+Flask 或 Vite，使页面和 API 都经过验证。
+
 ## 账号维护与发布
 
 - 「账号维护」中可创建分组、移动账号、手动检查或选择分组后登录。登录成功会保存新会话并安排复查。服务运行期间，每个会话按最近检查时间每隔 30 分钟检查一次；后台串行运行，前台任务执行时暂停发起新的自动检查。
 - 「发布视频」和「发布图文」分别显示对应平台操作，图文入口也包含文章发布。视频页可多选平台和账号分组，按匹配的账号串行处理同一份素材，并为每个账号显示结果。已有任务执行时，新任务会排在队尾。排队中的任务可以取消。任务记录显示标题和时长，排队和执行中可预览视频。图文页按分组选择单个账号。
-- 分组与检查记录保存在 `db/web_accounts.db`，会话继续保存在 `cookies/`。需要保留 Docker 中的分组数据时，额外挂载 `/app/db`。
+- 分组与检查记录保存在 `db/web_accounts.db`，会话继续保存在 `cookies/`。
+- 工作台上传的任务素材放在 `uploads/<分组名>/任务-*/`，未分组用 `未分组`。多组选中时使用硬链接共享素材；任务完成或取消后清理临时素材。旧素材上传接口可传 `group_id`，文件保存在 `videoFile/<分组名>/`。需要保留 Docker 中的分组数据时，额外挂载 `/app/db`。
 
 ## 使用
 

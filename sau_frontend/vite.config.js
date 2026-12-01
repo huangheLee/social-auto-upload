@@ -1,13 +1,47 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
+import { request as httpRequest } from 'node:http'
 
 const publicHost = 'video.zijing.org.cn'
 const backendOrigin = 'http://127.0.0.1:5409'
 
+function webAccessGuard() {
+  function protect(server) {
+    server.middlewares.use((incoming, response, next) => {
+      const headers = {}
+      for (const name of ['host', 'authorization', 'x-forwarded-proto']) {
+        if (incoming.headers[name]) headers[name] = incoming.headers[name]
+      }
+      const check = httpRequest(backendOrigin + '/web/access', { headers }, upstream => {
+        if (upstream.statusCode === 204) {
+          upstream.resume()
+          next()
+          return
+        }
+        response.statusCode = upstream.statusCode || 503
+        for (const name of ['www-authenticate', 'content-type', 'cache-control']) {
+          if (upstream.headers[name]) response.setHeader(name, upstream.headers[name])
+        }
+        upstream.pipe(response)
+      })
+      check.setTimeout(5000, () => check.destroy())
+      check.on('error', () => {
+        if (!response.headersSent) {
+          response.statusCode = 503
+          response.end('Web 登录服务暂不可用')
+        }
+      })
+      check.end()
+    })
+  }
+
+  return { name: 'sau-web-access', configureServer: protect, configurePreviewServer: protect }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [webAccessGuard(), vue()],
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),
@@ -27,12 +61,11 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: backendOrigin,
-        changeOrigin: true,
+        changeOrigin: false,
         configure(proxy) {
           proxy.on('proxyReq', (proxyReq, request) => {
-            const { host, origin } = request.headers
-            if (host === publicHost && (origin === `https://${publicHost}` || origin === `http://${publicHost}`)) {
-              proxyReq.setHeader('Origin', backendOrigin)
+            if (request.headers.host?.split(':')[0] !== publicHost) {
+              proxyReq.setHeader('Host', new URL(backendOrigin).host)
             }
           })
         },
