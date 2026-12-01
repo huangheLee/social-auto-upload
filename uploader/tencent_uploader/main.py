@@ -8,6 +8,7 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
+from tempfile import mkstemp
 from urllib.parse import urljoin, urlsplit
 
 from patchright.async_api import Page
@@ -435,12 +436,14 @@ async def tencent_cookie_gen(
     account_file = _resolve_account_file(account_file)
     Path(account_file).parent.mkdir(parents=True, exist_ok=True)
 
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=headless))
-        context = await browser.new_context()
+    playwright = await async_playwright().start()
+    browser = None
+    try:
         qrcode_path = None
         result = _build_login_result(False, "failed", "视频号登录失败", account_file)
         try:
+            browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=headless))
+            context = await browser.new_context()
             page = await context.new_page()
             failed_hosts = set()
 
@@ -475,7 +478,8 @@ async def tencent_cookie_gen(
                 max_checks=max_checks,
             )
             if result["success"]:
-                await context.storage_state(path=account_file)
+                tencent_logger.info("正在保存视频号登录会话，最多等待 20 秒")
+                await _save_tencent_login_state(context, Path(account_file))
                 tencent_logger.success(_msg("✅", "视频号登录会话已保存"))
             return result
         except Exception as exc:
@@ -495,8 +499,32 @@ async def tencent_cookie_gen(
                 tencent_logger.info(_msg("🧹", f"临时二维码文件已清理: {qrcode_path}"))
             if not result["success"]:
                 tencent_logger.error(_msg("😢", f"登录失败: {result['message']}"))
-            await context.close()
-            await browser.close()
+    finally:
+        if browser is not None:
+            tencent_logger.info("正在关闭视频号登录浏览器")
+            await _close_tencent_login_resource(browser.close(), "关闭 Chromium")
+        await _close_tencent_login_resource(playwright.stop(), "停止浏览器驱动")
+        tencent_logger.info("视频号登录流程已结束")
+
+
+async def _save_tencent_login_state(context, target: Path):
+    fd, name = mkstemp(prefix=".tencent-session-", dir=target.parent)
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        await asyncio.wait_for(context.storage_state(path=temporary), timeout=20)
+        temporary.replace(target)
+    except TENCENT_LOGIN_TIMEOUTS as exc:
+        raise RuntimeError("视频号网页已登录，但保存会话超过 20 秒") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+async def _close_tencent_login_resource(operation, label):
+    try:
+        await asyncio.wait_for(operation, timeout=5)
+    except Exception as exc:
+        tencent_logger.warning(f"视频号{label}未完成（{type(exc).__name__}）")
 
 
 async def tencent_setup(

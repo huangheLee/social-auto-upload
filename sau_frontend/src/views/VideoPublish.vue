@@ -14,14 +14,19 @@
         <div class="target-fields">
           <label for="video-platforms">发布平台</label>
           <label for="video-groups">账号分组</label>
-          <el-select id="video-platforms" v-model="platforms" multiple filterable clearable placeholder="选择一个或多个平台">
-            <el-option v-for="item in options" :key="item.key" :label="item.label" :value="item.key" />
+          <el-select id="video-platforms" v-model="platforms" multiple filterable clearable
+            :disabled="!availablePlatforms.length" placeholder="选择一个或多个平台">
+            <el-option v-for="item in availablePlatforms" :key="item.key" :label="item.label" :value="item.key" />
           </el-select>
-          <el-select id="video-groups" v-model="groupIds" multiple filterable clearable placeholder="选择一个或多个分组">
-            <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
+          <el-select id="video-groups" v-model="groupIds" multiple filterable clearable
+            :disabled="!availableGroups.length" placeholder="选择一个或多个分组">
+            <el-option v-for="group in availableGroups" :key="group.id" :label="group.name" :value="group.id" />
           </el-select>
         </div>
-        <div v-if="platforms.length && groupIds.length" class="target-summary">
+        <p v-if="!loading && !loadError && !availablePlatforms.length" class="target-summary">
+          暂无可发布视频的账号，请先在账号维护中添加。
+        </p>
+        <div v-else-if="platforms.length && groupIds.length" class="target-summary">
           <details v-if="targets.length">
             <summary>{{ targets.length }} 个发布账号</summary>
             <ul class="target-list">
@@ -132,7 +137,7 @@
         <span v-if="progress" role="status">{{ progress }}</span>
         <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
         <span v-else>{{ targets.length ? `将处理 ${targets.length} 个账号` : '请先选择平台和账号分组' }}</span>
-        <el-button type="primary" size="large" native-type="submit" :loading="submitting" :disabled="submitting">
+        <el-button type="primary" size="large" native-type="submit" :loading="submitting" :disabled="submitting || !availablePlatforms.length">
           {{ busy ? '加入队列' : '批量发布' }}
         </el-button>
       </div>
@@ -225,6 +230,20 @@ const fieldLabels = {
   prepare_only: '仅准备', show_options: '查看平台选项', upload_timeout: '上传等待时间（秒）',
   proxy: '代理地址', headless: '浏览器模式', debug: '调试模式',
 }
+const availablePlatforms = computed(() => options.value.filter(item => accounts.value.some(row => row.platform === item.key)))
+const availableGroups = computed(() => {
+  const keys = platforms.value.length ? platforms.value : availablePlatforms.value.map(item => item.key)
+  const occupied = new Set(accounts.value.filter(row => keys.includes(row.platform)).map(row => row.group_id))
+  return groups.value.filter(group => occupied.has(group.id))
+})
+watch(availablePlatforms, available => {
+  const selected = platforms.value.filter(key => available.some(item => item.key === key))
+  if (selected.length !== platforms.value.length) platforms.value = selected
+})
+watch(availableGroups, available => {
+  const selected = groupIds.value.filter(id => available.some(group => group.id === id))
+  if (selected.length !== groupIds.value.length) groupIds.value = selected
+})
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const missingPlatforms = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
 const platformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({

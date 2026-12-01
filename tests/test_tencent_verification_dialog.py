@@ -128,3 +128,26 @@ def test_login_can_finish_after_initial_cookie_read_times_out():
             assert result["success"]
 
     asyncio.run(scenario())
+
+
+def test_login_preserves_existing_cookie_when_saving_times_out():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import AsyncMock, Mock
+
+    from uploader.tencent_uploader import main as tencent
+
+    async def scenario():
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "session.json"
+            target.write_text("existing session", encoding="utf-8")
+            context = Mock(storage_state=AsyncMock(side_effect=asyncio.TimeoutError))
+            try:
+                await tencent._save_tencent_login_state(context, target)
+            except RuntimeError as exc:
+                assert "保存会话超过 20 秒" in str(exc)
+            else:
+                raise AssertionError("会话保存超时应返回明确错误")
+            assert target.read_text(encoding="utf-8") == "existing session"
+            assert list(target.parent.iterdir()) == [target]
+
+    asyncio.run(scenario())

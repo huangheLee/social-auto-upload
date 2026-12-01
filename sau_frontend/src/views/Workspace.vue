@@ -48,16 +48,15 @@
     <div v-loading="loading" class="workspace-grid" :class="{ 'account-history': mode === 'accounts' }">
       <component :is="mode === 'accounts' ? ElDialog : 'section'" v-bind="formContainer">
         <h2 v-if="mode !== 'accounts'" id="command-heading">新任务</h2>
+        <el-alert v-if="mode === 'note' && maintenanceError" :title="maintenanceError" type="error" :closable="false" show-icon />
+        <p v-if="mode === 'note' && !loading && !loadError && !maintenanceError && !eligiblePlatforms.length" class="hint">
+          暂无可发布图文的账号，请先在<router-link to="/accounts">账号维护</router-link>中添加。
+        </p>
         <el-form v-if="operations.length" label-position="top" @submit.prevent="submit">
           <div class="selectors">
             <el-form-item label="平台">
               <el-select v-model="platform" filterable aria-label="平台">
                 <el-option v-for="item in eligiblePlatforms" :key="item.key" :value="item.key" :label="item.label" />
-              </el-select>
-            </el-form-item>
-            <el-form-item v-if="mode !== 'accounts'" label="操作">
-              <el-select v-model="operation" aria-label="操作">
-                <el-option v-for="item in operations" :key="item.key" :value="item.key" :label="item.label" />
               </el-select>
             </el-form-item>
           </div>
@@ -81,7 +80,7 @@
                 <template v-if="field.key === 'account'">
                   <div class="account-pickers">
                     <el-select v-model="accountGroup" :disabled="!!editingAccount" aria-label="账号分组">
-                      <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
+                      <el-option v-for="group in formGroups" :key="group.id" :value="group.id" :label="group.name" />
                     </el-select>
                     <el-select v-model="values.account" id="field-account" filterable :disabled="!!editingAccount" :allow-create="operation === 'login'"
                       :default-first-option="operation === 'login'"
@@ -217,7 +216,6 @@ const directConnection = ref(false)
 const legacyPlatforms = ['xiaohongshu', 'tencent', 'douyin', 'kuaishou']
 const jobs = ref([])
 const platform = ref('douyin')
-const operation = ref(actionKeys[0])
 const selectedId = ref('')
 const currentLog = ref('')
 const qrVersion = ref('')
@@ -254,9 +252,13 @@ const labels = {
 }
 
 const eligiblePlatforms = computed(() => catalog.value
-  .filter(item => item.actions.some(action => actionKeys.includes(action.key))))
+  .filter(item => item.actions.some(action => actionKeys.includes(action.key)))
+  .filter(item => mode === 'accounts' || maintenance.value.accounts.some(row => row.platform === item.key)))
 const operations = computed(() => (eligiblePlatforms.value.find(item => item.key === platform.value)?.actions || [])
   .filter(action => actionKeys.includes(action.key)))
+const formGroups = computed(() => mode === 'accounts' ? groups.value : groups.value.filter(group =>
+  maintenance.value.accounts.some(row => row.platform === platform.value && row.group_id === group.id)))
+const operation = computed(() => operations.value[0]?.key || '')
 const visibleJobs = computed(() => jobs.value.filter(job => actionKeys.includes(job.action)))
 const command = computed(() => operations.value.find(item => item.key === operation.value))
 const visibleFields = computed(() => command.value?.fields.filter(field => field.kind !== 'output') || [])
@@ -316,10 +318,17 @@ watch(eligiblePlatforms, available => {
 })
 
 watch(platform, () => {
-  operation.value = operations.value[0]?.key || ''
   values.value.account = ''
 })
 watch(accountGroup, () => { values.value.account = '' })
+watch(formGroups, available => {
+  if (mode === 'note' && !available.some(group => group.id === accountGroup.value)) {
+    accountGroup.value = available[0]?.id
+  }
+})
+watch(accounts, available => {
+  if (mode === 'note' && !available.includes(values.value.account)) values.value.account = ''
+})
 
 watch([platform, catalog], async ([key], _previous, onCleanup) => {
   oldAccounts.value = []
