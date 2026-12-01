@@ -29,6 +29,8 @@ function webAccessGuard() {
       check.on('error', () => {
         if (!response.headersSent) {
           response.statusCode = 503
+          response.setHeader('Content-Type', 'text/plain; charset=utf-8')
+          response.setHeader('Cache-Control', 'no-store')
           response.end('Web 登录服务暂不可用')
         }
       })
