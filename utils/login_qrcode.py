@@ -23,8 +23,11 @@ def web_login_qrcode_options() -> dict:
     target = Path(output)
 
     def publish_qrcode(payload):
+        image_path = payload.get("image_path")
+        if not image_path:
+            return
         temporary = target.with_suffix(".tmp")
-        copyfile(payload["image_path"], temporary)
+        copyfile(image_path, temporary)
         temporary.replace(target)
 
     return {"qrcode_callback": publish_qrcode}

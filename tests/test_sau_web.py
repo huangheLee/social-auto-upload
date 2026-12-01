@@ -17,9 +17,8 @@ except ModuleNotFoundError:
 
 if Flask is not None:
     from sau_backend import app
-    from sau_commands.douyin import login_douyin_account
-    from sau_commands.kuaishou import login_kuaishou_account
-    from sau_commands.tencent import login_tencent_account
+    from sau_cli import dispatch
+    from sau_web import QR_LOGIN_PLATFORMS
     from utils.login_qrcode import WEB_LOGIN_QR_ENV
     from sau_web import command_args, command_catalog, jobs, login_qrcode_path
 
@@ -110,7 +109,7 @@ class WebWorkspaceTests(unittest.TestCase):
         ).status_code, 403)
 
     def test_platform_login_publishes_and_refreshes_job_qr(self):
-        async def simulate_login(platform, login, setup_name):
+        async def simulate_login(platform, setup_name):
             temp = TemporaryDirectory()
             with temp as directory:
                 job = {"temp": temp, "state": "running",
@@ -131,19 +130,23 @@ class WebWorkspaceTests(unittest.TestCase):
                             self.assertEqual(response.mimetype, "image/png" if index == 1 else "image/jpeg")
                             self.assertEqual(response.headers["Cache-Control"], "no-store")
                     self.assertNotEqual(*versions)
-                    return {"success": True}
+                    return {"success": True, "account_file": "test.json"}
 
                 with patch.dict(jobs, {"test-login-qr": job}), patch.dict(
                     os.environ, {WEB_LOGIN_QR_ENV: str(target)},
                 ), patch(f"sau_commands.{platform}.{setup_name}", side_effect=setup):
-                    await login("test")
+                    parser, _ = command_catalog()
+                    args = parser.parse_args([platform, "login", "--account", "test", "--headless"])
+                    self.assertEqual(await dispatch(args), 0)
                     job["state"] = "finished"
                     self.assertEqual(self.client.get(url + "/login-qrcode").status_code, 404)
 
-        for platform, login, setup_name in (
-            ("kuaishou", login_kuaishou_account, "ks_setup"),
-            ("douyin", login_douyin_account, "douyin_setup"),
-            ("tencent", login_tencent_account, "tencent_setup"),
-        ):
+        setups = {
+            "alipay": "alipay_setup", "baijiahao": "baijiahao_setup", "douyin": "douyin_setup",
+            "hupu": "hupu_setup", "kuaishou": "ks_setup", "tencent": "tencent_setup",
+            "weibo": "weibo_setup", "xiaohongshu": "xiaohongshu_setup",
+        }
+        self.assertEqual(set(setups), QR_LOGIN_PLATFORMS)
+        for platform, setup_name in setups.items():
             with self.subTest(platform=platform):
-                asyncio.run(simulate_login(platform, login, setup_name))
+                asyncio.run(simulate_login(platform, setup_name))

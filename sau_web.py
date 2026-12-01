@@ -36,7 +36,9 @@ PLATFORM_NAMES = {
     "instagram": "Instagram", "youtube": "YouTube", "baijiahao": "百家号",
     "dayu": "大鱼号", "xueqiu": "雪球", "zhihu": "知乎", "wechat": "微信公众号",
 }
-QR_LOGIN_PLATFORMS = {"douyin", "kuaishou", "tencent"}
+QR_LOGIN_PLATFORMS = {
+    "douyin", "kuaishou", "tencent", "xiaohongshu", "alipay", "weibo", "hupu", "baijiahao",
+}
 ACTION_NAMES = {
     "login": "登录 / 更新会话", "check": "检查登录状态", "upload-video": "发布视频",
     "upload-note": "发布图文", "upload-article": "发布文章", "verify": "核验作品",

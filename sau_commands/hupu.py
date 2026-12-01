@@ -11,6 +11,8 @@ from sau_commands.arguments import (
     resolve_account_file,
 )
 
+from utils.login_qrcode import web_login_qrcode_options
+
 
 def register(platform_parsers):
     """声明本平台命令、参数及合法选项。"""
@@ -83,7 +85,9 @@ async def upload_hupu_video(request: HupuVideoUploadRequest) -> Path:
 async def run(args):
     """执行本平台命令；发布结果由平台实现核验。"""
     if args.action == "login":
-        result = await login_hupu_account(args.account, headless=args.headless)
+        result = await login_hupu_account(
+            args.account, headless=args.headless, **web_login_qrcode_options(),
+        )
         if not result["success"]:
             raise RuntimeError(result["message"])
         print(f"Hupu login flow completed: {result['account_file']}")

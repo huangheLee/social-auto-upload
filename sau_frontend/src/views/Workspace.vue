@@ -29,7 +29,7 @@
           <el-alert v-else-if="command?.webQrLogin" type="info" :closable="false" show-icon
             :title="`启动登录后，在任务记录中使用${qrScanner(platform)}扫码。已有有效会话时会直接完成。`" />
           <el-alert v-else-if="operation === 'login'" type="info" :closable="false" show-icon
-            title="在后端所在电脑打开的浏览器中完成登录或扫码，再回这里查看结果。" />
+            title="这个平台需要在后端电脑的图形浏览器里完成登录。无桌面的服务器可使用已有会话。" />
           <el-alert v-if="publishAction && ['douyin', 'kuaishou'].includes(platform)"
             type="warning" :closable="false" show-icon title="此操作会提交发布。填写定时时间时会提交定时发布。" />
 
@@ -117,7 +117,7 @@
         <template v-if="selected">
           <div v-if="selected.state === 'running' && qrVersion" class="login-qr">
             <img :src="`${api}/jobs/${selected.id}/login-qrcode?v=${qrVersion}`" :alt="`${platformLabel(selected.platform)}登录二维码`" />
-            <p>请使用{{ qrScanner(selected.platform) }}扫码。二维码过期后会自动刷新。</p>
+            <p>请使用{{ qrScanner(selected.platform) }}扫码。部分平台会自动刷新二维码；若二维码过期后没有更新，请重新发起登录。</p>
           </div>
           <pre class="log" aria-label="任务日志">{{ cleanLog(currentLog) || '等待命令输出…' }}</pre>
           <a v-for="name in selected.artifacts" :key="name" class="artifact"
@@ -211,7 +211,8 @@ function platformLabel(key) {
 }
 
 function qrScanner(platform) {
-  return platform === 'tencent' ? '微信' : `${platformLabel(platform)} App`
+  const apps = { tencent: '微信', alipay: '支付宝', baijiahao: '百度 App', hupu: 'QQ 手机版' }
+  return apps[platform] || `${platformLabel(platform)} App`
 }
 
 function jobLabel(job) {
@@ -266,7 +267,7 @@ watch(command, (next, previous) => {
     previous?.fields.some(field => field.key === 'account') ? values.value.account : ''
   values.value = Object.fromEntries(next?.fields.map(field => [
     field.key, field.kind === 'browser'
-      ? ((operation.value === 'login' && !next.webQrLogin) || field.default === false ? 'headed' : 'headless')
+      ? (operation.value === 'login' ? (next.webQrLogin ? 'headless' : 'headed') : (field.default === false ? 'headed' : 'headless'))
       : field.default ?? '',
   ]) || [])
   if (alias) values.value.account = alias

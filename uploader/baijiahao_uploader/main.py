@@ -106,15 +106,11 @@ async def _grab_qr(page: Page, account_file: str) -> dict:
 
 
 async def _is_login_completed(page: Page) -> bool:
-    """判断百度登录是否完成：URL 离开 login 页 或 出现 BDUSS cookie。"""
-    if "login" in page.url.lower():
-        # 还在登录页，检查 cookies
-        cookies = await page.context.cookies()
-        if any(c.get("name") in ("BDUSS", "STOKEN") for c in cookies):
-            return True
-        return False
-    # 跳走了说明登录成功
-    return True
+    """Confirm a Baidu session or arrival at the authenticated workspace."""
+    if page.url.startswith("https://baijiahao.baidu.com/builder/rc/"):
+        return True
+    cookies = await page.context.cookies([BAIJIAHAO_HOME_URL])
+    return any(cookie.get("name") in {"BDUSS", "STOKEN"} and cookie.get("value") for cookie in cookies)
 
 
 async def baijiahao_cookie_gen(account_file, qrcode_callback=None, poll_interval: int = 3, max_checks: int = 120, headless: bool = LOCAL_CHROME_HEADLESS):
