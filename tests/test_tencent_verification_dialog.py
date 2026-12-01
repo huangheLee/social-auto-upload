@@ -43,53 +43,48 @@ def test_wait_for_realtime_verification_saves_qr_and_resumes(tmp_path: Path):
     asyncio.run(scenario())
 
 
-def test_login_verifies_creator_center_when_qr_tab_stays_open():
+def test_login_verifies_session_changes_in_the_original_tab():
     from unittest.mock import AsyncMock, Mock, patch
 
     from uploader.tencent_uploader import main as tencent
 
     async def scenario():
         page = Mock(url=tencent.TENCENT_LOGIN_URL)
-        probe = AsyncMock()
-        probe.url = tencent.TENCENT_HOME_URL + "/?from=login"
-        probe.is_closed = Mock(return_value=False)
-        probe.goto.return_value = None
-        marker = Mock(wait_for=AsyncMock(), is_visible=AsyncMock(side_effect=[False, True]))
-        probe.get_by_role = Mock(return_value=Mock(first=marker))
-        page.context = Mock(new_page=AsyncMock(return_value=probe))
+        cookies = AsyncMock(side_effect=[set(), {"changed"}, {"changed"}])
+        verify = AsyncMock(return_value=True)
         with (
-            patch.object(tencent, "_is_tencent_qrcode_scanned", AsyncMock(return_value=True)),
-            patch.object(tencent, "_tencent_login_cookies", AsyncMock(return_value=set())),
+            patch.object(tencent, "time", Mock(monotonic=Mock(side_effect=[0, 0, 6]))),
+            patch.object(tencent, "_is_tencent_qrcode_scanned", AsyncMock(return_value=False)),
+            patch.object(tencent, "_tencent_login_cookies", cookies),
             patch.object(tencent, "_is_tencent_qrcode_expired", AsyncMock(return_value=False)),
+            patch.object(tencent, "_verify_tencent_creator_page", verify),
         ):
-            result = await tencent._wait_for_tencent_login(page, "session.json", None, max_checks=1)
-
+            result = await tencent._wait_for_tencent_login(page, "session.json", None, poll_interval=0, max_checks=2)
         assert result["success"]
-        assert page.url == tencent.TENCENT_LOGIN_URL
-        probe.goto.assert_awaited_once_with(tencent.TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=12000)
-        marker.wait_for.assert_awaited_once_with(state="visible", timeout=8000)
-        probe.close.assert_awaited_once()
+        verify.assert_awaited_once_with(page)
+        page.context.new_page.assert_not_called()
 
     asyncio.run(scenario())
 
 
-def test_login_checks_home_even_when_scan_and_cookie_changes_are_not_detected():
+def test_login_keeps_existing_qr_while_waiting_for_browser_authorization():
     from unittest.mock import AsyncMock, Mock, patch
 
     from uploader.tencent_uploader import main as tencent
 
     async def scenario():
         page = Mock(url=tencent.TENCENT_LOGIN_URL)
-        verify = AsyncMock(return_value=True)
+        verify = AsyncMock()
         with (
-            patch.object(tencent, "time", Mock(monotonic=Mock(side_effect=[0, 12]))),
-            patch.object(tencent, "_is_tencent_login_completed", AsyncMock(return_value=False)),
-            patch.object(tencent, "_is_tencent_qrcode_scanned", AsyncMock(return_value=False)),
+            patch.object(tencent, "_is_tencent_qrcode_scanned", AsyncMock(return_value=True)),
             patch.object(tencent, "_tencent_login_cookies", AsyncMock(return_value=set())),
-            patch.object(tencent, "_verify_tencent_login_in_context", verify),
+            patch.object(tencent, "_is_tencent_qrcode_expired", AsyncMock(return_value=False)),
+            patch.object(tencent, "_verify_tencent_creator_page", verify),
         ):
-            result = await tencent._wait_for_tencent_login(page, "session.json", None, max_checks=1)
-        assert result["success"]
-        verify.assert_awaited_once_with(page)
+            result = await tencent._wait_for_tencent_login(page, "session.json", None, poll_interval=0, max_checks=2)
+        assert result["status"] == "timeout"
+        verify.assert_not_awaited()
+        page.goto.assert_not_called()
+        page.context.new_page.assert_not_called()
 
     asyncio.run(scenario())

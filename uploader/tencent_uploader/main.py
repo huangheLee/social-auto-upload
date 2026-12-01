@@ -269,22 +269,6 @@ async def _verify_tencent_creator_page(page: Page) -> bool:
         return False
 
 
-async def _verify_tencent_login_in_context(page: Page) -> bool:
-    probe = None
-    try:
-        probe = await asyncio.wait_for(page.context.new_page(), timeout=5)
-        return await _verify_tencent_creator_page(probe)
-    except Exception as exc:
-        tencent_logger.warning(f"无法打开视频号会话验证页（{type(exc).__name__}）")
-        return False
-    finally:
-        if probe is not None and not probe.is_closed():
-            try:
-                await asyncio.wait_for(probe.close(), timeout=3)
-            except Exception as exc:
-                tencent_logger.warning(f"关闭视频号会话验证页失败（{type(exc).__name__}）")
-
-
 async def _tencent_login_cookies(page: Page):
     cookies = await page.context.cookies([TENCENT_UPLOAD_URL])
     return {(cookie["domain"], cookie["path"], cookie["name"], cookie["value"]) for cookie in cookies}
@@ -375,32 +359,44 @@ async def _wait_for_tencent_login(
 ) -> dict:
     qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info else None
     scanned_logged = False
-    initial_cookies = await _tencent_login_cookies(page)
-    next_probe = time.monotonic() + 12
+    initial_cookies = await asyncio.wait_for(_tencent_login_cookies(page), timeout=8)
+    verify_after = None
     for _ in range(max_checks):
-        if await _is_tencent_login_completed(page):
-            tencent_logger.info(_msg("🥳", f"扫码成功，已经跳转到登录后页面: {page.url}"))
+        if await asyncio.wait_for(_is_tencent_login_completed(page), timeout=8):
+            tencent_logger.success("已确认视频号创作者页面登录成功")
             return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
 
-        just_scanned = not scanned_logged and await _is_tencent_qrcode_scanned(page)
-        if just_scanned:
-            tencent_logger.info(_msg("📱", "已经扫码啦，还差手机端确认一下"))
+        if not scanned_logged and await asyncio.wait_for(_is_tencent_qrcode_scanned(page), timeout=8):
+            tencent_logger.info("检测到微信扫码，正在等网页接收授权结果")
             scanned_logged = True
 
-        current_cookies = await _tencent_login_cookies(page)
-        if just_scanned or current_cookies != initial_cookies or time.monotonic() >= next_probe:
-            tencent_logger.info(_msg("🔍", "正在验证视频号创作者首页的登录状态"))
-            if await _verify_tencent_login_in_context(page):
-                tencent_logger.success(_msg("🥳", "已确认视频号创作者中心登录成功"))
+        current_cookies = await asyncio.wait_for(_tencent_login_cookies(page), timeout=8)
+        if current_cookies != initial_cookies and verify_after is None:
+            # 让扫码页先处理授权回跳，再用同一个标签页验证。
+            verify_after = time.monotonic() + 6
+        if verify_after is not None and time.monotonic() >= verify_after:
+            tencent_logger.info("检测到浏览器会话变化，正在使用原标签页验证视频号")
+            if await _verify_tencent_creator_page(page):
+                tencent_logger.success("已确认视频号创作者中心登录成功")
                 return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
-            tencent_logger.info(_msg("⏳", "服务器尚未验证到视频号网页会话，将自动重试"))
-            initial_cookies = current_cookies
-            next_probe = time.monotonic() + 15
+            tencent_logger.warning("网页会话验证未通过，正在返回登录页并获取新的二维码")
+            await asyncio.wait_for(
+                page.goto(TENCENT_LOGIN_URL, wait_until="domcontentloaded", timeout=12000),
+                timeout=15,
+            )
+            qrcode_info = await _save_tencent_qrcode(
+                page, account_file, previous_qrcode_path=qrcode_path, qrcode_callback=qrcode_callback,
+            )
+            qrcode_path = Path(qrcode_info["image_path"])
+            scanned_logged = False
+            verify_after = None
+            initial_cookies = await asyncio.wait_for(_tencent_login_cookies(page), timeout=8)
 
         if await _is_tencent_qrcode_expired(page):
             tencent_logger.warning(_msg("😵", "二维码失效了，马上去刷新"))
             await _refresh_tencent_qrcode(page)
             scanned_logged = False
+            verify_after = None
             await asyncio.sleep(1)
             try:
                 qrcode_info = await _save_tencent_qrcode(
@@ -412,10 +408,11 @@ async def _wait_for_tencent_login(
                 qrcode_path = Path(qrcode_info["image_path"])
             except Exception as exc:
                 tencent_logger.warning(_msg("⚠️", f"刷新后未能重新提取二维码({exc})，请直接在浏览器窗口中扫码"))
+            initial_cookies = await asyncio.wait_for(_tencent_login_cookies(page), timeout=8)
 
         await asyncio.sleep(poll_interval)
 
-    return _build_login_result(False, "timeout", "等待视频号扫码登录超时", account_file, qrcode_info, page.url)
+    return _build_login_result(False, "timeout", "等待视频号网页会话超时。若手机已确认，服务器浏览器仍未收到可验证的授权结果", account_file, qrcode_info, page.url)
 
 
 async def tencent_cookie_gen(
