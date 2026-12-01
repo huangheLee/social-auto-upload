@@ -102,6 +102,7 @@ def upload_file():
         if not safe_name:
             return jsonify({"code": 400, "data": None, "msg": "Invalid filename"}), 400
         filepath = Path(BASE_DIR / "videoFile" / f"{uuid_v1}_{safe_name}")
+        filepath.parent.mkdir(parents=True, exist_ok=True)
         file.save(filepath)
         return jsonify({"code":200,"msg": "File uploaded successfully", "data": f"{uuid_v1}_{safe_name}"}), 200
     except Exception as e:
@@ -162,6 +163,7 @@ def upload_save():
         filepath = Path(BASE_DIR / "videoFile" / f"{uuid_v1}_{filename}")
 
         # 保存文件
+        filepath.parent.mkdir(parents=True, exist_ok=True)
         file.save(filepath)
 
         with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
