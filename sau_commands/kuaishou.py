@@ -2,7 +2,9 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
+import os
 from pathlib import Path
+from shutil import copyfile
 from uploader.ks_uploader.main import (
     KUAISHOU_PUBLISH_STRATEGY_IMMEDIATE,
     KUAISHOU_PUBLISH_STRATEGY_SCHEDULED,
@@ -20,6 +22,8 @@ from sau_commands.arguments import (
     resolve_account_file,
     schedule_value,
 )
+
+WEB_LOGIN_QR_ENV = "SAU_WEB_KUAISHOU_QR_PATH"
 
 
 def register(platform_parsers):
@@ -85,7 +89,21 @@ class KuaishouNoteUploadRequest:
 
 async def login_kuaishou_account(account_name: str, headless: bool = True) -> dict:
     account_file = resolve_account_file("kuaishou", account_name)
-    return await ks_setup(str(account_file), handle=True, return_detail=True, headless=headless)
+    output = os.getenv(WEB_LOGIN_QR_ENV)
+    if not output:
+        return await ks_setup(str(account_file), handle=True, return_detail=True, headless=headless)
+
+    target = Path(output)
+
+    def publish_qrcode(payload):
+        temporary = target.with_suffix(".tmp")
+        copyfile(payload["image_path"], temporary)
+        temporary.replace(target)
+
+    return await ks_setup(
+        str(account_file), handle=True, return_detail=True, headless=headless,
+        qrcode_callback=publish_qrcode,
+    )
 
 
 async def check_kuaishou_account(account_name: str) -> bool:

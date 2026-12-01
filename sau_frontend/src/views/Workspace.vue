@@ -26,6 +26,8 @@
           <p v-if="command?.help" class="hint">{{ command.help }}</p>
           <el-alert v-if="command?.terminalOnly" type="info" :closable="false" show-icon
             title="哔哩哔哩登录需要本机终端。请运行 sau bilibili login --account 账号别名，完成后回到工作台。" />
+          <el-alert v-else-if="operation === 'login' && platform === 'kuaishou'" type="info" :closable="false" show-icon
+            title="启动登录后，在任务记录中使用快手 App 扫码。已有有效会话时会直接完成。" />
           <el-alert v-else-if="operation === 'login'" type="info" :closable="false" show-icon
             title="在后端所在电脑打开的浏览器中完成登录或扫码，再回这里查看结果。" />
           <el-alert v-if="publishAction && ['douyin', 'kuaishou'].includes(platform)"
@@ -111,6 +113,10 @@
           </el-tag>
         </button>
         <template v-if="selected">
+          <div v-if="selected.state === 'running' && qrVersion" class="login-qr">
+            <img :src="`${api}/jobs/${selected.id}/login-qrcode?v=${qrVersion}`" alt="快手登录二维码" />
+            <p>请使用快手 App 扫码。二维码过期后会自动刷新。</p>
+          </div>
           <pre class="log" aria-label="任务日志">{{ cleanLog(currentLog) || '等待命令输出…' }}</pre>
           <a v-for="name in selected.artifacts" :key="name" class="artifact"
             :href="api + '/jobs/' + selected.id + '/files/' + name" download>
@@ -141,6 +147,7 @@ const platform = ref('douyin')
 const operation = ref('upload-video')
 const selectedId = ref('')
 const currentLog = ref('')
+const qrVersion = ref('')
 const values = ref({})
 const files = ref({})
 const attachments = ref([])
@@ -249,7 +256,7 @@ watch(command, (next, previous) => {
     previous?.fields.some(field => field.key === 'account') ? values.value.account : ''
   values.value = Object.fromEntries(next?.fields.map(field => [
     field.key, field.kind === 'browser'
-      ? (operation.value === 'login' || field.default === false ? 'headed' : 'headless')
+      ? ((operation.value === 'login' && platform.value !== 'kuaishou') || field.default === false ? 'headed' : 'headless')
       : field.default ?? '',
   ]) || [])
   if (alias) values.value.account = alias
@@ -264,7 +271,10 @@ async function refreshLog(id) {
   if (!id) return
   try {
     const detail = await request('/jobs/' + id)
-    if (selected.value?.id === id) currentLog.value = detail.log
+    if (selected.value?.id === id) {
+      currentLog.value = detail.log
+      qrVersion.value = detail.qr_version || ''
+    }
   } catch (error) {
     if (selected.value?.id === id) currentLog.value = error.message
   }
@@ -272,6 +282,7 @@ async function refreshLog(id) {
 
 watch(() => selected.value?.id, id => {
   currentLog.value = ''
+  qrVersion.value = ''
   refreshLog(id)
 })
 
@@ -411,6 +422,9 @@ input[type='file'], input[type='datetime-local'] { max-width: 100%; font: inheri
 .job[aria-pressed='true'] { border-color: #409eff; background: #f2f8ff; }
 .log { margin: 16px 0 0; padding: 14px; max-height: 420px; overflow: auto; background: #162332; color: #f2f6fa; border-radius: 8px; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .artifact { display: inline-block; margin: 12px 12px 0 0; color: #175eae; }
+.login-qr { margin-top: 16px; text-align: center; }
+.login-qr img { width: 200px; max-width: 100%; height: auto; image-rendering: pixelated; }
+.login-qr p { margin: 6px 0; color: #5d697a; }
 @media (max-width: 1060px) { .workspace-grid { grid-template-columns: 1fr; } }
 @media (max-width: 570px) { .selectors { grid-template-columns: 1fr; } .panel { padding: 14px; } }
 </style>

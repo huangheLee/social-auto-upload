@@ -22,6 +22,7 @@ from flask import Blueprint, abort, jsonify, request, send_file
 from conf import BASE_DIR
 from sau_cli import build_parser
 from sau_commands.arguments import existing_file_path
+from sau_commands.kuaishou import WEB_LOGIN_QR_ENV
 
 web = Blueprint("sau_web", __name__, url_prefix="/web")
 ROOT = Path(__file__).resolve().parent
@@ -330,12 +331,21 @@ def retain_artifacts(job, code):
             rmtree(entry)
 
 
+def login_qrcode_path(job):
+    return Path(job["temp"].name) / "login-qrcode.png"
+
+
 def run_job(job, argv):
+    environment = os.environ.copy()
+    environment.pop(WEB_LOGIN_QR_ENV, None)
+    qr_path = login_qrcode_path(job)
+    if (job["platform"], job["action"]) == ("kuaishou", "login"):
+        environment[WEB_LOGIN_QR_ENV] = str(qr_path)
     try:
         with subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            encoding="utf-8", errors="replace",
+            encoding="utf-8", errors="replace", env=environment,
         ) as process:
             for line in process.stdout:
                 with jobs_lock:
@@ -366,6 +376,7 @@ def run_job(job, argv):
     with jobs_lock:
         job["code"] = code
         job["state"] = "finished" if code == 0 else "failed"
+    qr_path.unlink(missing_ok=True)
 
 
 def snapshot(job_id, job, include_log=True):
@@ -381,6 +392,9 @@ def snapshot(job_id, job, include_log=True):
     }
     if include_log:
         response["log"] = "".join(job["log"])
+        qr_path = login_qrcode_path(job)
+        if job["state"] == "running" and qr_path.is_file():
+            response["qr_version"] = str(qr_path.stat().st_mtime_ns)
     return response
 
 
@@ -432,6 +446,18 @@ def job_details(job_id):
         if job_id not in jobs:
             abort(404)
         return jsonify(snapshot(job_id, jobs[job_id]))
+
+
+@web.get("/jobs/<job_id>/login-qrcode")
+def login_qrcode(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job["state"] != "running":
+            abort(404)
+        path = login_qrcode_path(job)
+        if not path.is_file():
+            abort(404)
+        return send_file(path, mimetype="image/png", conditional=False)
 
 
 @web.get("/jobs/<job_id>/files/<name>")

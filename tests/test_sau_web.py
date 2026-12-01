@@ -1,4 +1,7 @@
+import asyncio
+from collections import deque
 import io
+import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -14,7 +17,8 @@ except ModuleNotFoundError:
 
 if Flask is not None:
     from sau_backend import app
-    from sau_web import command_args, command_catalog
+    from sau_commands.kuaishou import WEB_LOGIN_QR_ENV, login_kuaishou_account
+    from sau_web import command_args, command_catalog, jobs, login_qrcode_path
 
 
 @unittest.skipUnless(Flask, "requires the web extra")
@@ -96,7 +100,40 @@ class WebWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.get(
             "/web/catalog", headers={"Host": "video.zijing.org.cn", "Origin": "https://example.com"},
         ).status_code, 403)
+
         self.assertEqual(self.client.get(
             "/web/catalog", headers={"Host": "video.zijing.org.cn"},
             environ_overrides={"REMOTE_ADDR": "203.0.113.5"},
         ).status_code, 403)
+
+    def test_kuaishou_login_publishes_and_refreshes_job_qr(self):
+        async def simulate_login():
+            temp = TemporaryDirectory()
+            with temp as directory:
+                job = {"temp": temp, "state": "running",
+                       "platform": "kuaishou", "action": "login", "code": None, "log": deque()}
+                source = Path(directory) / "source.png"
+                target = login_qrcode_path(job)
+                url = "/web/jobs/test-kuaishou-qr"
+
+                async def setup(*_args, qrcode_callback, **_kwargs):
+                    versions = []
+                    for index, image in enumerate((b"first image", b"refreshed image"), 1):
+                        source.write_bytes(image)
+                        qrcode_callback({"image_path": source})
+                        os.utime(target, (index, index))
+                        versions.append(self.client.get(url).get_json()["qr_version"])
+                        with self.client.get(url + "/login-qrcode") as response:
+                            self.assertEqual(response.data, image)
+                            self.assertEqual(response.headers["Cache-Control"], "no-store")
+                    self.assertNotEqual(*versions)
+                    return {"success": True}
+
+                with patch.dict(jobs, {"test-kuaishou-qr": job}), patch.dict(
+                    os.environ, {WEB_LOGIN_QR_ENV: str(target)},
+                ), patch("sau_commands.kuaishou.ks_setup", side_effect=setup):
+                    await login_kuaishou_account("test")
+                    job["state"] = "finished"
+                    self.assertEqual(self.client.get(url + "/login-qrcode").status_code, 404)
+
+        asyncio.run(simulate_login())
