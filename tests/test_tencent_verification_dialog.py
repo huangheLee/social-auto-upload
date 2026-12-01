@@ -53,10 +53,11 @@ def test_login_verifies_creator_center_when_qr_tab_stays_open():
         probe = AsyncMock()
         probe.url = tencent.TENCENT_HOME_URL + "/?from=login"
         probe.is_closed = Mock(return_value=False)
-        probe.get_by_role = Mock(return_value=Mock(first=Mock(wait_for=AsyncMock())))
+        probe.goto.return_value = None
+        marker = Mock(wait_for=AsyncMock(), is_visible=AsyncMock(side_effect=[False, True]))
+        probe.get_by_role = Mock(return_value=Mock(first=marker))
         page.context = Mock(new_page=AsyncMock(return_value=probe))
         with (
-            patch.object(tencent, "_is_tencent_login_completed", AsyncMock(return_value=False)),
             patch.object(tencent, "_is_tencent_qrcode_scanned", AsyncMock(return_value=True)),
             patch.object(tencent, "_tencent_login_cookies", AsyncMock(return_value=set())),
             patch.object(tencent, "_is_tencent_qrcode_expired", AsyncMock(return_value=False)),
@@ -66,7 +67,7 @@ def test_login_verifies_creator_center_when_qr_tab_stays_open():
         assert result["success"]
         assert page.url == tencent.TENCENT_LOGIN_URL
         probe.goto.assert_awaited_once_with(tencent.TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=12000)
-        probe.get_by_role.assert_called_once_with("button", name="发表视频", exact=True)
+        marker.wait_for.assert_awaited_once_with(state="visible", timeout=8000)
         probe.close.assert_awaited_once()
 
     asyncio.run(scenario())

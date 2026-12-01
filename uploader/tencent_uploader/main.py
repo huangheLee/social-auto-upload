@@ -238,25 +238,51 @@ async def _is_tencent_login_completed(page: Page) -> bool:
 
 
 async def _verify_tencent_creator_page(page: Page) -> bool:
-    await page.goto(TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=12000)
-    await page.get_by_role("button", name="发表视频", exact=True).first.wait_for(
-        state="visible", timeout=8000,
-    )
-    url = urlsplit(page.url)
-    return (url.scheme == "https" and url.hostname == "channels.weixin.qq.com"
-            and url.path.rstrip("/") == "/platform")
+    stage = "加载创作者首页"
+    started = time.monotonic()
+
+    async def verify():
+        nonlocal stage
+        response = await page.goto(TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=12000)
+        if response is not None and response.status >= 400:
+            tencent_logger.warning(f"视频号创作者首页返回 HTTP {response.status}")
+            return False
+        stage = "等待创作者页面显示登录后的操作入口"
+        if await _is_tencent_login_completed(page):
+            return True
+        await page.get_by_role("button", name="发表视频", exact=True).first.wait_for(
+            state="visible", timeout=8000,
+        )
+        return await _is_tencent_login_completed(page)
+
+    try:
+        return await asyncio.wait_for(verify(), timeout=22)
+    except Exception as exc:
+        url = urlsplit(page.url)
+        login_page = url.hostname == "channels.weixin.qq.com" and (
+            url.path in {"", "/"} or url.path.endswith("/login.html")
+        )
+        landing = "，网页停在登录入口" if login_page else ""
+        tencent_logger.warning(
+            f"视频号会话验证未通过：{stage}（{type(exc).__name__}，耗时 {time.monotonic() - started:.1f} 秒）{landing}"
+        )
+        return False
 
 
 async def _verify_tencent_login_in_context(page: Page) -> bool:
     probe = None
     try:
-        probe = await page.context.new_page()
+        probe = await asyncio.wait_for(page.context.new_page(), timeout=5)
         return await _verify_tencent_creator_page(probe)
-    except Exception:
+    except Exception as exc:
+        tencent_logger.warning(f"无法打开视频号会话验证页（{type(exc).__name__}）")
         return False
     finally:
         if probe is not None and not probe.is_closed():
-            await probe.close()
+            try:
+                await asyncio.wait_for(probe.close(), timeout=3)
+            except Exception as exc:
+                tencent_logger.warning(f"关闭视频号会话验证页失败（{type(exc).__name__}）")
 
 
 async def _tencent_login_cookies(page: Page):
@@ -367,7 +393,7 @@ async def _wait_for_tencent_login(
             if await _verify_tencent_login_in_context(page):
                 tencent_logger.success(_msg("🥳", "已确认视频号创作者中心登录成功"))
                 return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
-            tencent_logger.info(_msg("⏳", "创作者首页尚未确认登录，继续等待微信确认"))
+            tencent_logger.info(_msg("⏳", "服务器尚未验证到视频号网页会话，将自动重试"))
             initial_cookies = current_cookies
             next_probe = time.monotonic() + 15
 
