@@ -16,9 +16,37 @@ uv run python sau_backend.py
 
 打开 <http://127.0.0.1:5409> 进入工作台。开发前端时保留后端进程，并运行 `npm --prefix sau_frontend run dev`。工作台面向本机单用户使用，扫码和其他人工操作都在运行后端的电脑上完成。
 
-Docker 可以用 `docker build -t sau-web .` 构建。运行时用
-`docker run --rm -p 127.0.0.1:5409:5409 -v sau-cookies:/app/cookies sau-web`
-将工作台映射到本机，并保留账号会话。需要可见浏览器完成扫码的平台，使用上面的本机启动方式。
+## Docker Compose 部署
+
+安装 Docker Engine 和 Compose 插件。在项目根目录复制 `.env.example`，填写 `SAU_WEB_USERNAME` 和 `SAU_WEB_PASSWORD`，然后启动服务。
+
+```bash
+cp -n .env.example .env
+chmod 600 .env
+# 编辑 .env，填写工作台账号和密码
+docker compose up -d --build --wait
+docker compose logs -f web
+```
+
+容器内由单个 Gunicorn worker 提供工作台和 API，并运行发布队列与账号定时检测。镜像包含 Chromium、FFmpeg 和文章渲染依赖，浏览器默认无头运行，需要扫码时在工作台任务中查看二维码。
+
+默认只绑定宿主机的 `127.0.0.1:5409`。已有 Nginx 时，把 HTTPS 站点的前端和 API 请求都转给该地址。若旧的宿主机后端正在占用 5409，先运行 `./start_backend.sh stop`，再启动容器。也可以在 `.env` 中设置 `SAU_WEB_PORT` 使用其他端口，并同步更新 Nginx。生产容器已内置构建后的前端。
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:5409;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Authorization $http_authorization;
+    client_max_body_size 21g;
+    proxy_request_buffering off;
+    proxy_read_timeout 300s;
+    proxy_buffering off;
+}
+```
+
+Compose 将项目目录下的 `db/`、`cookies/`、`cookiesFile/`、`videoFile/` 和 `uploads/` 挂载到容器。使用现有项目目录部署时，账号分组、登录会话和历史素材会沿用原有文件。重新构建前先等正在发布的任务结束，任务队列和任务日志保存在运行进程内。停止服务用 `docker compose down`，查看状态用 `docker compose ps`。
 
 ## Linux 服务器启动
 
@@ -61,7 +89,7 @@ Flask 或 Vite，使页面和 API 都经过验证。
 - 「账号维护」中可创建分组、移动账号、手动检查或选择分组后登录。登录成功会保存新会话并安排复查。服务运行期间，每个会话按最近检查时间每隔 30 分钟检查一次；后台串行运行，前台任务执行时暂停发起新的自动检查。
 - 「发布视频」和「发布图文」分别显示对应平台操作，图文入口也包含文章发布。视频页可多选平台和账号分组，按匹配的账号串行处理同一份素材，并为每个账号显示结果。已有任务执行时，新任务会排在队尾。排队中的任务可以取消。任务记录显示标题和时长，排队和执行中可预览视频。图文页按分组选择单个账号。
 - 分组与检查记录保存在 `db/web_accounts.db`，会话继续保存在 `cookies/`。
-- 工作台上传的任务素材放在 `uploads/<分组名>/任务-*/`，未分组用 `未分组`。多组选中时使用硬链接共享素材；任务完成或取消后清理临时素材。旧素材上传接口可传 `group_id`，文件保存在 `videoFile/<分组名>/`。需要保留 Docker 中的分组数据时，额外挂载 `/app/db`。
+- 工作台上传的任务素材放在 `uploads/<分组名>/任务-*/`，未分组用 `未分组`。多组选中时使用硬链接共享素材，任务完成或取消后清理临时素材。旧素材上传接口可传 `group_id`，文件保存在 `videoFile/<分组名>/`。
 
 ## 使用
 

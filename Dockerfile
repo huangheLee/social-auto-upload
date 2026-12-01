@@ -11,7 +11,12 @@ FROM python:3.10.19-bookworm
 WORKDIR /app
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
-    SAU_WEB_CONTAINER=1
+    SAU_WEB_CONTAINER=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=builder /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
@@ -21,9 +26,10 @@ COPY . .
 COPY --from=builder /frontend/dist /app/sau_frontend/dist
 
 RUN cp conf.example.py conf.py \
-    && pip install --no-cache-dir '.[web]' \
-    && patchright install --with-deps chromium
+    && pip install --no-cache-dir '.[web]' 'gunicorn==23.0.0' \
+    && patchright install --with-deps chromium \
+    && python sau_cli.py article setup
 
 EXPOSE 5409
 
-CMD ["python", "sau_backend.py"]
+CMD ["gunicorn", "--bind", "0.0.0.0:5409", "--workers", "1", "--threads", "8", "--graceful-timeout", "30", "sau_backend:create_web_service()"]

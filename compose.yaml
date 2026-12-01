@@ -1,0 +1,38 @@
+services:
+  web:
+    build: .
+    image: sau-web:local
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    ports:
+      - "127.0.0.1:${SAU_WEB_PORT:-5409}:5409"
+    environment:
+      SAU_WEB_USERNAME: "${SAU_WEB_USERNAME:?Set SAU_WEB_USERNAME in .env}"
+      SAU_WEB_PASSWORD: "${SAU_WEB_PASSWORD:?Set SAU_WEB_PASSWORD in .env}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - ./db:/app/db
+      - ./cookies:/app/cookies
+      - ./cookiesFile:/app/cookiesFile
+      - ./videoFile:/app/videoFile
+      - ./uploads:/app/uploads
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import base64, os, urllib.request;
+          credentials = os.environ["SAU_WEB_USERNAME"] + ":" + os.environ["SAU_WEB_PASSWORD"];
+          headers = {"Authorization": "Basic " + base64.b64encode(credentials.encode()).decode()};
+          urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:5409/web/access", headers=headers), timeout=3).close()
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3

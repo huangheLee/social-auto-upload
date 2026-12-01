@@ -11,6 +11,7 @@ from flask import Flask, request, jsonify, Response, render_template, send_from_
 from werkzeug.utils import secure_filename
 import conf
 from conf import BASE_DIR
+from db.createTable import initialize_legacy_database
 from sau_accounts import group_folder_names
 from sau_web import account_name, legacy_path, start_account_scheduler, web
 
@@ -808,7 +809,13 @@ def sse_stream(status_queue):
             return
 
 
-if __name__ == '__main__':
+def create_web_service():
+    initialize_legacy_database(Path(BASE_DIR) / "db" / "database.db")
     start_account_scheduler(app)
+    return app
+
+
+if __name__ == '__main__':
+    create_web_service()
     host = "0.0.0.0" if os.getenv("SAU_WEB_CONTAINER") == "1" else "127.0.0.1"
     app.run(host=host, port=5409)
