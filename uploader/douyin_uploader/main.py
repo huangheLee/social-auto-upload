@@ -10,6 +10,7 @@ from pathlib import Path
 
 from patchright.async_api import Page
 from patchright.async_api import Playwright
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from patchright.async_api import async_playwright
 
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
@@ -421,11 +422,37 @@ class DouYinBaseUploader(BaseVideoUploader):
         await asyncio.sleep(1)
 
     async def fill_title_and_description(self, page: Page, title: str, description: str, tags: list[str] | None = None):
-        # 2026-06 抖音发布页 DOM：标题=input[placeholder*=填写作品标题]，描述=div.zone-container[contenteditable]
-        # version_2(post/video) 发布页要等视频上传完才渲染表单（实测约 40s），故等待超时给到 120s
-        title_input = page.locator('input[placeholder*="填写作品标题"]').first
-        await title_input.wait_for(state="visible", timeout=120000)
-        await title_input.fill(title[:30])
+        title_name = re.compile(r"^(?:(?:请)?(?:填写|输入|添加))?(?:(?:作品|视频|图文)\s*)?标题(?:$|[\s（(：:，,])|^为作品添加标题")
+        editable = page.locator(
+            'input:not([type="hidden"]):not(:disabled):not([readonly]), '
+            'textarea:not(:disabled):not([readonly]), [contenteditable="true"]:not([aria-disabled="true"])'
+        )
+        editor_title = page.locator(
+            '[contenteditable="true"][data-placeholder*="作品标题"], '
+            '[contenteditable="true"][data-placeholder*="视频标题"]'
+        )
+        title_input = (
+            page.get_by_placeholder(title_name)
+            .or_(page.get_by_role("textbox", name=title_name))
+            .or_(page.get_by_label(title_name))
+            .or_(editor_title)
+            .and_(editable)
+            .filter(visible=True)
+            .first
+        )
+        # The video editor can mount the title only after the upload completes.
+        try:
+            await title_input.fill(title[:30], timeout=120000)
+        except PlaywrightTimeoutError:
+            fields = await page.locator('input:visible, textarea:visible, [contenteditable="true"]:visible').evaluate_all(
+                """elements => elements.slice(0, 12).map(el => ({
+                    tag: el.tagName.toLowerCase(),
+                    placeholder: el.getAttribute('placeholder') || el.getAttribute('data-placeholder'),
+                    label: el.getAttribute('aria-label'),
+                    editable: !el.readOnly && !el.disabled
+                }))"""
+            )
+            raise RuntimeError(f"抖音发布页未找到可填写的作品标题。页面输入控件：{fields}") from None
 
         description_editor = page.locator('div.zone-container[contenteditable="true"]').first
         await description_editor.wait_for(state="visible", timeout=120000)

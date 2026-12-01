@@ -1,0 +1,33 @@
+import asyncio
+
+from patchright.async_api import async_playwright
+
+from uploader.douyin_uploader.main import DouYinBaseUploader
+
+
+def test_douyin_title_accepts_editable_new_editor_and_ignores_readonly_placeholder():
+    async def scenario():
+        async with async_playwright() as playwright:
+            browser = await playwright.chromium.launch(channel="chrome", headless=True)
+            try:
+                page = await browser.new_page()
+                for field in (
+                    '<input id="title" placeholder="请输入视频标题（选填）">',
+                    '<label for="title">作品标题</label><textarea id="title"></textarea>',
+                    '<div id="title" contenteditable="true" data-placeholder="填写作品标题"></div>',
+                ):
+                    await page.set_content(
+                        '<input placeholder="填写作品标题" value="只读" readonly>'
+                        '<input placeholder="填写作品短标题" value="旧短标题">'
+                        + field
+                        + '<div class="zone-container" contenteditable="true"></div>'
+                    )
+                    await DouYinBaseUploader.fill_title_and_description(None, page, "测试标题", "视频正文")
+                    assert await page.locator("#title").evaluate("(el) => el.value ?? el.textContent") == "测试标题"
+                    assert await page.locator("[readonly]").input_value() == "只读"
+                    assert await page.get_by_placeholder("填写作品短标题").input_value() == "旧短标题"
+                    assert await page.locator(".zone-container").inner_text() == "视频正文"
+            finally:
+                await browser.close()
+
+    asyncio.run(scenario())
