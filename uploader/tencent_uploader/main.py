@@ -8,7 +8,7 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from patchright.async_api import Page
 from patchright.async_api import Playwright
@@ -119,22 +119,9 @@ async def cookie_auth(account_file):
             context = await browser.new_context(storage_state=account_file)
             context = await set_init_script(context)
             page = await context.new_page()
-            await page.goto(TENCENT_UPLOAD_URL, wait_until="domcontentloaded")
-
-            # cookie 失效时, 页面先停在 post/create, 随后由前端 JS 跳转到登录页;
-            # 必须等待跳转完成再判断, 否则会误报"cookie 有效"
-            try:
-                await page.wait_for_url("**/login.html**", timeout=8000)
-                tencent_logger.info(_msg("🥹", "cookie 已失效（页面跳转到登录页），得重新登录一下"))
+            if not await _verify_tencent_creator_page(page):
+                tencent_logger.warning(_msg("⚠️", "未能确认视频号会话，创作者首页未出现发表视频入口"))
                 return False
-            except Exception:
-                pass  # 8 秒内未跳转, 大概率已登录
-
-            # 双保险: 页面里出现微信扫码登录 iframe 也视为失效
-            for fr in page.frames:
-                if "open.weixin.qq.com/connect/qrconnect" in fr.url:
-                    tencent_logger.info(_msg("🥹", "cookie 已失效（页面出现扫码登录框），得重新登录一下"))
-                    return False
 
             tencent_logger.success(_msg("🥳", "cookie 有效"))
             return True
@@ -237,31 +224,39 @@ async def _save_tencent_qrcode(page: Page, account_file: str, previous_qrcode_pa
 
 
 async def _is_tencent_login_completed(page: Page) -> bool:
-    if not page.url.startswith((TENCENT_UPLOAD_URL, TENCENT_MANAGE_URL)):
+    url = urlsplit(page.url)
+    if url.scheme != "https" or url.hostname != "channels.weixin.qq.com":
         return False
-    markers = (
-        page.get_by_role("button", name="发表视频", exact=True).first,
-        page.get_by_role("button", name="发表", exact=True).first,
-        page.get_by_role("button", name="保存草稿", exact=True).first,
-    )
-    for marker in markers:
-        if await marker.is_visible():
+    path = url.path.rstrip("/")
+    if path not in {"/platform", "/platform/post/create", "/platform/post/list"}:
+        return False
+    names = ("发表视频",) if path == "/platform" else ("发表视频", "发表", "保存草稿")
+    for name in names:
+        if await page.get_by_role("button", name=name, exact=True).first.is_visible():
             return True
     return False
 
 
+async def _verify_tencent_creator_page(page: Page) -> bool:
+    await page.goto(TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=12000)
+    await page.get_by_role("button", name="发表视频", exact=True).first.wait_for(
+        state="visible", timeout=8000,
+    )
+    url = urlsplit(page.url)
+    return (url.scheme == "https" and url.hostname == "channels.weixin.qq.com"
+            and url.path.rstrip("/") == "/platform")
+
+
 async def _verify_tencent_login_in_context(page: Page) -> bool:
-    probe = await page.context.new_page()
+    probe = None
     try:
-        await probe.goto(TENCENT_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
-        await probe.get_by_role("button", name="发表视频", exact=True).first.wait_for(
-            state="visible", timeout=5000,
-        )
-        return probe.url.startswith(TENCENT_UPLOAD_URL)
+        probe = await page.context.new_page()
+        return await _verify_tencent_creator_page(probe)
     except Exception:
         return False
     finally:
-        await probe.close()
+        if probe is not None and not probe.is_closed():
+            await probe.close()
 
 
 async def _tencent_login_cookies(page: Page):
@@ -355,23 +350,26 @@ async def _wait_for_tencent_login(
     qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info else None
     scanned_logged = False
     initial_cookies = await _tencent_login_cookies(page)
-    next_probe = 0
-    for attempt in range(max_checks):
+    next_probe = time.monotonic() + 12
+    for _ in range(max_checks):
         if await _is_tencent_login_completed(page):
             tencent_logger.info(_msg("🥳", f"扫码成功，已经跳转到登录后页面: {page.url}"))
             return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
 
-        if not scanned_logged and await _is_tencent_qrcode_scanned(page):
+        just_scanned = not scanned_logged and await _is_tencent_qrcode_scanned(page)
+        if just_scanned:
             tencent_logger.info(_msg("📱", "已经扫码啦，还差手机端确认一下"))
             scanned_logged = True
 
-        if attempt >= next_probe and (
-            scanned_logged or await _tencent_login_cookies(page) != initial_cookies
-        ):
-            next_probe = attempt + 3
+        current_cookies = await _tencent_login_cookies(page)
+        if just_scanned or current_cookies != initial_cookies or time.monotonic() >= next_probe:
+            tencent_logger.info(_msg("🔍", "正在验证视频号创作者首页的登录状态"))
             if await _verify_tencent_login_in_context(page):
                 tencent_logger.success(_msg("🥳", "已确认视频号创作者中心登录成功"))
                 return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
+            tencent_logger.info(_msg("⏳", "创作者首页尚未确认登录，继续等待微信确认"))
+            initial_cookies = current_cookies
+            next_probe = time.monotonic() + 15
 
         if await _is_tencent_qrcode_expired(page):
             tencent_logger.warning(_msg("😵", "二维码失效了，马上去刷新"))
@@ -432,6 +430,7 @@ async def tencent_cookie_gen(
             )
             if result["success"]:
                 await context.storage_state(path=account_file)
+                tencent_logger.success(_msg("✅", "视频号登录会话已保存"))
             return result
         except Exception as exc:
             result = _build_login_result(

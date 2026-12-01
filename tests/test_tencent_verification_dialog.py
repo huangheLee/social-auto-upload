@@ -51,7 +51,8 @@ def test_login_verifies_creator_center_when_qr_tab_stays_open():
     async def scenario():
         page = Mock(url=tencent.TENCENT_LOGIN_URL)
         probe = AsyncMock()
-        probe.url = tencent.TENCENT_UPLOAD_URL
+        probe.url = tencent.TENCENT_HOME_URL + "/?from=login"
+        probe.is_closed = Mock(return_value=False)
         probe.get_by_role = Mock(return_value=Mock(first=Mock(wait_for=AsyncMock())))
         page.context = Mock(new_page=AsyncMock(return_value=probe))
         with (
@@ -64,7 +65,30 @@ def test_login_verifies_creator_center_when_qr_tab_stays_open():
 
         assert result["success"]
         assert page.url == tencent.TENCENT_LOGIN_URL
+        probe.goto.assert_awaited_once_with(tencent.TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=12000)
         probe.get_by_role.assert_called_once_with("button", name="发表视频", exact=True)
         probe.close.assert_awaited_once()
+
+    asyncio.run(scenario())
+
+
+def test_login_checks_home_even_when_scan_and_cookie_changes_are_not_detected():
+    from unittest.mock import AsyncMock, Mock, patch
+
+    from uploader.tencent_uploader import main as tencent
+
+    async def scenario():
+        page = Mock(url=tencent.TENCENT_LOGIN_URL)
+        verify = AsyncMock(return_value=True)
+        with (
+            patch.object(tencent, "time", Mock(monotonic=Mock(side_effect=[0, 12]))),
+            patch.object(tencent, "_is_tencent_login_completed", AsyncMock(return_value=False)),
+            patch.object(tencent, "_is_tencent_qrcode_scanned", AsyncMock(return_value=False)),
+            patch.object(tencent, "_tencent_login_cookies", AsyncMock(return_value=set())),
+            patch.object(tencent, "_verify_tencent_login_in_context", verify),
+        ):
+            result = await tencent._wait_for_tencent_login(page, "session.json", None, max_checks=1)
+        assert result["success"]
+        verify.assert_awaited_once_with(page)
 
     asyncio.run(scenario())
