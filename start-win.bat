@@ -13,7 +13,7 @@ REM cmd /k runs the command and keeps the window open to show logs.
 START "SAU Backend" cmd /k "python sau_backend.py"
 
 ECHO [2/2] Starting Vue.js Frontend Server in another new window...
-START "SAU Frontend" cmd /k "cd sau_frontend && npm run dev -- --host 0.0.0.0"
+START "SAU Frontend" cmd /k "cd sau_frontend && npm run dev"
 
 ECHO.
 ECHO ==================================================

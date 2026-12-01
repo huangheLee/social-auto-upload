@@ -6,3 +6,9 @@ conf.py
 sau_frontend/dist
 sau_frontend/node_modules
 sau_frontend/package-lock.json
+cookiesFile
+videoFile
+uploadFile
+db/database.db
+logs
+utils/article_renderer/node_modules

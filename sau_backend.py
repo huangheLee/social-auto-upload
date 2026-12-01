@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import os
 import sqlite3
 import threading
@@ -6,22 +7,38 @@ import time
 import uuid
 from pathlib import Path
 from queue import Queue
-from flask_cors import CORS
-from myUtils.auth import check_cookie
 from flask import Flask, request, jsonify, Response, render_template, send_from_directory
 from werkzeug.utils import secure_filename
 from conf import BASE_DIR
-from myUtils.login import get_tencent_cookie, douyin_cookie_gen, get_ks_cookie, xiaohongshu_cookie_gen
-from myUtils.postVideo import post_video_tencent, post_video_DouYin, post_video_ks, post_video_xhs
+from sau_web import web
 
 active_queues = {}
 app = Flask(__name__)
 
-#允许所有来源跨域访问
-CORS(app)
+app.register_blueprint(web)
 
-# 限制上传文件大小为160MB
-app.config['MAX_CONTENT_LENGTH'] = 160 * 1024 * 1024
+# Current CLI platforms support large videos. Legacy endpoints keep their previous limit.
+app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 ** 3
+
+
+@app.before_request
+def protect_local_requests():
+    host = request.host.split(":")[0]
+    origin = request.headers.get("Origin")
+    peer = ipaddress.ip_address(request.remote_addr or "0.0.0.0")
+    container_peer = os.getenv("SAU_WEB_CONTAINER") == "1" and peer.is_private
+    if (not (peer.is_loopback or container_peer)
+            or host not in {"localhost", "127.0.0.1"}
+            or request.headers.get("Sec-Fetch-Site") == "cross-site"
+            or (origin and origin not in {f"http://{request.host}", "http://localhost:5173", "http://127.0.0.1:5173"})):
+        return jsonify(error="仅支持本机访问"), 403
+    if request.blueprint != "sau_web":
+        request.max_content_length = 160 * 1024 * 1024
+
+
+@app.errorhandler(413)
+def upload_too_large(_error):
+    return jsonify(error="上传文件超过大小限制"), 413
 
 # 获取当前目录（假设 index.html 和 assets 在这里）
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -29,21 +46,30 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 # 处理所有静态资源请求（未来打包用）
 @app.route('/assets/<filename>')
 def custom_static(filename):
-    return send_from_directory(os.path.join(current_dir, 'assets'), filename)
+    return send_from_directory(frontend_directory() / "assets", filename)
+
+
+def frontend_directory():
+    dist = Path(current_dir) / "sau_frontend" / "dist"
+    return dist if (dist / "index.html").is_file() else Path(current_dir)
 
 # 处理 favicon.ico 静态资源（未来打包用）
 @app.route('/favicon.ico')
 def favicon():
-    return send_from_directory(os.path.join(current_dir, 'assets'), 'vite.svg')
+    return vite_svg()
 
 @app.route('/vite.svg')
 def vite_svg():
-    return send_from_directory(os.path.join(current_dir, 'assets'), 'vite.svg')
+    directory = frontend_directory()
+    return send_from_directory(directory if (directory / "vite.svg").is_file() else directory / "assets", "vite.svg")
 
 # （未来打包用）
 @app.route('/')
 def index():  # put application's code here
-    return send_from_directory(current_dir, 'index.html')
+    directory = frontend_directory()
+    if not (directory / "index.html").is_file():
+        return "请先在 sau_frontend 运行 npm install 和 npm run build", 503
+    return send_from_directory(directory, "index.html")
 
 @app.route('/upload', methods=['POST'])
 def upload_file():
@@ -229,6 +255,8 @@ def getAccounts():
 
 @app.route("/getValidAccounts",methods=['GET'])
 async def getValidAccounts():
+    from myUtils.auth import check_cookie
+
     with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
         cursor = conn.cursor()
         cursor.execute('''
@@ -407,6 +435,8 @@ def login():
 
 @app.route('/postVideo', methods=['POST'])
 def postVideo():
+    from myUtils.postVideo import post_video_tencent, post_video_DouYin, post_video_ks, post_video_xhs
+
     # 获取JSON数据
     data = request.get_json()
 
@@ -518,6 +548,8 @@ def updateUserinfo():
 
 @app.route('/postVideoBatch', methods=['POST'])
 def postVideoBatch():
+    from myUtils.postVideo import post_video_tencent, post_video_DouYin, post_video_ks, post_video_xhs
+
     data_list = request.get_json()
 
     if not isinstance(data_list, list):
@@ -687,6 +719,8 @@ def download_cookie():
 
 # 包装函数：在线程中运行异步函数
 def run_async_function(type,id,status_queue):
+    from myUtils.login import get_tencent_cookie, douyin_cookie_gen, get_ks_cookie, xiaohongshu_cookie_gen
+
     match type:
         case '1':
             loop = asyncio.new_event_loop()
@@ -720,4 +754,5 @@ def sse_stream(status_queue):
             time.sleep(0.1)
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0' ,port=5409)
+    host = "0.0.0.0" if os.getenv("SAU_WEB_CONTAINER") == "1" else "127.0.0.1"
+    app.run(host=host, port=5409)

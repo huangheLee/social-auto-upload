@@ -35,9 +35,9 @@ PLATFORMS = {
 }
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(parser_class: type[argparse.ArgumentParser] = argparse.ArgumentParser) -> argparse.ArgumentParser:
     """组装平台命令；每个平台维护自己的参数和执行函数。"""
-    parser = argparse.ArgumentParser(prog="sau", description="CLI for social-auto-upload.")
+    parser = parser_class(prog="sau", description="CLI for social-auto-upload.")
     platform_parsers = parser.add_subparsers(dest="platform", required=True)
     for platform in PLATFORMS.values():
         platform.register(platform_parsers)

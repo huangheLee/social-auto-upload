@@ -1,0 +1,416 @@
+<template>
+  <div class="workspace">
+    <header>
+      <h1>发布工作台</h1>
+      <p>管理平台登录、发布内容并查看任务结果。</p>
+    </header>
+
+    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
+    <div v-loading="loading" class="workspace-grid">
+      <section class="panel" aria-labelledby="command-heading">
+        <h2 id="command-heading">新任务</h2>
+        <el-form v-if="operations.length" label-position="top" @submit.prevent="submit">
+          <div class="selectors">
+            <el-form-item label="平台">
+              <el-select v-model="platform" filterable aria-label="平台">
+                <el-option v-for="item in catalog" :key="item.key" :value="item.key" :label="item.label" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="操作">
+              <el-select v-model="operation" aria-label="操作">
+                <el-option v-for="item in operations" :key="item.key" :value="item.key" :label="item.label" />
+              </el-select>
+            </el-form-item>
+          </div>
+
+          <p v-if="command?.help" class="hint">{{ command.help }}</p>
+          <el-alert v-if="command?.terminalOnly" type="info" :closable="false" show-icon
+            title="哔哩哔哩登录需要本机终端。请运行 sau bilibili login --account 账号别名，完成后回到工作台。" />
+          <el-alert v-else-if="operation === 'login'" type="info" :closable="false" show-icon
+            title="在后端所在电脑打开的浏览器中完成登录或扫码，再回这里查看结果。" />
+          <el-alert v-if="publishAction && ['douyin', 'kuaishou'].includes(platform)"
+            type="warning" :closable="false" show-icon title="此操作会提交发布。填写定时时间时会提交定时发布。" />
+
+          <p v-for="group in command?.groups" :key="group.join()" class="hint">
+            以下参数任选一项填写：{{ group.map(key => labels[key] || key).join(' / ') }}
+          </p>
+          <div :key="platform + operation" class="fields">
+            <template v-for="field in visibleFields" :key="field.key">
+              <el-form-item :label="fieldLabel(field)" :required="field.required" :for="'field-' + field.key">
+                <template v-if="field.key === 'account'">
+                  <el-input v-model="values.account" id="field-account" list="account-aliases"
+                    placeholder="选用已有账号，或为新登录填写别名" />
+                  <datalist id="account-aliases">
+                    <option v-for="name in accounts" :key="name" :value="name" />
+                  </datalist>
+                  <div v-if="oldAccounts.length" class="legacy-controls">
+                    <el-select v-model="legacyAccount" placeholder="选择旧版账号" aria-label="旧版账号" clearable>
+                      <el-option v-for="item in oldAccounts" :key="item.id" :label="item.name" :value="item.id" />
+                    </el-select>
+                    <el-button native-type="button" :disabled="!legacyAccount || running" :loading="importing"
+                      @click="importAccount">迁移会话</el-button>
+                  </div>
+                </template>
+                <el-checkbox v-else-if="field.kind === 'checkbox'" v-model="values[field.key]"
+                  :id="'field-' + field.key">{{ fieldLabel(field) }}</el-checkbox>
+                <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'"
+                  v-model="values[field.key]" :id="'field-' + field.key" :clearable="!field.required">
+                  <template v-if="field.kind === 'browser'">
+                    <el-option label="显示浏览器窗口" value="headed" />
+                    <el-option label="后台运行" value="headless" />
+                  </template>
+                  <el-option v-for="choice in field.choices" :key="choice" :label="String(choice)" :value="choice" />
+                </el-select>
+                <template v-else-if="field.key === 'file' && oldMaterials.length">
+                  <el-select v-model="legacyMaterial" placeholder="选择旧版素材，或在下方上传" filterable clearable>
+                    <el-option v-for="item in oldMaterials" :key="item.id" :label="item.name" :value="item.id" />
+                  </el-select>
+                  <input v-if="!legacyMaterial" type="file" id="field-file" :accept="fileAccept('file')" required
+                    @change="files.file = Array.from($event.target.files)" />
+                </template>
+                <input v-else-if="field.kind === 'file'" type="file" :id="'field-' + field.key"
+                  :accept="fileAccept(field.key)" :required="field.required" :multiple="field.multiple"
+                  @change="files[field.key] = Array.from($event.target.files)" />
+                <input v-else-if="field.kind === 'schedule'" type="datetime-local" :id="'field-' + field.key"
+                  v-model="values[field.key]" />
+                <el-input v-else v-model="values[field.key]" :id="'field-' + field.key"
+                  :type="field.kind === 'number' && !field.multiple ? 'number' : ['note', 'desc', 'expected_text'].includes(field.key) ? 'textarea' : 'text'"
+                  :placeholder="field.multiple ? '用空格或逗号分隔' : undefined"
+                  :show-password="field.key === 'proxy'" :disabled="field.key === 'proxy' && directConnection" />
+                <el-checkbox v-if="field.key === 'proxy'" v-model="directConnection">忽略环境代理，直接连接</el-checkbox>
+                <small v-if="field.help" class="hint">{{ field.help }}</small>
+              </el-form-item>
+            </template>
+
+            <el-form-item v-if="visibleFields.some(field => field.key === 'content_file')"
+              label="正文配图目录" for="article-attachments">
+              <input id="article-attachments" type="file" webkitdirectory multiple
+                @change="attachments = Array.from($event.target.files)" />
+              <small class="hint">选择配图目录，目录名和子目录结构需与原稿中的相对路径一致。</small>
+            </el-form-item>
+          </div>
+          <el-alert v-if="submitError" :title="submitError" type="error" show-icon :closable="false" />
+          <el-button type="primary" native-type="submit" :loading="submitting"
+            :disabled="running || !command || command.terminalOnly">{{ submitLabel }}</el-button>
+          <small v-if="running" class="hint busy">已有任务正在运行</small>
+        </el-form>
+      </section>
+
+      <section class="panel history" aria-labelledby="history-heading">
+        <div class="section-heading">
+          <h2 id="history-heading">任务记录</h2>
+          <el-button text @click="refresh">刷新</el-button>
+        </div>
+        <p v-if="historyError" class="hint">{{ historyError }}</p>
+        <p v-if="!jobs.length" class="hint">运行登录、检查或发布后，结果会显示在这里。</p>
+        <button v-for="job in jobs" :key="job.id" type="button" class="job"
+          :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
+          <span>{{ jobLabel(job) }}</span>
+          <el-tag :type="job.state === 'failed' ? 'danger' : job.state === 'running' ? 'warning' : 'success'" size="small">
+            {{ { running: '运行中', finished: '命令完成', failed: '失败' }[job.state] }}
+          </el-tag>
+        </button>
+        <template v-if="selected">
+          <pre class="log" aria-label="任务日志">{{ cleanLog(currentLog) || '等待命令输出…' }}</pre>
+          <a v-for="name in selected.artifacts" :key="name" class="artifact"
+            :href="api + '/jobs/' + selected.id + '/files/' + name" download>
+            {{ name === 'sau-rendered.html' ? '下载渲染后的 HTML' : name === 'article.zip' ? '下载 HTML 和配图' : '下载结果 JSON' }}
+          </a>
+        </template>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ElMessageBox } from 'element-plus'
+
+const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
+const catalog = ref([])
+const accounts = ref([])
+const oldAccounts = ref([])
+const oldMaterials = ref([])
+const legacyAccount = ref()
+const legacyMaterial = ref()
+const importing = ref(false)
+const directConnection = ref(false)
+const legacyPlatforms = ['xiaohongshu', 'tencent', 'douyin', 'kuaishou']
+const jobs = ref([])
+const platform = ref('douyin')
+const operation = ref('upload-video')
+const selectedId = ref('')
+const currentLog = ref('')
+const values = ref({})
+const files = ref({})
+const attachments = ref([])
+const loading = ref(true)
+const submitting = ref(false)
+const loadError = ref('')
+const submitError = ref('')
+const historyError = ref('')
+let timer
+let polling = false
+
+const labels = {
+  account: '账号别名', file: '视频', title: '标题', desc: '简介', note: '正文',
+  tags: '标签（逗号分隔）', schedule: '定时发布', thumbnail: '封面',
+  thumbnail_landscape: '横版封面', thumbnail_portrait: '竖版封面', cover: '封面',
+  product_link: '商品链接', product_title: '商品标题', declaration: '创作声明',
+  collection: '合集', images: '图片素材', notef: '正文文件', bgm: '背景音乐',
+  content_file: '文章原稿', tid: '分区 ID', category: '分类 / 领域', headless: '浏览器模式',
+  debug: '调试模式', draft: '保存草稿', prepare_only: '仅准备', show_options: '查看选项',
+  result: '结果 JSON', timeout: '等待时间（秒）', theme: '文章主题', source: '来源',
+  source_url: '原文链接', originality: '原创声明', visibility: '可见范围', page: '公共主页',
+  author: '作者', digest: '摘要', no_broadcast: '发表时关闭群发通知', proxy: '代理地址',
+  playlist: '播放列表', short_title: '短标题', video_mark: '视频标记',
+  cover_indices: '正文封面序号', upload_timeout: '上传等待时间（秒）',
+  qr_timeout: '扫码等待时间（秒）', expected_name: '预期账号昵称', expected_text: '原作品正文',
+  post_url: '作品链接', owner_id: '作者 ID', page_id: '公共主页 ID', public: '公开核验',
+  type: '作品类型', content_id: '作品 ID', origin_id: '原始 ID',
+  from_trash: '从垃圾箱核验', permanent: '永久删除', deleted: '查询删除状态', scheduled: '定时作品',
+}
+
+const operations = computed(() => catalog.value.find(item => item.key === platform.value)?.actions || [])
+const command = computed(() => operations.value.find(item => item.key === operation.value))
+const visibleFields = computed(() => command.value?.fields.filter(field => field.kind !== 'output') || [])
+const running = computed(() => jobs.value.some(job => job.state === 'running'))
+const selected = computed(() => jobs.value.find(job => job.id === selectedId.value) || jobs.value[0])
+const publishAction = computed(() => operation.value.startsWith('upload-'))
+const submitLabel = computed(() => {
+  if (values.value.prepare_only) return '仅准备内容'
+  if (values.value.show_options) return '查看平台选项'
+  if (values.value.draft) return '保存草稿'
+  if (publishAction.value && values.value.schedule) return '提交定时发布'
+  return command.value?.label || '执行'
+})
+
+function fieldLabel(field) {
+  return labels[field.key] || field.flag
+}
+
+function fileAccept(key) {
+  if (key === 'file') return 'video/*,.mkv'
+  if (key === 'result') return '.json'
+  if (key === 'notef') return '.txt,.md'
+  if (key === 'content_file') return '.md,.markdown,.html,.htm,.txt'
+  return 'image/*'
+}
+
+function jobLabel(job) {
+  const item = catalog.value.find(platform => platform.key === job.platform)
+  const action = item?.actions.find(action => action.key === job.action)
+  return [item?.label || job.platform, action?.label || job.action].join(' · ')
+}
+
+function cleanLog(log) {
+  return log.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+}
+
+async function request(url, options) {
+  const response = await fetch(api + url, options)
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    throw new Error(body.error || `请求失败（HTTP ${response.status}）`)
+  }
+  return response.json()
+}
+
+watch(platform, () => {
+  const defaultAction = platform.value === 'article' ? 'render' : 'upload-video'
+  operation.value = operations.value.find(action => action.key === defaultAction)?.key
+    || operations.value.find(action => action.key === 'upload-article')?.key
+    || operations.value[0]?.key || ''
+})
+
+watch([platform, catalog], async ([key], _previous, onCleanup) => {
+  accounts.value = []
+  oldAccounts.value = []
+  legacyAccount.value = undefined
+  if (!catalog.value.length || key === 'article') return
+  let current = true
+  onCleanup(() => { current = false })
+  try {
+    const [available, legacy] = await Promise.all([
+      request('/accounts/' + key),
+      legacyPlatforms.includes(key) ? request('/legacy/accounts/' + key).catch(() => []) : [],
+    ])
+    if (current) {
+      accounts.value = available
+      oldAccounts.value = legacy
+    }
+  } catch {
+    // Manual aliases still work when the list cannot be loaded.
+  }
+})
+
+watch(command, (next, previous) => {
+  const alias = next?.fields.some(field => field.key === 'account') &&
+    previous?.fields.some(field => field.key === 'account') ? values.value.account : ''
+  values.value = Object.fromEntries(next?.fields.map(field => [
+    field.key, field.kind === 'browser'
+      ? (operation.value === 'login' || field.default === false ? 'headed' : 'headless')
+      : field.default ?? '',
+  ]) || [])
+  if (alias) values.value.account = alias
+  files.value = {}
+  legacyMaterial.value = undefined
+  directConnection.value = false
+  attachments.value = []
+  submitError.value = ''
+})
+
+async function refreshLog(id) {
+  if (!id) return
+  try {
+    const detail = await request('/jobs/' + id)
+    if (selected.value?.id === id) currentLog.value = detail.log
+  } catch (error) {
+    if (selected.value?.id === id) currentLog.value = error.message
+  }
+}
+
+watch(() => selected.value?.id, id => {
+  currentLog.value = ''
+  refreshLog(id)
+})
+
+async function refresh() {
+  try {
+    jobs.value = await request('/jobs')
+    await refreshLog(selected.value?.id)
+    historyError.value = ''
+  } catch (error) {
+    historyError.value = error.message
+  }
+}
+
+async function importAccount() {
+  if (importing.value || !legacyAccount.value) return
+  const key = platform.value
+  const row = oldAccounts.value.find(item => item.id === legacyAccount.value)
+  const alias = values.value.account?.trim() || row.name.trim()
+  importing.value = true
+  submitError.value = ''
+  try {
+    await request('/legacy/accounts/' + key, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-SAU-Web': '1' },
+      body: JSON.stringify({ id: row.id, account: alias }),
+    })
+    if (platform.value === key) {
+      accounts.value = await request('/accounts/' + key)
+      values.value.account = alias
+      legacyAccount.value = undefined
+    }
+  } catch (error) {
+    if (platform.value === key) submitError.value = error.message
+  } finally {
+    importing.value = false
+  }
+}
+
+async function submit() {
+  if (submitting.value || running.value || !command.value || command.value.terminalOnly) return
+  submitError.value = ''
+  const data = new FormData()
+  data.append('platform', platform.value)
+  data.append('action', operation.value)
+  for (const field of visibleFields.value) {
+    const value = values.value[field.key]
+    if (field.key === 'proxy' && directConnection.value) {
+      data.append(field.key, '')
+    } else if (field.key === 'file' && legacyMaterial.value) {
+      data.append('legacy_material', legacyMaterial.value)
+    } else if (field.kind === 'file') {
+      for (const file of files.value[field.key] || []) data.append(field.key, file)
+    } else if (field.kind === 'schedule' && value) {
+      data.append(field.key, value.replace('T', ' '))
+    } else if (field.multiple) {
+      for (const part of String(value || '').split(/[\s,，]+/).filter(Boolean)) data.append(field.key, part)
+    } else if (value !== '' && value != null) {
+      data.append(field.key, value)
+    }
+  }
+  for (const file of attachments.value) data.append('attachments', file, file.webkitRelativePath)
+  for (const field of visibleFields.value) {
+    if (field.required && !data.has(field.key) && !(field.key === 'file' && legacyMaterial.value)) {
+      submitError.value = `请填写${fieldLabel(field)}`
+      return
+    }
+  }
+  submitting.value = true
+  try {
+    if (publishAction.value || operation.value === 'delete') {
+      await ElMessageBox.confirm(
+        `确认在${catalog.value.find(item => item.key === platform.value)?.label}执行“${submitLabel.value}”？账号：${values.value.account}`,
+        '确认操作', { confirmButtonText: '执行', cancelButtonText: '取消', type: 'warning' },
+      )
+      data.append('confirmed', '1')
+    }
+    const job = await request('/jobs', { method: 'POST', body: data, headers: { 'X-SAU-Web': '1' } })
+    jobs.value = [job, ...jobs.value]
+    selectedId.value = job.id
+  } catch (error) {
+    if (error instanceof Error) submitError.value = error.message
+  } finally {
+    submitting.value = false
+  }
+}
+
+onMounted(async () => {
+  timer = setInterval(async () => {
+    if (polling) return
+    polling = true
+    try {
+      const wasRunning = running.value
+      await refresh()
+      if (wasRunning && !running.value && platform.value !== 'article') {
+        const key = platform.value
+        const available = await request('/accounts/' + key).catch(() => null)
+        if (available && platform.value === key) accounts.value = available
+      }
+    } finally {
+      polling = false
+    }
+  }, 2000)
+  try {
+    const [platforms, materials] = await Promise.all([
+      request('/catalog'), request('/legacy/materials').catch(() => []),
+    ])
+    catalog.value = platforms
+    oldMaterials.value = materials
+    await refresh()
+  } catch (error) {
+    loadError.value = error.message
+  } finally {
+    loading.value = false
+  }
+})
+onUnmounted(() => clearInterval(timer))
+</script>
+
+<style scoped>
+.workspace { max-width: 1260px; margin: 0 auto; color: #202939; }
+header { margin-bottom: 24px; }
+h1 { font-size: 28px; margin: 0 0 8px; }
+h2 { font-size: 18px; margin: 0 0 18px; }
+header p, .hint { color: #5d697a; }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
+.panel { background: #fff; border: 1px solid #e3e8ef; border-radius: 12px; padding: 22px; min-width: 0; }
+.selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.legacy-controls { display: flex; gap: 8px; margin-top: 8px; width: 100%; }
+.fields { margin: 18px 0; }
+.el-select, .el-input { width: 100%; }
+.el-alert { margin-bottom: 12px; }
+.hint { display: block; font-size: 13px; line-height: 1.5; margin-top: 4px; }
+.busy { display: inline-block; margin-left: 10px; }
+input[type='file'], input[type='datetime-local'] { max-width: 100%; font: inherit; }
+.section-heading { display: flex; justify-content: space-between; align-items: baseline; }
+.job { display: flex; justify-content: space-between; gap: 8px; align-items: center; text-align: left; width: 100%; margin-bottom: 6px; padding: 10px; border: 1px solid #e3e8ef; border-radius: 6px; background: white; color: inherit; cursor: pointer; }
+.job[aria-pressed='true'] { border-color: #409eff; background: #f2f8ff; }
+.log { margin: 16px 0 0; padding: 14px; max-height: 420px; overflow: auto; background: #162332; color: #f2f6fa; border-radius: 8px; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.artifact { display: inline-block; margin: 12px 12px 0 0; color: #175eae; }
+@media (max-width: 1060px) { .workspace-grid { grid-template-columns: 1fr; } }
+@media (max-width: 570px) { .selectors { grid-template-columns: 1fr; } .panel { padding: 14px; } }
+</style>

@@ -18,19 +18,19 @@
           >
             <el-menu-item index="/">
               <el-icon><HomeFilled /></el-icon>
-              <span>首页</span>
+              <span>发布工作台</span>
             </el-menu-item>
             <el-menu-item index="/account-management">
               <el-icon><User /></el-icon>
-              <span>账号管理</span>
+              <span>旧版账号</span>
             </el-menu-item>
             <el-menu-item index="/material-management">
               <el-icon><Picture /></el-icon>
-              <span>素材管理</span>
+              <span>旧版素材</span>
             </el-menu-item>
             <el-menu-item index="/publish-center">
               <el-icon><Upload /></el-icon>
-              <span>发布中心</span>
+              <span>旧版发布</span>
             </el-menu-item>
             <el-menu-item index="/about">
               <el-icon><DataAnalysis /></el-icon>
@@ -74,7 +74,7 @@ const activeMenu = computed(() => {
 })
 
 // 侧边栏折叠状态
-const isCollapse = ref(false)
+const isCollapse = ref(window.innerWidth < 760)
 
 // 切换侧边栏折叠状态
 const toggleSidebar = () => {
