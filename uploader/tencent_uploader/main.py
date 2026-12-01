@@ -279,43 +279,36 @@ async def _tencent_login_cookies(page: Page):
     return {(cookie["domain"], cookie["path"], cookie["name"], cookie["value"]) for cookie in cookies}
 
 
-async def _read_tencent_login_signal(operation, label):
+async def _read_tencent_login_signal(operation, label, timeout=8):
     try:
-        return await asyncio.wait_for(operation, timeout=8)
+        return await asyncio.wait_for(operation, timeout=timeout)
     except TENCENT_LOGIN_TIMEOUTS:
-        tencent_logger.warning(f"视频号{label}超时（8 秒），保留二维码并继续等待")
+        tencent_logger.warning(f"视频号{label}超时（{timeout} 秒），保留二维码并继续等待")
         return None
 
 
 async def _is_tencent_qrcode_expired(page: Page) -> bool:
-    tip_selectors = [
-        'div.mask.show p.refresh-tip:has-text("二维码已过期，点击刷新")',
-        'div.mask.show p.refresh-tip:has-text("网络不可用，点击刷新")',
-        'p.refresh-tip:has-text("二维码已过期，点击刷新")',
-        'p.refresh-tip:has-text("网络不可用，点击刷新")',
-    ]
-    for selector in tip_selectors:
-        tip = page.locator(selector).first
-        try:
-            if await tip.count() and await tip.is_visible():
-                return True
-        except Exception:
-            continue
-    return False
+    return await page.locator(
+        'p.refresh-tip:visible:has-text("二维码已过期，点击刷新"), '
+        'p.refresh-tip:visible:has-text("网络不可用，点击刷新")'
+    ).first.is_visible()
 
 
 async def _is_tencent_qrcode_scanned(page: Page) -> bool:
-    scanned_tips = [
-        'div.qr-tip div:has-text("已扫码")',
-        'div.qr-tip div:has-text("需在手机上进行确认")',
-    ]
+    selector = ('div.qr-tip div:visible:has-text("已扫码"), '
+                'div.qr-tip div:visible:has-text("需在手机上进行确认")')
     for frame in page.frames:
-        for selector in scanned_tips:
-            try:
-                if await frame.locator(selector).first.is_visible():
-                    return True
-            except Exception:
-                continue
+        if frame != page.main_frame and not any(
+            marker in frame.url for marker in ("/connect/qrconnect", "login-for-iframe")
+        ):
+            continue
+        try:
+            if await frame.locator(selector).first.is_visible():
+                return True
+        except TENCENT_LOGIN_TIMEOUTS:
+            raise
+        except Exception:
+            continue
     return False
 
 
@@ -374,14 +367,11 @@ async def _wait_for_tencent_login(
     scanned_logged = False
     initial_cookies = await _read_tencent_login_signal(_tencent_login_cookies(page), "读取浏览器会话")
     verify_after = None
-    for _ in range(max_checks):
+    next_qr_check = 0
+    for attempt in range(max_checks):
         if await _read_tencent_login_signal(_is_tencent_login_completed(page), "检查登录页面"):
             tencent_logger.success("已确认视频号创作者页面登录成功")
             return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
-
-        if not scanned_logged and await _read_tencent_login_signal(_is_tencent_qrcode_scanned(page), "检查扫码状态"):
-            tencent_logger.info("检测到微信扫码，正在等网页接收授权结果")
-            scanned_logged = True
 
         current_cookies = await _read_tencent_login_signal(_tencent_login_cookies(page), "读取浏览器会话")
         if initial_cookies is None:
@@ -397,7 +387,19 @@ async def _wait_for_tencent_login(
             tencent_logger.info("暂未验证到创作者页面，保留当前浏览器会话，稍后复查")
             verify_after = time.monotonic() + 20
 
-        if await _read_tencent_login_signal(_is_tencent_qrcode_expired(page), "检查二维码有效期"):
+        if attempt < next_qr_check:
+            await asyncio.sleep(poll_interval)
+            continue
+        scanned = False if scanned_logged else await _read_tencent_login_signal(
+            _is_tencent_qrcode_scanned(page), "检查扫码状态", timeout=2,
+        )
+        if scanned:
+            tencent_logger.info("检测到微信扫码，正在等网页接收授权结果")
+            scanned_logged = True
+        expired = await _read_tencent_login_signal(_is_tencent_qrcode_expired(page), "检查二维码有效期", timeout=2)
+        if scanned is None or expired is None:
+            next_qr_check = attempt + 4
+        if expired:
             tencent_logger.warning(_msg("😵", "二维码失效了，马上去刷新"))
             try:
                 await asyncio.wait_for(_refresh_tencent_qrcode(page), timeout=8)
@@ -440,6 +442,19 @@ async def tencent_cookie_gen(
         result = _build_login_result(False, "failed", "视频号登录失败", account_file)
         try:
             page = await context.new_page()
+            failed_hosts = set()
+
+            def log_failed_request(request):
+                host = urlsplit(request.url).hostname
+                failure = request.failure
+                if (host and host.endswith(".weixin.qq.com") and failure
+                        and failure.startswith("net::ERR_") and failure != "net::ERR_ABORTED"
+                        and request.resource_type in {"document", "script", "xhr", "fetch"}
+                        and host not in failed_hosts):
+                    failed_hosts.add(host)
+                    tencent_logger.warning(f"视频号浏览器请求失败：{host}（{request.resource_type}，{failure}）")
+
+            page.on("requestfailed", log_failed_request)
             await page.goto(TENCENT_LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
             try:
                 qrcode_info = await _save_tencent_qrcode(page, account_file, qrcode_callback=qrcode_callback)
