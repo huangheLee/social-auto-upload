@@ -120,6 +120,28 @@ def _build_login_result(success: bool, status: str, message: str, account_file: 
     }
 
 
+async def _open_douyin_upload_page(page: Page) -> bool:
+    response = await page.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=18000)
+    if response is not None:
+        if response.status == 401:
+            return False
+        if response.status >= 400:
+            raise RuntimeError(f"抖音创作者中心返回 HTTP {response.status}，暂时无法验证登录状态")
+
+    login_notice = page.get_by_text(re.compile(r"^(手机号登录|扫码登录)$")).filter(visible=True)
+    upload_input = page.locator(DOUYIN_UPLOAD_INPUT)
+    try:
+        await upload_input.or_(login_notice).first.wait_for(state="attached", timeout=6000)
+    except PlaywrightTimeoutError:
+        pass
+    if await login_notice.count():
+        return False
+    if page.url.split("?", 1)[0].rstrip("/") == DOUYIN_UPLOAD_URL and await upload_input.count():
+        douyin_logger.success(_msg("🥳", "抖音创作者中心会话检查通过"))
+        return True
+    raise RuntimeError("抖音页面未显示上传控件或登录提示，无法确认会话状态")
+
+
 async def cookie_auth(account_file):
     if not os.path.exists(account_file):
         return False
@@ -138,26 +160,7 @@ async def cookie_auth(account_file):
                 page = await context.new_page()
                 stage = "加载抖音创作者中心"
                 douyin_logger.info(_msg("🔍", "正在连接抖音创作者中心，验证已有会话"))
-                response = await page.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=18000)
-                if response is not None:
-                    if response.status == 401:
-                        return False
-                    if response.status >= 400:
-                        raise RuntimeError(f"抖音创作者中心返回 HTTP {response.status}，暂时无法验证登录状态")
-
-                stage = "等待上传页或登录提示"
-                login_notice = page.get_by_text(re.compile(r"^(手机号登录|扫码登录)$")).filter(visible=True)
-                upload_input = page.locator(DOUYIN_UPLOAD_INPUT)
-                try:
-                    await upload_input.or_(login_notice).first.wait_for(state="attached", timeout=6000)
-                except PlaywrightTimeoutError:
-                    pass
-                if await login_notice.count():
-                    return False
-                if page.url.split("?", 1)[0].rstrip("/") == DOUYIN_UPLOAD_URL and await upload_input.count():
-                    douyin_logger.success(_msg("🥳", "抖音创作者中心会话检查通过"))
-                    return True
-                raise RuntimeError("抖音页面未显示上传控件或登录提示，无法确认会话状态")
+                return await _open_douyin_upload_page(page)
             finally:
                 try:
                     await asyncio.wait_for(browser.close(), timeout=3)
@@ -431,8 +434,6 @@ class DouYinBaseUploader(BaseVideoUploader):
     async def validate_base_args(self):
         if not os.path.exists(self.account_file):
             raise RuntimeError(f"cookie文件不存在，请先完成抖音登录: {self.account_file}")
-        if not await cookie_auth(self.account_file):
-            raise RuntimeError(f"cookie文件已失效，请先完成抖音登录: {self.account_file}")
         if self.publish_strategy not in {DOUYIN_PUBLISH_STRATEGY_IMMEDIATE, DOUYIN_PUBLISH_STRATEGY_SCHEDULED}:
             raise ValueError(f"不支持的发布策略: {self.publish_strategy}")
 
@@ -440,6 +441,17 @@ class DouYinBaseUploader(BaseVideoUploader):
             self.publish_date = self.validate_publish_date(self.publish_date)
         else:
             self.publish_date = 0
+
+    async def open_upload_page(self, context) -> Page:
+        page = await context.new_page()
+        douyin_logger.info(_msg("🔍", "使用当前上传浏览器验证抖音会话"))
+        try:
+            logged_in = await _open_douyin_upload_page(page)
+        except PlaywrightTimeoutError as exc:
+            raise RuntimeError("抖音上传页加载超时，请检查服务器浏览器和网络") from exc
+        if not logged_in:
+            raise RuntimeError(f"cookie文件已失效，请先完成抖音登录: {self.account_file}")
+        return page
 
     async def set_schedule_time_douyin(self, page, publish_date):
         label_element = page.locator("[class^='radio']:has-text('定时发布')")
@@ -1133,7 +1145,7 @@ class DouYinVideo(DouYinBaseUploader):
         await self.validate_upload_args()
         douyin_logger.info(_msg("🥳", "上传前检查通过"))
 
-        browser = await playwright.chromium.launch(headless=self.headless, channel="chromium", args=["--no-sandbox", "--disable-blink-features=AutomationControlled"])
+        browser = await playwright.chromium.launch(headless=self.headless, channel="chromium", timeout=12000, args=["--no-sandbox", "--disable-blink-features=AutomationControlled"])
         try:
             await self._upload_video_in_browser(browser)
         finally:
@@ -1149,48 +1161,21 @@ class DouYinVideo(DouYinBaseUploader):
         )
         context = await set_init_script(context)
 
-        page = await context.new_page()
-        await page.goto("https://creator.douyin.com/creator-micro/content/upload", wait_until="domcontentloaded", timeout=90000)
+        page = await self.open_upload_page(context)
         douyin_logger.info(_msg("🏃", f"小人开始搬运视频: {self.title}.mp4"))
-        douyin_logger.info(_msg("🧭", "小人正在赶往上传主页"))
-        await page.wait_for_url("https://creator.douyin.com/creator-micro/content/upload", timeout=90000)
-
-        # ── 进入页面后可能弹身份验证（短信验证码）或被踢到登录页 ──
-        await page.wait_for_timeout(2000)
-
-        # 确认已经在上传页（非登录页），再找上传 input
-        # 用更精确的选择器避免匹配到登录表单的 input
-        upload_input = page.locator("input.upload-btn-input, div[class^='container'] input[accept]").first
-        if not await upload_input.count():
-            # 兜底：排除登录页的 input
-            upload_input = page.locator("div[class^='container'] input[type='file'], div[class^='container'] input.upload-input").first
-        if not await upload_input.count():
-            # 最终兜底
-            upload_input = page.locator("div[class^='container'] input").first
-        await upload_input.wait_for(state="attached", timeout=60000)
+        upload_input = page.locator(DOUYIN_UPLOAD_INPUT).first
         page.on("requestfailed", self._log_upload_request_failure)
         page.on("response", self._log_upload_response)
         await upload_input.set_input_files(self.file_path)
 
-        while True:
-            try:
-                await page.wait_for_url(
-                    "https://creator.douyin.com/creator-micro/content/publish?enter_from=publish_page",
-                    timeout=3000,
-                )
-                douyin_logger.info(_msg("🥳", "已经进入 version_1 发布页面"))
-                break
-            except Exception:
-                try:
-                    await page.wait_for_url(
-                        "https://creator.douyin.com/creator-micro/content/post/video?enter_from=publish_page",
-                        timeout=3000,
-                    )
-                    douyin_logger.info(_msg("🥳", "已经进入 version_2 发布页面"))
-                    break
-                except Exception:
-                    douyin_logger.debug(_msg("🧍", "还没进到视频发布页面，小人继续等一会"))
-                    await asyncio.sleep(0.5)
+        try:
+            await page.wait_for_url(
+                re.compile(r"^https://creator\.douyin\.com/creator-micro/content/(?:publish|post/video)(?:$|[/?#])"),
+                timeout=120000,
+            )
+        except PlaywrightTimeoutError as exc:
+            raise RuntimeError("选中文件后 120 秒内未进入抖音发布页，未点击发布") from exc
+        douyin_logger.info(_msg("🥳", "已经进入抖音视频发布页面"))
 
         await asyncio.sleep(1)
         douyin_logger.info(_msg("✍️", "小人开始填标题、描述和话题"))
@@ -1266,8 +1251,6 @@ class DouYinVideo(DouYinBaseUploader):
             except Exception:
                 await self.handle_auto_video_cover(page)
                 douyin_logger.info(_msg("🏃", "小人正在冲刺发布视频"))
-                if self.debug:
-                    await page.screenshot(full_page=True)
                 await asyncio.sleep(0.5)
 
         await context.storage_state(path=self.account_file)
@@ -1392,29 +1375,22 @@ class DouYinNote(DouYinBaseUploader):
         await self.validate_upload_args()
         douyin_logger.info(_msg("🥳", "图文上传前检查通过"))
 
-        browser = await playwright.chromium.launch(headless=self.headless, channel="chromium", args=["--no-sandbox", "--disable-blink-features=AutomationControlled"])
-        context = await browser.new_context(
-            storage_state=f"{self.account_file}",
-            permissions=["geolocation"],
-        )
-        context = await set_init_script(context)
-
-        upload_success = False
+        browser = await playwright.chromium.launch(headless=self.headless, channel="chromium", timeout=12000, args=["--no-sandbox", "--disable-blink-features=AutomationControlled"])
         try:
-            page = await context.new_page()
-            await page.goto("https://creator.douyin.com/creator-micro/content/upload", wait_until="domcontentloaded", timeout=90000)
-            douyin_logger.info(_msg("🧭", "小人正在赶往图文发布页"))
-            await page.wait_for_url("https://creator.douyin.com/creator-micro/content/upload", timeout=90000)
-
+            context = await browser.new_context(
+                storage_state=f"{self.account_file}",
+                permissions=["geolocation"],
+            )
+            context = await set_init_script(context)
+            page = await self.open_upload_page(context)
             await self.upload_note_content(page)
-            upload_success = True
+            await context.storage_state(path=self.account_file)
+            douyin_logger.success(_msg("🥳", "cookie 更新完毕"))
         finally:
-            if upload_success:
-                await context.storage_state(path=self.account_file)
-                douyin_logger.success(_msg("🥳", "cookie 更新完毕"))
-                await asyncio.sleep(2)
-            await context.close()
-            await browser.close()
+            try:
+                await asyncio.wait_for(browser.close(), timeout=5)
+            except Exception as exc:
+                douyin_logger.warning(_msg("⚠️", f"关闭抖音图文浏览器失败（{type(exc).__name__}）"))
 
     async def douyin_upload_note(self):
         async with async_playwright() as playwright:

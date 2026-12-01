@@ -30,3 +30,22 @@ class DouyinUploadWaitTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(douyin.DouYinVideo._upload_request_host(request), "upload.example.com")
         request.method = "GET"
         self.assertIsNone(douyin.DouYinVideo._upload_request_host(request))
+
+    async def test_video_validation_does_not_launch_a_separate_browser(self):
+        uploader = douyin.DouYinVideo("标题", "video.mp4", [], 0, "account.json")
+        browser = Mock(close=AsyncMock())
+        launch = AsyncMock(return_value=browser)
+        playwright = Mock(chromium=Mock(launch=launch))
+
+        with (
+            patch.object(douyin.os.path, "exists", return_value=True),
+            patch.object(douyin, "cookie_auth", AsyncMock()) as cookie_auth,
+            patch.object(uploader, "validate_video_file", return_value="video.mp4"),
+            patch.object(uploader, "_upload_video_in_browser", AsyncMock(side_effect=RuntimeError("upload failed"))),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "upload failed"):
+                await uploader.upload(playwright)
+
+        cookie_auth.assert_not_awaited()
+        launch.assert_awaited_once()
+        browser.close.assert_awaited_once()
