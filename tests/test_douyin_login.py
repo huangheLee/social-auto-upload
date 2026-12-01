@@ -98,3 +98,43 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "manual_verification_required")
         self.assertIn("--headed", result["message"])
         page.context.new_page.assert_not_awaited()
+
+
+class DouyinCookieCheckTests(unittest.IsolatedAsyncioTestCase):
+    async def test_browser_start_timeout_is_reported_instead_of_marking_cookie_expired(self):
+        from contextlib import asynccontextmanager
+        from unittest.mock import patch
+
+        launch = AsyncMock(side_effect=TimeoutError())
+
+        @asynccontextmanager
+        async def playwright():
+            yield Mock(chromium=Mock(launch=launch))
+
+        with patch.object(douyin.os.path, "exists", return_value=True), patch.object(
+            douyin, "async_playwright", playwright,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "启动浏览器.*超时"):
+                await douyin.cookie_auth("account.json")
+        launch.assert_awaited_once()
+
+    async def test_browser_network_timeout_is_reported_and_browser_is_closed(self):
+        from contextlib import asynccontextmanager
+        from unittest.mock import patch
+
+        page = Mock(goto=AsyncMock(side_effect=douyin.PlaywrightTimeoutError("slow navigation")))
+        context = Mock(new_page=AsyncMock(return_value=page))
+        browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
+        launch = AsyncMock(return_value=browser)
+
+        @asynccontextmanager
+        async def playwright():
+            yield Mock(chromium=Mock(launch=launch))
+
+        with patch.object(douyin.os.path, "exists", return_value=True), patch.object(
+            douyin, "async_playwright", playwright,
+        ), patch.object(douyin, "set_init_script", AsyncMock(return_value=context)):
+            with self.assertRaisesRegex(RuntimeError, "加载抖音创作者中心.*超时"):
+                await douyin.cookie_auth("account.json")
+        launch.assert_awaited_once()
+        browser.close.assert_awaited_once()

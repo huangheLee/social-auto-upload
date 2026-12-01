@@ -25,6 +25,11 @@ from utils.log import douyin_logger
 
 DOUYIN_PUBLISH_STRATEGY_IMMEDIATE = "immediate"
 DOUYIN_UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
+DOUYIN_UPLOAD_INPUT = (
+    "input.upload-btn-input, div[class^='container'] input[accept], "
+    "div[class^='container'] input[type='file'], div[class^='container'] input.upload-input"
+)
+DOUYIN_COOKIE_CHECK_TIMEOUT = 40
 DOUYIN_PUBLISH_STRATEGY_SCHEDULED = "scheduled"
 
 
@@ -117,24 +122,52 @@ async def cookie_auth(account_file):
         return False
 
     use_headless = os.environ.get("DOUYIN_COOKIE_AUTH_HEADLESS", "true").lower() in ("1", "true", "yes")
-    launch_kwargs = {"headless": use_headless, "channel": "chromium", "args": ["--no-sandbox", "--disable-blink-features=AutomationControlled"]}
-    for _attempt in range(3):
+    stage = "启动浏览器"
+
+    async def check() -> bool:
+        nonlocal stage
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(**launch_kwargs)
+            browser = await playwright.chromium.launch(headless=use_headless, channel="chromium", timeout=12000)
             try:
+                stage = "恢复登录会话"
                 context = await browser.new_context(storage_state=account_file)
-                context = await set_init_script(context)
+                await set_init_script(context)
                 page = await context.new_page()
-                await page.goto("https://creator.douyin.com/creator-micro/content/upload", wait_until="domcontentloaded", timeout=90000)
-                await page.wait_for_timeout(2500)  # 等页面稳定，避免瞬时跳转误判
-                has_login = await page.get_by_text("手机号登录").count() or await page.get_by_text("扫码登录").count()
-                if "content/upload" in page.url and not has_login:
+                stage = "加载抖音创作者中心"
+                douyin_logger.info(_msg("🔍", "正在连接抖音创作者中心，验证已有会话"))
+                response = await page.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=18000)
+                if response is not None:
+                    if response.status == 401:
+                        return False
+                    if response.status >= 400:
+                        raise RuntimeError(f"抖音创作者中心返回 HTTP {response.status}，暂时无法验证登录状态")
+
+                stage = "等待上传页或登录提示"
+                login_notice = page.get_by_text(re.compile(r"^(手机号登录|扫码登录)$")).filter(visible=True)
+                upload_input = page.locator(DOUYIN_UPLOAD_INPUT)
+                try:
+                    await upload_input.or_(login_notice).first.wait_for(state="attached", timeout=6000)
+                except PlaywrightTimeoutError:
+                    pass
+                if await login_notice.count():
+                    return False
+                if page.url.split("?", 1)[0].rstrip("/") == DOUYIN_UPLOAD_URL and await upload_input.count():
+                    douyin_logger.success(_msg("🥳", "抖音创作者中心会话检查通过"))
                     return True
-            except Exception:
-                pass
+                raise RuntimeError("抖音页面未显示上传控件或登录提示，无法确认会话状态")
             finally:
-                await browser.close()
-    return False
+                try:
+                    await asyncio.wait_for(browser.close(), timeout=3)
+                except Exception as exc:
+                    douyin_logger.warning(_msg("⚠️", f"关闭抖音检查浏览器失败（{type(exc).__name__}）"))
+
+    douyin_logger.info(_msg("🧭", "正在启动浏览器检查抖音会话"))
+    try:
+        return await asyncio.wait_for(check(), timeout=DOUYIN_COOKIE_CHECK_TIMEOUT)
+    except (TimeoutError, asyncio.TimeoutError, PlaywrightTimeoutError) as exc:
+        raise RuntimeError(
+            f"抖音登录状态检查在「{stage}」阶段超时，请检查服务器浏览器和到创作者中心的网络"
+        ) from exc
 
 
 async def douyin_setup(account_file, handle=False, return_detail=False, qrcode_callback=None, headless: bool = LOCAL_CHROME_HEADLESS, cdp_url: str | None = None):
@@ -225,10 +258,7 @@ async def _verify_douyin_login_in_context(page: Page) -> bool:
         if probe.url.split("?", 1)[0].rstrip("/") != DOUYIN_UPLOAD_URL:
             douyin_logger.info(_msg("⏳", "上传页请求已跳转，当前会话尚未通过验证"))
             return False
-        await probe.locator(
-            "input.upload-btn-input, div[class^='container'] input[accept], "
-            "div[class^='container'] input[type='file'], div[class^='container'] input.upload-input"
-        ).first.wait_for(
+        await probe.locator(DOUYIN_UPLOAD_INPUT).first.wait_for(
             state="attached", timeout=5000,
         )
         return probe.url.split("?", 1)[0].rstrip("/") == DOUYIN_UPLOAD_URL
