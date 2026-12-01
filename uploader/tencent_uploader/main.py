@@ -238,25 +238,28 @@ async def _is_tencent_login_completed(page: Page) -> bool:
 
 
 async def _verify_tencent_creator_page(page: Page) -> bool:
-    stage = "加载创作者首页"
+    stage = "等待创作者首页响应"
     started = time.monotonic()
 
     async def verify():
         nonlocal stage
-        response = await page.goto(TENCENT_HOME_URL, wait_until="domcontentloaded", timeout=12000)
-        if response is not None and response.status >= 400:
-            tencent_logger.warning(f"视频号创作者首页返回 HTTP {response.status}")
-            return False
+        url = urlsplit(page.url)
+        if not (url.scheme == "https" and url.hostname == "channels.weixin.qq.com"
+                and url.path.rstrip("/") in {"/platform", "/platform/post/create", "/platform/post/list"}):
+            response = await page.goto(TENCENT_HOME_URL, wait_until="commit", timeout=20000)
+            if response is not None and response.status >= 400:
+                tencent_logger.warning(f"视频号创作者首页返回 HTTP {response.status}")
+                return False
         stage = "等待创作者页面显示登录后的操作入口"
         if await _is_tencent_login_completed(page):
             return True
         await page.get_by_role("button", name="发表视频", exact=True).first.wait_for(
-            state="visible", timeout=8000,
+            state="visible", timeout=20000,
         )
         return await _is_tencent_login_completed(page)
 
     try:
-        return await asyncio.wait_for(verify(), timeout=22)
+        return await asyncio.wait_for(verify(), timeout=42)
     except Exception as exc:
         url = urlsplit(page.url)
         login_page = url.hostname == "channels.weixin.qq.com" and (
@@ -379,18 +382,8 @@ async def _wait_for_tencent_login(
             if await _verify_tencent_creator_page(page):
                 tencent_logger.success("已确认视频号创作者中心登录成功")
                 return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
-            tencent_logger.warning("网页会话验证未通过，正在返回登录页并获取新的二维码")
-            await asyncio.wait_for(
-                page.goto(TENCENT_LOGIN_URL, wait_until="domcontentloaded", timeout=12000),
-                timeout=15,
-            )
-            qrcode_info = await _save_tencent_qrcode(
-                page, account_file, previous_qrcode_path=qrcode_path, qrcode_callback=qrcode_callback,
-            )
-            qrcode_path = Path(qrcode_info["image_path"])
-            scanned_logged = False
-            verify_after = None
-            initial_cookies = await asyncio.wait_for(_tencent_login_cookies(page), timeout=8)
+            tencent_logger.info("暂未验证到创作者页面，保留当前浏览器会话，稍后复查")
+            verify_after = time.monotonic() + 20
 
         if await _is_tencent_qrcode_expired(page):
             tencent_logger.warning(_msg("😵", "二维码失效了，马上去刷新"))

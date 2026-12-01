@@ -88,3 +88,25 @@ def test_login_keeps_existing_qr_while_waiting_for_browser_authorization():
         page.context.new_page.assert_not_called()
 
     asyncio.run(scenario())
+
+
+def test_login_keeps_current_session_after_creator_page_timeout():
+    from unittest.mock import AsyncMock, Mock, patch
+
+    from uploader.tencent_uploader import main as tencent
+
+    async def scenario():
+        page = Mock(url=tencent.TENCENT_LOGIN_URL, goto=AsyncMock(side_effect=TimeoutError))
+        with (
+            patch.object(tencent, "time", Mock(monotonic=Mock(side_effect=[0, 6, 6, 26, 26]))),
+            patch.object(tencent, "_is_tencent_qrcode_scanned", AsyncMock(return_value=False)),
+            patch.object(tencent, "_tencent_login_cookies", AsyncMock(side_effect=[set(), {"changed"}])),
+            patch.object(tencent, "_is_tencent_qrcode_expired", AsyncMock(return_value=False)),
+            patch.object(tencent, "_save_tencent_qrcode", AsyncMock()) as save_qr,
+        ):
+            result = await tencent._wait_for_tencent_login(page, "session.json", None, poll_interval=0, max_checks=1)
+        assert result["status"] == "timeout"
+        page.goto.assert_awaited_once_with(tencent.TENCENT_HOME_URL, wait_until="commit", timeout=20000)
+        save_qr.assert_not_awaited()
+
+    asyncio.run(scenario())
