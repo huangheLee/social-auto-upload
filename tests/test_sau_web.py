@@ -290,3 +290,67 @@ class WebWorkspaceTests(unittest.TestCase):
                 response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("分组已变化", response.get_json()["error"])
+
+    def test_video_queue_preview_and_cancel_do_not_interrupt_running_task(self):
+        import json
+        from threading import Event
+
+        first_running = Event()
+        release_first = Event()
+
+        def execute(_job, argv):
+            if "--title=第一条" in argv:
+                first_running.set()
+                release_first.wait(5)
+            return 0
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "cookies").mkdir()
+            (base / "cookies" / "douyin_test.json").touch()
+            with patch("sau_web.BASE_DIR", base), patch("sau_web.execute_cli", side_effect=execute) as worker:
+                def submit(title):
+                    config = {
+                        "platforms": ["douyin"], "groups": [0], "targets": [["douyin", "test"]],
+                        "duration": 125, "shared": {"title": title},
+                    }
+                    response = self.client.post("/web/video-batches", data={
+                        "config": json.dumps(config), "confirmed": "1",
+                        "video": (io.BytesIO(b"preview-data"), "clip.mp4"),
+                    }, headers=self.headers)
+                    self.assertEqual(response.status_code, 202, response.get_json())
+                    return response.get_json()
+
+                first = submit("第一条")
+                try:
+                    self.assertTrue(first_running.wait(2))
+                    second = submit("要取消")
+                    third = submit("下一条")
+                    self.assertEqual(second["state"], "queued")
+                    self.assertEqual(third["state"], "queued")
+                    self.assertEqual(worker.call_count, 1)
+                    jobs_after_refresh = {job["id"]: job for job in self.client.get("/web/jobs").get_json()}
+                    saved = jobs_after_refresh[first["id"]]
+                    self.assertEqual((saved["title"], saved["duration"], saved["video_name"]), ("第一条", 125, "clip.mp4"))
+                    with self.client.get(
+                        f"/web/video-batches/{first['id']}/video", headers={"Range": "bytes=0-3"},
+                    ) as response:
+                        self.assertEqual(response.status_code, 206)
+                        self.assertEqual(response.data, b"prev")
+                    self.assertEqual(self.client.post(
+                        f"/web/video-batches/{first['id']}/cancel", headers=self.headers,
+                    ).status_code, 409)
+                    cancelled = self.client.post(f"/web/video-batches/{second['id']}/cancel", headers=self.headers)
+                    self.assertEqual(cancelled.get_json()["state"], "cancelled")
+                    self.assertEqual(self.client.get(f"/web/video-batches/{second['id']}/video").status_code, 404)
+                finally:
+                    release_first.set()
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    last = self.client.get(f"/web/jobs/{third['id']}").get_json()
+                    if last["state"] == "finished":
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(last["state"], "finished")
+                self.assertEqual(worker.call_count, 2)
+                self.assertIn("--title=下一条", worker.call_args.args[1])

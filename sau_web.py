@@ -5,9 +5,11 @@ import argparse
 from collections import deque
 from functools import lru_cache
 import json
+import math
+from mimetypes import guess_type
 import os
 from pathlib import Path, PurePosixPath
-from shutil import rmtree
+from shutil import rmtree, which
 import re
 import signal
 import sqlite3
@@ -51,6 +53,7 @@ OUTPUTS = {"output": "sau-rendered.html", "result": "result.json"}
 ARTIFACTS = ("sau-rendered.html", "article.zip", "result.json")
 VIDEO_SHARED_FIELDS = {"account", "file", "thumbnail", "title", "desc", "declaration", "collection"}
 jobs = {}
+JOB_HISTORY_LIMIT = 12
 jobs_lock = Lock()
 account_check_lock = Lock()
 
@@ -281,12 +284,15 @@ def start_account_scheduler(app):
                 if not candidate:
                     continue
                 with jobs_lock:
+                    start_next_video_batch()
                     if any(job["state"] == "running" for job in jobs.values()) or not account_check_lock.acquire(blocking=False):
                         continue
                 try:
                     check_account_in_background(*candidate)
                 finally:
-                    account_check_lock.release()
+                    with jobs_lock:
+                        account_check_lock.release()
+                        start_next_video_batch()
             except (OSError, sqlite3.Error):
                 app.logger.exception("定时账号检测失败")
 
@@ -542,13 +548,35 @@ def run_job(job, argv):
         job["state"] = "finished" if code == 0 else "failed"
         if code != 0:
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
+        start_next_video_batch()
     qr_path.unlink(missing_ok=True)
+
+
+def start_next_video_batch():
+    if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
+        return
+    for job in jobs.values():
+        if job["state"] == "queued":
+            job["state"] = "running"
+            commands = job.pop("commands")
+            Thread(target=run_video_batch, args=(job, commands), daemon=True).start()
+            return
+
+
+def make_job_history_space():
+    if len(jobs) < JOB_HISTORY_LIMIT:
+        return True
+    for job_id, job in jobs.items():
+        if job["state"] not in {"running", "queued"}:
+            jobs.pop(job_id)["temp"].cleanup()
+            return True
+    return False
 
 
 def snapshot(job_id, job, include_log=True):
     directory = Path(job["temp"].name)
     artifacts = []
-    if job["state"] != "running":
+    if job["state"] not in {"running", "queued"}:
         for name in ARTIFACTS:
             if (directory / name).is_file():
                 artifacts.append(name)
@@ -560,6 +588,10 @@ def snapshot(job_id, job, include_log=True):
         response["account"] = job["account"]
     if "targets" in job:
         response["targets"] = [dict(item) for item in job["targets"]]
+        response["title"] = job["title"]
+        response["duration"] = job["duration"]
+        response["video_name"] = job["video_path"].name
+        response["has_video"] = job["state"] in {"queued", "running"}
     if include_log:
         response["log"] = "".join(job["log"])
         qr_path = login_qrcode_path(job)
@@ -610,8 +642,9 @@ def job_collection():
         if any(job["state"] == "running" for job in jobs.values()):
             temp.cleanup()
             return jsonify(error="已有任务运行中，完成后可提交下一项"), 409
-        if len(jobs) >= 12:
-            jobs.pop(next(iter(jobs)))["temp"].cleanup()
+        if not make_job_history_space():
+            temp.cleanup()
+            return jsonify(error="视频排队任务已满"), 409
         job_id = uuid4().hex
         job = {
             "platform": platform, "action": operation, "state": "running",
@@ -712,7 +745,28 @@ def video_batch_commands(parser, commands, config, directory):
         except ValueError as exc:
             raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
         result.append((platform, alias, argv))
-    return result
+    return result, Path(video_path)
+
+
+def video_duration(value, path):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            if math.isfinite(value) and value > 0:
+                return value
+        except OverflowError:
+            pass
+    ffprobe = which("ffprobe")
+    if not ffprobe:
+        return None
+    try:
+        response = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, check=True, timeout=5,
+        )
+        duration = float(response.stdout.strip())
+        return duration if math.isfinite(duration) and duration > 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def run_video_batch(job, commands):
@@ -735,6 +789,7 @@ def run_video_batch(job, commands):
     with jobs_lock:
         job["code"] = int(bool(failures))
         job["state"] = "failed" if failures else "finished"
+        start_next_video_batch()
 
 
 @web.post("/video-batches")
@@ -743,36 +798,75 @@ def submit_video_batch():
         abort(403)
     if request.form.get("confirmed") != "1":
         return jsonify(error="请确认发布范围"), 400
-    with jobs_lock:
-        if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
-            return jsonify(error="已有任务或账号检查正在运行，请稍后提交"), 409
     temp = TemporaryDirectory(prefix="sau-web-video-")
     try:
         config = json.loads(request.form.get("config", ""))
         if not isinstance(config, dict):
             raise ValueError("批量发布配置无效")
         parser, commands = command_catalog()
-        selected = video_batch_commands(parser, commands, config, Path(temp.name))
+        selected, video_path = video_batch_commands(parser, commands, config, Path(temp.name))
+        duration = video_duration(config.get("duration"), video_path)
     except (ValueError, OSError) as exc:
         temp.cleanup()
         return jsonify(error=str(exc)), 400
     with jobs_lock:
-        if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
+        if not make_job_history_space():
             temp.cleanup()
-            return jsonify(error="已有任务或账号检查正在运行，请稍后提交"), 409
-        if len(jobs) >= 12:
-            jobs.pop(next(iter(jobs)))["temp"].cleanup()
+            return jsonify(error="视频排队任务已满"), 409
         job_id = uuid4().hex
         job = {
-            "platform": "batch", "action": "upload-video", "state": "running", "code": None,
+            "platform": "batch", "action": "upload-video", "state": "queued", "code": None,
+            "title": config["shared"]["title"], "duration": duration, "video_path": video_path,
+            "commands": selected,
             "targets": [{"platform": platform, "alias": alias, "state": "queued"}
                         for platform, alias, _ in selected],
             "attachments": [], "temp": temp,
             "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=250),
         }
         jobs[job_id] = job
-        Thread(target=run_video_batch, args=(job, selected), daemon=True).start()
+        start_next_video_batch()
         return jsonify(snapshot(job_id, job)), 202
+
+
+@web.post("/video-batches/<job_id>/cancel")
+def cancel_video_batch(job_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None or "targets" not in job:
+            abort(404)
+        if job["state"] != "queued":
+            return jsonify(error="只有排队中的任务可以取消"), 409
+        job["state"] = "cancelled"
+        job.pop("commands", None)
+        for target in job["targets"]:
+            target["state"] = "cancelled"
+        job["log"].append("已取消排队任务。\n")
+        try:
+            job["temp"].cleanup()
+        except OSError:
+            job["log"].append("清理取消任务的临时素材失败。\n")
+        start_next_video_batch()
+        return jsonify(snapshot(job_id, job))
+
+
+@web.get("/video-batches/<job_id>/video")
+def preview_batch_video(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job["state"] not in {"queued", "running"} or "video_path" not in job:
+            abort(404)
+        path = job["video_path"]
+        mimetype = guess_type(path.name)[0] or "video/mp4"
+        if not mimetype.startswith("video/") or not path.is_file():
+            abort(404)
+        try:
+            response = send_file(path, mimetype=mimetype, conditional=True)
+        except FileNotFoundError:
+            abort(404)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
 
 @web.get("/jobs/<job_id>")

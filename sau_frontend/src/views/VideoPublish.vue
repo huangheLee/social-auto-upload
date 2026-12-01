@@ -67,7 +67,7 @@
               <label for="video-file">视频 <b>*</b></label>
               <input id="video-file" class="file-input" type="file" accept="video/*,.mov,.mkv" @change="selectMedia('video', $event.target.files[0])" />
               <div v-if="videoUrl" class="preview video-preview">
-                <video v-if="!videoPreviewError" :key="videoUrl" :src="videoUrl" controls preload="metadata" @error="videoPreviewError = true" />
+                <video v-if="!videoPreviewError" :key="videoUrl" :src="videoUrl" controls preload="metadata" @loadedmetadata="readVideoDuration" @error="videoPreviewError = true" />
                 <span v-else class="preview-message">浏览器无法预览此视频，文件仍可提交。</span>
               </div>
               <label v-else for="video-file" class="drop-zone video-zone" @dragover.prevent @drop.prevent="selectMedia('video', $event.dataTransfer.files[0])">
@@ -130,19 +130,36 @@
       <div class="publish-bar">
         <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
         <span v-if="progress" role="status">{{ progress }}</span>
-        <span v-else-if="busy">有任务正在运行</span>
+        <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
         <span v-else>{{ targets.length ? `将处理 ${targets.length} 个账号` : '请先选择平台和账号分组' }}</span>
-        <el-button type="primary" size="large" native-type="submit" :loading="submitting" :disabled="busy">批量发布</el-button>
+        <el-button type="primary" size="large" native-type="submit" :loading="submitting" :disabled="submitting">
+          {{ busy ? '加入队列' : '批量发布' }}
+        </el-button>
       </div>
     </form>
 
     <section v-if="history.length" class="surface history" aria-labelledby="video-jobs-heading">
       <div class="section-heading"><h2 id="video-jobs-heading">视频任务</h2><el-button text @click="refresh">刷新</el-button></div>
+      <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
       <div class="history-list">
-        <button type="button" v-for="job in history" :key="job.id" :aria-pressed="selected?.id === job.id"
-          @click="selectedId = job.id">
-          {{ job.targets ? `批量发布 · ${job.targets.length} 个账号` : platformLabel(job.platform) }} · {{ states[job.state] }}
-        </button>
+        <div v-for="job in orderedHistory" :key="job.id" class="history-item">
+          <button type="button" :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
+            <span>{{ job.title || (job.targets ? '批量发布' : platformLabel(job.platform)) }}</span>
+            <small v-if="job.duration">{{ formatDuration(job.duration) }}</small>
+            <small>{{ states[job.state] }}</small>
+          </button>
+          <el-button v-if="job.state === 'queued'" type="danger" text size="small"
+            :loading="cancelling === job.id" @click="cancelJob(job)">取消排队</el-button>
+        </div>
+      </div>
+      <div v-if="selected?.title" class="task-media">
+        <video v-if="selected.has_video" :key="selected.id"
+          :src="`${api}/video-batches/${selected.id}/video`" controls preload="none"
+          :aria-label="`${selected.title}的视频预览`" />
+        <div>
+          <h3>{{ selected.title }}</h3>
+          <p>{{ selected.video_name }} · {{ formatDuration(selected.duration) }}</p>
+        </div>
       </div>
       <ul v-if="selected?.targets" class="batch-results">
         <li v-for="target in selected.targets" :key="target.platform + '/' + target.alias">
@@ -178,6 +195,7 @@ const cover = ref(null)
 const videoUrl = ref('')
 const coverUrl = ref('')
 const videoPreviewError = ref(false)
+const duration = ref(null)
 const settings = reactive({})
 const extraFiles = reactive({})
 const jobs = ref([])
@@ -190,12 +208,14 @@ const progress = ref('')
 const error = ref('')
 const loadError = ref('')
 const checking = ref(false)
+const cancelling = ref('')
+const queueError = ref('')
 let timer
 let refreshing = false
 let revision = 0
 let disposed = false
 
-const states = { queued: '排队中', running: '运行中', finished: '命令完成', failed: '失败' }
+const states = { queued: '排队中', running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已取消' }
 const common = new Set(['account', 'file', 'thumbnail', 'title', 'desc', 'declaration', 'collection'])
 const fieldLabels = {
   schedule: '定时发布', tags: '标签（逗号分隔）', thumbnail_landscape: '横版封面', thumbnail_portrait: '竖版封面',
@@ -212,8 +232,14 @@ const platformSettings = computed(() => options.value.filter(item => platforms.v
 })).filter(item => item.fields.length))
 const hasRequiredSettings = computed(() => platformSettings.value.some(item => item.fields.some(field => field.required)))
 const history = computed(() => jobs.value.filter(job => job.action === 'upload-video'))
-const selected = computed(() => history.value.find(job => job.id === selectedId.value) || history.value[0])
-const busy = computed(() => checking.value || jobs.value.some(job => job.state === 'running'))
+const orderedHistory = computed(() => [
+  ...history.value.filter(job => job.state === 'running'),
+  ...history.value.filter(job => job.state === 'queued').reverse(),
+  ...history.value.filter(job => !['running', 'queued'].includes(job.state)),
+])
+const queueCount = computed(() => history.value.filter(job => job.state === 'queued').length)
+const selected = computed(() => history.value.find(job => job.id === selectedId.value) || orderedHistory.value[0])
+const busy = computed(() => checking.value || jobs.value.some(job => ['running', 'queued'].includes(job.state)))
 
 function platformLabel(key) { return options.value.find(item => item.key === key)?.label || key }
 function supports(key) { return options.value.some(item => platforms.value.includes(item.key) && item.video.fields.some(field => field.key === key)) }
@@ -234,9 +260,26 @@ function selectMedia(kind, file) {
   const selected = kind === 'video' ? video : cover
   const url = kind === 'video' ? videoUrl : coverUrl
   if (url.value) URL.revokeObjectURL(url.value)
-  if (kind === 'video') videoPreviewError.value = false
+  if (kind === 'video') {
+    videoPreviewError.value = false
+    duration.value = null
+  }
   selected.value = file
   url.value = URL.createObjectURL(file)
+}
+
+function readVideoDuration(event) {
+  const seconds = event.target.duration
+  duration.value = Number.isFinite(seconds) && seconds > 0 ? seconds : null
+}
+
+function formatDuration(seconds) {
+  if (!seconds) return '时长未知'
+  const total = Math.floor(seconds)
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor(total / 60) % 60
+  const remainder = String(total % 60).padStart(2, '0')
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${remainder}` : `${minutes}:${remainder}`
 }
 
 function clearCover() {
@@ -283,8 +326,32 @@ watch(() => selected.value?.id, () => {
   refreshDetail().catch(() => {})
 })
 
+async function cancelJob(job) {
+  if (cancelling.value) return
+  cancelling.value = job.id
+  queueError.value = ''
+  try {
+    await ElMessageBox.confirm(`取消排队中的「${job.title}」？`, '取消排队', {
+      confirmButtonText: '取消任务', cancelButtonText: '保留任务', type: 'warning',
+    })
+    const { data } = await axios.post(`${api}/video-batches/${job.id}/cancel`, null, {
+      headers: { 'X-SAU-Web': '1' },
+    })
+    revision++
+    jobs.value = jobs.value.map(item => item.id === data.id ? data : item)
+    if (selected.value?.id === data.id) detail.value = data
+  } catch (cause) {
+    if (cause instanceof Error) {
+      queueError.value = cause.response?.data?.error || cause.message
+      await refresh()
+    }
+  } finally {
+    cancelling.value = ''
+  }
+}
+
 async function submit() {
-  if (submitting.value || busy.value) return
+  if (submitting.value) return
   error.value = ''
   if (!platforms.value.length || !groupIds.value.length || missingPlatforms.value.length) {
     error.value = '请选择发布平台，以及每个平台都有账号的分组'
@@ -319,6 +386,7 @@ async function submit() {
   data.append('config', JSON.stringify({
     platforms: platforms.value,
     groups: groupIds.value,
+    duration: duration.value,
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
     shared: { title: title.value.trim(), desc: description.value, declaration: declaration.value.trim(), collection: collection.value.trim() },
     advanced,
@@ -424,6 +492,12 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .publish-bar :deep(.el-alert) { flex-basis: 100%; }
 .publish-bar :deep(.el-button--primary) { --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
 .history-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-item { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.history-item button { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; text-align: left; min-width: 0; }
+.history-item small { color: var(--muted); }
+.task-media { display: flex; flex-wrap: wrap; align-items: start; gap: 14px; margin-top: 14px; }
+.task-media video { display: block; width: min(260px, 100%); aspect-ratio: 16 / 9; object-fit: contain; border-radius: 8px; background: #182433; }
+.task-media p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .history-list button { padding: 7px 10px; background: white; border: 1px solid var(--line); border-radius: 8px; color: inherit; cursor: pointer; }
 .history-list button[aria-pressed=true] { background: #edf7f7; border-color: var(--accent); }
 .batch-results { font-size: 13px; }
