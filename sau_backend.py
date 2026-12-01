@@ -14,6 +14,7 @@ from sau_web import web
 
 active_queues = {}
 app = Flask(__name__)
+PUBLIC_WEB_HOST = "video.zijing.org.cn"
 
 app.register_blueprint(web)
 
@@ -25,12 +26,19 @@ app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 ** 3
 def protect_local_requests():
     host = request.host.split(":")[0]
     origin = request.headers.get("Origin")
+    allowed_origins = {
+        f"http://{request.host}",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        f"http://{PUBLIC_WEB_HOST}",
+        f"https://{PUBLIC_WEB_HOST}",
+    }
     peer = ipaddress.ip_address(request.remote_addr or "0.0.0.0")
     container_peer = os.getenv("SAU_WEB_CONTAINER") == "1" and peer.is_private
     if (not (peer.is_loopback or container_peer)
-            or host not in {"localhost", "127.0.0.1"}
+            or host not in {"localhost", "127.0.0.1", PUBLIC_WEB_HOST}
             or request.headers.get("Sec-Fetch-Site") == "cross-site"
-            or (origin and origin not in {f"http://{request.host}", "http://localhost:5173", "http://127.0.0.1:5173"})):
+            or (origin and origin not in allowed_origins)):
         return jsonify(error="仅支持本机访问"), 403
     if request.blueprint != "sau_web":
         request.max_content_length = 160 * 1024 * 1024

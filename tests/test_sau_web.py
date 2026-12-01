@@ -87,3 +87,16 @@ class WebWorkspaceTests(unittest.TestCase):
     def test_jobs_require_local_origin_and_explicit_mutation_header(self):
         self.assertEqual(self.client.get("/web/catalog", headers={"Origin": "https://example.com"}).status_code, 403)
         self.assertEqual(self.client.post("/web/jobs", data={"platform": "article", "action": "themes"}).status_code, 403)
+
+    def test_local_reverse_proxy_can_forward_public_domain(self):
+        origin = "https://video.zijing.org.cn"
+        for host in ("video.zijing.org.cn", "127.0.0.1:5409"):
+            response = self.client.get("/web/catalog", headers={"Host": host, "Origin": origin})
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(
+            "/web/catalog", headers={"Host": "video.zijing.org.cn", "Origin": "https://example.com"},
+        ).status_code, 403)
+        self.assertEqual(self.client.get(
+            "/web/catalog", headers={"Host": "video.zijing.org.cn"},
+            environ_overrides={"REMOTE_ADDR": "203.0.113.5"},
+        ).status_code, 403)
