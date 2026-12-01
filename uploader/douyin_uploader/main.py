@@ -7,6 +7,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from patchright.async_api import Page
 from patchright.async_api import Playwright
@@ -30,6 +31,8 @@ DOUYIN_UPLOAD_INPUT = (
     "div[class^='container'] input[type='file'], div[class^='container'] input.upload-input"
 )
 DOUYIN_COOKIE_CHECK_TIMEOUT = 40
+DOUYIN_VIDEO_UPLOAD_TIMEOUT = 600
+DOUYIN_VIDEO_UPLOAD_RETRIES = 1
 DOUYIN_PUBLISH_STRATEGY_SCHEDULED = "scheduled"
 
 
@@ -893,8 +896,61 @@ class DouYinVideo(DouYinBaseUploader):
             self.thumbnail_portrait_path = str(self.validate_image_file(self.thumbnail_portrait_path))
 
     async def handle_upload_error(self, page):
-        douyin_logger.warning(_msg("😵", "视频上传摔了一跤，小人马上重新上传"))
-        await page.locator('div.progress-div [class^="upload-btn-input"]').set_input_files(self.file_path)
+        upload_input = page.locator('div.progress-div [class^="upload-btn-input"]').first
+        await upload_input.set_input_files(self.file_path, timeout=15000)
+
+    @staticmethod
+    def _upload_request_host(request):
+        url = urlsplit(request.url)
+        host = url.hostname or ""
+        if request.method in {"POST", "PUT", "PATCH"} and re.search(
+            r"upload|(?:^|[.\-/])tos(?:[.\-/]|$)", host + url.path, re.I,
+        ):
+            return host
+        return None
+
+    def _log_upload_request_failure(self, request):
+        host = self._upload_request_host(request)
+        if host:
+            error = re.search(r"net::ERR_[A-Z_]+", request.failure or "")
+            douyin_logger.warning(_msg("⚠️", f"上传请求失败（{host}）：{error.group() if error else '网络请求中断'}"))
+
+    def _log_upload_response(self, response):
+        if response.status >= 400:
+            host = self._upload_request_host(response.request)
+            if host:
+                douyin_logger.warning(_msg("⚠️", f"上传服务 {host} 返回 HTTP {response.status}"))
+
+    async def wait_for_video_upload(self, page: Page) -> None:
+        complete = page.locator('[class^="long-card"] div:has-text("重新上传")').filter(visible=True).first
+        failure = page.locator('div.progress-div > div:has-text("上传失败")').filter(visible=True).first
+        retries = 0
+        clock = asyncio.get_running_loop().time
+        started = last_log = clock()
+        deadline = started + DOUYIN_VIDEO_UPLOAD_TIMEOUT
+        while clock() < deadline:
+            if await failure.is_visible():
+                reason = " ".join((await failure.inner_text(timeout=3000)).split())[:240] or "上传失败"
+                if retries >= DOUYIN_VIDEO_UPLOAD_RETRIES:
+                    raise RuntimeError(f"抖音视频上传重试后仍失败，未点击发布。平台提示：{reason}")
+                retries += 1
+                douyin_logger.warning(_msg("⚠️", f"抖音提示：{reason}，开始第 {retries} 次上传重试"))
+                await self.handle_upload_error(page)
+                # Wait for the old error to clear before judging the new attempt.
+                try:
+                    await failure.wait_for(state="hidden", timeout=8000)
+                except PlaywrightTimeoutError:
+                    raise RuntimeError(f"抖音重新上传后仍显示错误，未点击发布。平台提示：{reason}") from None
+            elif await complete.is_visible():
+                douyin_logger.success(_msg("🥳", "视频已经传完啦"))
+                return
+
+            now = clock()
+            if now - last_log >= 15:
+                douyin_logger.info(_msg("⏳", f"已等候 {int(now - started)} 秒，抖音仍未确认视频上传完成"))
+                last_log = now
+            await asyncio.sleep(min(2, max(0, deadline - now)))
+        raise TimeoutError(f"等待抖音视频上传超过 {DOUYIN_VIDEO_UPLOAD_TIMEOUT} 秒，未点击发布")
 
     async def handle_auto_video_cover(self, page):
         if await page.get_by_text("请设置封面后再发布").first.is_visible():
@@ -1078,6 +1134,15 @@ class DouYinVideo(DouYinBaseUploader):
         douyin_logger.info(_msg("🥳", "上传前检查通过"))
 
         browser = await playwright.chromium.launch(headless=self.headless, channel="chromium", args=["--no-sandbox", "--disable-blink-features=AutomationControlled"])
+        try:
+            await self._upload_video_in_browser(browser)
+        finally:
+            try:
+                await asyncio.wait_for(browser.close(), timeout=5)
+            except Exception as exc:
+                douyin_logger.warning(_msg("⚠️", f"关闭抖音上传浏览器失败（{type(exc).__name__}）"))
+
+    async def _upload_video_in_browser(self, browser):
         context = await browser.new_context(
             storage_state=f"{self.account_file}",
             permissions=["geolocation"],
@@ -1103,6 +1168,8 @@ class DouYinVideo(DouYinBaseUploader):
             # 最终兜底
             upload_input = page.locator("div[class^='container'] input").first
         await upload_input.wait_for(state="attached", timeout=60000)
+        page.on("requestfailed", self._log_upload_request_failure)
+        page.on("response", self._log_upload_response)
         await upload_input.set_input_files(self.file_path)
 
         while True:
@@ -1130,20 +1197,10 @@ class DouYinVideo(DouYinBaseUploader):
         await self.fill_title_and_description(page, self.title, self.desc, self.tags)
         douyin_logger.info(_msg("🏷️", f"小人一共贴了 {len(self.tags)} 个话题"))
 
-        while True:
-            try:
-                number = await page.locator('[class^="long-card"] div:has-text("重新上传")').count()
-                if number > 0:
-                    douyin_logger.success(_msg("🥳", "视频已经传完啦"))
-                    break
-                douyin_logger.info(_msg("🏃", "小人正在努力上传视频"))
-                await asyncio.sleep(2)
-                if await page.locator('div.progress-div > div:has-text("上传失败")').count():
-                    douyin_logger.error(_msg("😵", "检测到上传失败，小人准备重试"))
-                    await self.handle_upload_error(page)
-            except Exception:
-                douyin_logger.debug(_msg("🧍", "小人还在等视频上传完成"))
-                await asyncio.sleep(2)
+        douyin_logger.info(_msg("⏳", "正在等待抖音确认视频上传完成"))
+        await self.wait_for_video_upload(page)
+        page.remove_listener("requestfailed", self._log_upload_request_failure)
+        page.remove_listener("response", self._log_upload_response)
 
         if self.productLink and self.productTitle:
             douyin_logger.info(_msg("🛒", "小人正在设置商品链接"))
@@ -1217,7 +1274,6 @@ class DouYinVideo(DouYinBaseUploader):
         douyin_logger.success(_msg("🥳", "cookie 更新完毕"))
         await asyncio.sleep(2)
         await context.close()
-        await browser.close()
 
     async def douyin_upload_video(self):
         async with async_playwright() as playwright:
