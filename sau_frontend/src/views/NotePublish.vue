@@ -1,0 +1,498 @@
+<template>
+  <main class="note-workspace">
+    <header class="heading">
+      <h1>发布图文</h1>
+      <router-link to="/accounts">管理账号分组</router-link>
+    </header>
+
+    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
+    <form v-loading="loading" @submit.prevent="submit">
+      <section class="surface scope" aria-label="发布范围">
+        <label>平台
+          <el-select v-model="platforms" multiple filterable clearable aria-label="平台" placeholder="选择发布平台"
+            :disabled="!platformOptions.length">
+            <el-option v-for="item in platformOptions" :key="item.key" :label="item.label" :value="item.key" />
+          </el-select>
+        </label>
+        <label>分组
+          <el-select v-model="groupIds" multiple filterable clearable aria-label="分组" placeholder="选择账号分组"
+            :disabled="!groupOptions.length">
+            <el-option v-for="group in groupOptions" :key="group.id" :label="group.name" :value="group.id" />
+          </el-select>
+        </label>
+        <p v-if="!loading && !loadError && !platformOptions.length" class="scope-status">
+          暂无可发布图文的账号，请先在账号维护中添加。
+        </p>
+        <p v-else-if="platforms.length && groupIds.length" class="scope-status">
+          {{ missing.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : `将发布到 ${targets.length} 个账号` }}
+        </p>
+      </section>
+
+      <div class="compose">
+        <section class="surface writing" aria-label="作品信息">
+          <label for="note-title">标题</label>
+          <el-input id="note-title" v-model="title" placeholder="输入作品标题" />
+          <label id="note-body-label">正文</label>
+          <div class="editor-frame">
+            <div class="toolbar" role="group" aria-label="正文格式">
+              <button v-for="tool in tools" :key="tool.label" type="button" @mousedown.prevent
+                @click="format(tool.command, tool.value)">{{ tool.label }}</button>
+              <button type="button" @mousedown.prevent @click="pickInlineImage">插图</button>
+            </div>
+            <div ref="editor" class="editor" contenteditable="true" role="textbox" aria-multiline="true"
+              aria-labelledby="note-body-label" data-placeholder="在这里撰写正文…" @paste.prevent="pasteText" @drop.prevent></div>
+          </div>
+          <div class="editor-actions">
+            <el-button text native-type="button" @click="copyRichText">复制富文本</el-button>
+            <el-button text native-type="button" @click="exportHtml">导出 HTML</el-button>
+          </div>
+          <input ref="inlinePicker" type="file" :accept="imageAccept" hidden @change="insertInlineImage">
+        </section>
+
+        <section class="surface artwork" aria-labelledby="note-cover-label">
+          <h2 id="note-cover-label">封面</h2>
+          <div v-if="coverUrl" class="cover-preview"><img :src="coverUrl" alt="封面预览"></div>
+          <label v-else for="note-cover" class="cover-picker">
+            <el-icon><Picture /></el-icon>
+            <span>选择封面</span>
+            <small>JPG · PNG · WebP · GIF</small>
+          </label>
+          <input id="note-cover" class="visually-hidden" type="file" :accept="imageAccept" @change="updateCover">
+          <div v-if="cover" class="cover-actions">
+            <label for="note-cover">更换封面</label>
+            <el-button text native-type="button" @click="clearCover">移除</el-button>
+          </div>
+          <p v-if="hasImageNotes" class="hint">图片图文会将封面作为首图。</p>
+        </section>
+      </div>
+
+      <details class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
+        <summary>更多设置</summary>
+        <div class="advanced-fields">
+          <label v-if="hasImageNotes">追加图片
+            <input type="file" :accept="imageAccept" multiple @change="images = [...$event.target.files]">
+          </label>
+          <template v-if="hasArticles">
+            <label>长文原稿（文章平台优先使用）
+              <input type="file" accept=".md,.markdown,.html,.htm,.txt" @change="original = $event.target.files[0] || null">
+            </label>
+            <label v-if="original">原稿配图目录
+              <input type="file" webkitdirectory multiple @change="attachments = [...$event.target.files]">
+            </label>
+          </template>
+          <fieldset v-for="item in settingsPlatforms" :key="item.key">
+            <legend>{{ item.label }}</legend>
+            <label v-for="field in item.fields" :key="field.key">
+              {{ fieldLabels[field.key] || field.flag }}
+              <span v-if="field.required" class="required">必填</span>
+              <el-checkbox v-if="field.kind === 'checkbox'" v-model="settings[item.key][field.key]" />
+              <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'"
+                v-model="settings[item.key][field.key]" :aria-label="fieldLabels[field.key] || field.flag" :clearable="!field.required">
+                <template v-if="field.kind === 'browser'">
+                  <el-option label="无头浏览器" value="headless" /><el-option label="显示浏览器" value="headed" />
+                </template>
+                <template v-else>
+                  <el-option v-for="choice in field.choices" :key="choice" :value="choice" :label="String(choice)" />
+                </template>
+              </el-select>
+              <input v-else-if="field.kind === 'file'" type="file" accept=".txt,.md"
+                @change="platformFiles[item.key] = $event.target.files[0] || null">
+              <input v-else-if="field.kind === 'schedule'" v-model="settings[item.key][field.key]" type="datetime-local">
+              <el-input v-else v-model="settings[item.key][field.key]"
+                :type="field.kind === 'number' && !field.multiple ? 'number' : 'text'" />
+              <small v-if="field.help">{{ field.help }}</small>
+            </label>
+          </fieldset>
+        </div>
+      </details>
+      <div class="publish-bar">
+        <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+        <span v-if="progress" role="status">{{ progress }}</span>
+        <el-button type="primary" native-type="submit" size="large" :loading="submitting" :disabled="!targets.length || !!missing.length">
+          {{ busy ? '加入队列' : '提交图文' }}
+        </el-button>
+      </div>
+    </form>
+
+    <section v-if="history.length" class="surface history" aria-labelledby="note-jobs">
+      <div class="heading"><h2 id="note-jobs">图文任务</h2><el-button text @click="refresh">刷新</el-button></div>
+      <div v-for="job in history" :key="job.id" class="history-row">
+        <button type="button" :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
+          <span>{{ job.title || platformLabel(job.platform) }}</span><small>{{ states[job.state] }}</small>
+        </button>
+        <el-button v-if="job.action === 'publish-note' && job.state === 'queued'" text type="danger"
+          @click="cancel(job)">取消排队</el-button>
+      </div>
+      <ul v-if="selected?.targets" class="target-results">
+        <li v-for="target in selected.targets" :key="`${target.platform}/${target.alias}`">
+          <span>{{ platformLabel(target.platform) }} · {{ target.alias }}</span><small>{{ states[target.state] }}</small>
+        </li>
+      </ul>
+      <pre v-if="detail?.id === selected?.id && detail?.log" class="job-log">{{ detail.log }}</pre>
+      <a v-for="name in selected?.artifacts || []" :key="name" :href="`${api}/jobs/${selected.id}/files/${name}`" download>下载任务结果</a>
+    </section>
+  </main>
+</template>
+
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { Picture } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import axios from 'axios'
+
+const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
+const catalog = ref([])
+const accounts = ref([])
+const groups = ref([])
+const platforms = ref([])
+const groupIds = ref([])
+const title = ref('')
+const editor = ref()
+const inlinePicker = ref()
+const cover = ref()
+const coverUrl = ref('')
+const images = ref([])
+const original = ref()
+const attachments = ref([])
+const settings = reactive({})
+const platformFiles = reactive({})
+const advancedOpen = ref(false)
+const loading = ref(true)
+const submitting = ref(false)
+const loadError = ref('')
+const error = ref('')
+const progress = ref('')
+const jobs = ref([])
+const selectedId = ref('')
+const detail = ref()
+const inlineImages = new Map()
+let inlineId = 0
+let selection
+let timer
+let refreshing = false
+let disposed = false
+
+const imageAccept = 'image/jpeg,image/png,image/webp,image/gif'
+const states = { queued: '排队中', running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已取消' }
+const sharedFields = new Set(['account', 'title', 'note', 'content_file', 'cover', 'images'])
+const fieldLabels = {
+  tags: '标签', bgm: '背景音乐', schedule: '发布时间', headless: '浏览器模式', debug: '调试模式',
+  notef: '正文文本文件', theme: 'Markdown 主题', source: '来源', source_url: '来源链接', author: '作者',
+  cover_indices: '正文封面序号', visibility: '可见范围', declaration: '创作声明', digest: '摘要',
+  originality: '原创', prepare_only: '仅准备', no_broadcast: '关闭群发通知', proxy: '代理地址',
+  page: '公共主页', qr_timeout: '扫码等待时间（秒）', upload_timeout: '上传超时（秒）',
+}
+const tools = [
+  { label: '段落', command: 'formatBlock', value: 'p' },
+  { label: '小标题', command: 'formatBlock', value: 'h2' },
+  { label: '粗体', command: 'bold' }, { label: '斜体', command: 'italic' },
+  { label: '列表', command: 'insertUnorderedList' }, { label: '编号', command: 'insertOrderedList' },
+  { label: '引用', command: 'formatBlock', value: 'blockquote' },
+]
+const platformOptions = computed(() => catalog.value.filter(item => accounts.value.some(row => row.platform === item.key)))
+const groupOptions = computed(() => {
+  const keys = platforms.value.length ? platforms.value : platformOptions.value.map(item => item.key)
+  return groups.value.filter(group => accounts.value.some(row => keys.includes(row.platform) && row.group_id === group.id))
+})
+const selectedPlatforms = computed(() => catalog.value.filter(item => platforms.value.includes(item.key)))
+const settingsPlatforms = computed(() => selectedPlatforms.value.map(item => ({
+  ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
+    && (field.key !== 'theme' || /\.md(?:own|arkdown)?$/i.test(original.value?.name || ''))),
+})))
+const hasArticles = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-article'))
+const hasImageNotes = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-note'))
+const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
+const missing = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
+const history = computed(() => jobs.value.filter(job => ['publish-note', 'upload-note', 'upload-article'].includes(job.action)))
+const selected = computed(() => history.value.find(job => job.id === selectedId.value) || history.value[0])
+const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
+
+watch(platformOptions, list => {
+  const next = platforms.value.filter(key => list.some(item => item.key === key))
+  if (next.length !== platforms.value.length) platforms.value = next
+})
+watch(groupOptions, list => {
+  const next = groupIds.value.filter(id => list.some(group => group.id === id))
+  if (next.length !== groupIds.value.length) groupIds.value = next
+})
+watch(selectedPlatforms, list => {
+  for (const item of list) {
+    settings[item.key] ??= Object.fromEntries(item.action.fields.map(field => [
+      field.key, field.kind === 'browser' ? (field.default === false ? 'headed' : 'headless') : field.default ?? '',
+    ]))
+  }
+}, { flush: 'sync' })
+watch(() => selected.value?.id, () => { refreshDetail().catch(() => {}) })
+
+function platformLabel(key) { return catalog.value.find(item => item.key === key)?.label || key }
+function format(command, value = null) {
+  editor.value.focus()
+  document.execCommand(command, false, value)
+}
+function pasteText(event) { format('insertText', event.clipboardData.getData('text/plain')) }
+function updateCover(event) {
+  clearCover()
+  cover.value = event.target.files[0]
+  if (cover.value) coverUrl.value = URL.createObjectURL(cover.value)
+  event.target.value = ''
+}
+function clearCover() {
+  if (coverUrl.value) URL.revokeObjectURL(coverUrl.value)
+  coverUrl.value = ''
+  cover.value = undefined
+}
+function pickInlineImage() {
+  const current = window.getSelection()
+  selection = current.rangeCount && editor.value.contains(current.anchorNode) ? current.getRangeAt(0).cloneRange() : null
+  inlinePicker.value.click()
+}
+function insertInlineImage(event) {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (!file || !imageAccept.split(',').includes(file.type)) return
+  const key = `image-${++inlineId}.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[file.type]}`
+  const url = URL.createObjectURL(file)
+  inlineImages.set(key, { file, url })
+  const img = new Image()
+  img.src = url
+  img.alt = file.name
+  img.dataset.key = key
+  editor.value.focus()
+  const current = window.getSelection()
+  if (selection && editor.value.contains(selection.commonAncestorContainer)) {
+    current.removeAllRanges()
+    current.addRange(selection)
+  }
+  document.execCommand('insertHTML', false, img.outerHTML)
+  selection = null
+}
+function documentContent() {
+  const clone = document.implementation.createHTMLDocument('').importNode(editor.value, true)
+  const files = new Map()
+  for (const element of clone.querySelectorAll('*')) {
+    const asset = element.tagName === 'IMG' ? inlineImages.get(element.dataset.key) : undefined
+    const key = element.dataset.key
+    const alt = element.getAttribute('alt') || ''
+    for (const attribute of [...element.attributes]) element.removeAttribute(attribute.name)
+    if (asset) {
+      files.set(key, asset)
+      element.setAttribute('alt', alt)
+      element.setAttribute('src', `images/${key}`)
+    } else if (element.tagName === 'IMG') {
+      element.remove()
+    }
+  }
+  return { html: clone.innerHTML, text: editor.value.innerText.trim(), files }
+}
+async function exportHtml() {
+  const { html, text, files } = documentContent()
+  if (!text) return ElMessage.info('请先填写正文')
+  const doc = document.createElement('template')
+  doc.innerHTML = html
+  try {
+    await Promise.all([...doc.content.querySelectorAll('img')].map(img => new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => { img.setAttribute('src', reader.result); resolve() }
+      reader.onerror = reject
+      reader.readAsDataURL(files.get(img.getAttribute('src').slice(7)).file)
+    })))
+    const heading = document.createElement('title')
+    heading.textContent = title.value || '图文正文'
+    const url = URL.createObjectURL(new Blob([`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">${heading.outerHTML}</head><body>${doc.innerHTML}</body></html>`], { type: 'text/html' }))
+    const download = document.createElement('a')
+    download.href = url
+    download.download = `${(title.value.trim() || '图文正文').replace(/[\\/:*?"<>|]/g, '_')}.html`
+    download.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch {
+    ElMessage.error('导出 HTML 失败')
+  }
+}
+function copyRichText() {
+  if (!editor.value.innerText.trim()) return ElMessage.info('请先填写正文')
+  const range = document.createRange()
+  range.selectNodeContents(editor.value)
+  const current = window.getSelection()
+  current.removeAllRanges()
+  current.addRange(range)
+  if (document.execCommand('copy')) {
+    current.removeAllRanges()
+    ElMessage.success('已复制富文本')
+  } else {
+    ElMessage.info('正文已选中，可使用键盘复制')
+  }
+}
+
+async function refreshDetail() {
+  const id = selected.value?.id
+  if (!id) return
+  const { data } = await axios.get(`${api}/jobs/${id}`)
+  if (selected.value?.id === id) detail.value = data
+}
+async function refresh() {
+  if (refreshing) return
+  refreshing = true
+  try {
+    const [maintenance, history] = await Promise.all([axios.get(api + '/account-maintenance'), axios.get(api + '/jobs')])
+    accounts.value = maintenance.data.accounts
+    groups.value = [{ id: 0, name: '未分组' }, ...maintenance.data.groups]
+    jobs.value = history.data
+    await refreshDetail()
+    loadError.value = ''
+  } catch (cause) {
+    loadError.value = cause.response?.data?.error || '暂时无法读取发布账号或任务'
+  } finally {
+    refreshing = false
+  }
+}
+async function submit() {
+  if (submitting.value || !targets.value.length || missing.value.length) return
+  error.value = ''
+  const { html, text, files } = documentContent()
+  if (!title.value.trim() || (!text && (hasImageNotes.value || !original.value))) {
+    error.value = '请填写标题和正文，文章平台也可提供长文原稿'
+    return
+  }
+  if (hasImageNotes.value && !cover.value && !images.value.length && !files.size) {
+    error.value = '图片图文至少需要一张图片，请选择封面、插图或追加图片'
+    return
+  }
+  const advanced = {}
+  for (const item of settingsPlatforms.value) {
+    advanced[item.key] = {}
+    for (const field of item.fields) {
+      const value = settings[item.key][field.key]
+      if (field.required && (value === '' || value == null)) {
+        advancedOpen.value = true
+        error.value = `${item.label}需要填写${fieldLabels[field.key] || field.flag}`
+        return
+      }
+      advanced[item.key][field.key] = field.multiple && !Array.isArray(value)
+        ? String(value).split(/[\s,，]+/).filter(Boolean)
+        : field.kind === 'schedule' && value ? value.replace('T', ' ') : value
+    }
+  }
+  const recipients = targets.value.map(row => [row.platform, row.alias])
+  const data = new FormData()
+  data.append('config', JSON.stringify({ platforms: platforms.value, groups: groupIds.value, targets: recipients,
+    title: title.value, body: text, html: text ? html : '', advanced }))
+  data.append('confirmed', '1')
+  if (cover.value) data.append('cover', cover.value)
+  for (const image of images.value) data.append('images', image)
+  if (hasArticles.value && original.value) {
+    data.append('original', original.value)
+    for (const file of attachments.value) data.append('attachments', file, file.webkitRelativePath)
+  }
+  for (const [key, asset] of files) data.append('inline_images', asset.file, key)
+  for (const key of platforms.value) {
+    if (platformFiles[key]) data.append(`file.${key}.notef`, platformFiles[key])
+  }
+  submitting.value = true
+  try {
+    await ElMessageBox.confirm(recipients.map(([key, alias]) => `${platformLabel(key)} · ${alias}`).join('、'),
+      `确认提交给 ${recipients.length} 个账号`, { confirmButtonText: '确认提交', cancelButtonText: '返回编辑' })
+    const response = await axios.post(api + '/note-batches', data, {
+      headers: { 'X-SAU-Web': '1' },
+      onUploadProgress: ({ progress: fraction }) => {
+        if (fraction != null) progress.value = fraction >= 1 ? '正在创建任务…' : `正在上传素材 ${Math.floor(fraction * 100)}%`
+      },
+    })
+    jobs.value = [response.data, ...jobs.value.filter(job => job.id !== response.data.id)]
+    selectedId.value = response.data.id
+    ElMessage.success('图文任务已提交')
+  } catch (cause) {
+    if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
+  } finally {
+    progress.value = ''
+    submitting.value = false
+  }
+}
+async function cancel(job) {
+  try {
+    await ElMessageBox.confirm(`取消排队中的「${job.title}」？`, '取消排队')
+    const { data } = await axios.post(`${api}/note-batches/${job.id}/cancel`, null, { headers: { 'X-SAU-Web': '1' } })
+    jobs.value = jobs.value.map(item => item.id === data.id ? data : item)
+    if (selected.value?.id === data.id) detail.value = data
+  } catch (cause) {
+    if (cause instanceof Error) ElMessage.error(cause.response?.data?.error || cause.message)
+  }
+}
+onMounted(async () => {
+  try {
+    const { data } = await axios.get(api + '/catalog')
+    catalog.value = data.flatMap(item => {
+      const action = item.actions.find(entry => entry.key === 'upload-note') || item.actions.find(entry => entry.key === 'upload-article')
+      return action ? [{ ...item, action }] : []
+    })
+    await refresh()
+  } catch (cause) {
+    loadError.value = cause.response?.data?.error || '暂时无法读取图文发布平台'
+  } finally {
+    loading.value = false
+  }
+  if (!disposed) timer = setInterval(refresh, 3000)
+})
+onUnmounted(() => {
+  disposed = true
+  clearInterval(timer)
+  clearCover()
+  for (const asset of inlineImages.values()) URL.revokeObjectURL(asset.url)
+})
+</script>
+
+<style scoped>
+.note-workspace { max-width: 1420px; margin: 0 auto; color: #182538; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+h1, h2 { margin: 0; }
+h1 { font-size: clamp(25px, 3vw, 32px); }
+h2 { font-size: 17px; }
+a, .cover-actions label { color: #245c9f; text-decoration: none; }
+form { display: grid; gap: 16px; }
+.surface { background: #fff; border: 1px solid #dfe7f0; border-radius: 15px; padding: clamp(16px, 2.5vw, 25px); min-width: 0; }
+.scope, .compose { display: grid; gap: 16px; }
+.scope { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.scope label, .advanced-fields label { display: grid; gap: 8px; min-width: 0; font-size: 14px; font-weight: 650; }
+.scope-status { grid-column: 1 / -1; margin: 0; color: #526477; font-size: 13px; }
+.compose { grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr); align-items: start; }
+.writing { display: grid; gap: 12px; }
+.writing > label { font-size: 15px; font-weight: 650; }
+.editor-frame { overflow: hidden; border: 1px solid #d7e1ed; border-radius: 10px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 10px; background: #f3f7fb; border-bottom: 1px solid #d7e1ed; }
+.toolbar button { padding: 6px 9px; border: 0; border-radius: 6px; background: transparent; color: #213d5b; cursor: pointer; }
+.toolbar button:hover, .toolbar button:focus-visible { background: #e2ecf8; }
+.editor { min-height: 290px; padding: 16px 18px; overflow-wrap: anywhere; line-height: 1.75; }
+.editor:focus { outline: 2px solid #6499d2; outline-offset: -2px; }
+.editor:empty::before { content: attr(data-placeholder); color: #64788e; pointer-events: none; }
+.editor :deep(img) { max-width: 100%; height: auto; }
+.editor :deep(blockquote) { margin-inline: 0; padding-inline-start: 13px; border-inline-start: 3px solid #8caed5; color: #405a76; }
+.editor-actions, .cover-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.artwork { display: grid; gap: 13px; }
+.cover-picker, .cover-preview { display: grid; place-content: center; justify-items: center; gap: 9px; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #f3f7fb; }
+.cover-picker { border: 1px dashed #93acc7; color: #2e577f; text-align: center; cursor: pointer; }
+.cover-picker:hover { background: #eaf2fc; }
+.cover-picker .el-icon { font-size: 30px; }
+.cover-preview { display: block; }
+.cover-preview img { width: 100%; height: 100%; object-fit: contain; }
+.cover-actions label, summary { cursor: pointer; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.artwork:focus-within .cover-picker { outline: 2px solid #6499d2; }
+.hint, small { margin: 0; color: #596d82; font-size: 13px; }
+summary { font-weight: 650; }
+.advanced-fields { display: grid; gap: 14px; margin-top: 16px; }
+fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 15px; border: 1px solid #dfe7f0; border-radius: 9px; min-width: 0; }
+fieldset .el-select { width: 100%; }
+legend { padding: 0 8px; font-weight: 650; }
+.required { color: #9b342e; font-size: 12px; }
+input[type="file"], input[type="datetime-local"] { max-width: 100%; }
+.publish-bar { display: grid; justify-items: end; gap: 10px; }
+.publish-bar .el-alert { width: 100%; }
+.history { margin-top: 20px; }
+.history-row, .target-results li { display: flex; align-items: center; gap: 10px; }
+.history-row > button:first-child { flex: 1; display: flex; justify-content: space-between; gap: 8px; padding: 10px; text-align: left; background: #f7f9fc; border: 0; border-radius: 7px; cursor: pointer; margin-bottom: 5px; }
+.history-row > button[aria-pressed="true"] { background: #e6f0fc; }
+.target-results { list-style: none; padding: 0; }
+.target-results li { justify-content: space-between; margin-block: 5px; }
+.job-log { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; border-radius: 8px; background: #122438; color: #e7f0fc; }
+@media (max-width: 760px) { .compose { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .scope, fieldset { grid-template-columns: 1fr; } }
+</style>

@@ -30,6 +30,8 @@ from sau_accounts import (
     record_check, record_login, resolve_cookie_path, set_cookie_group,
 )
 from sau_commands.arguments import existing_file_path
+from utils.article_content import ArticleDocument
+from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 
 web = Blueprint("sau_web", __name__, url_prefix="/web")
@@ -53,7 +55,7 @@ ACTION_NAMES = {
     "delete": "删除作品", "themes": "查看主题", "render": "渲染文章", "setup": "安装渲染依赖",
 }
 OUTPUTS = {"output": "sau-rendered.html", "result": "result.json"}
-ARTIFACTS = ("sau-rendered.html", "article.zip", "result.json")
+ARTIFACTS = ("sau-rendered.html", "article.zip", "result.json", "note-results.zip")
 VIDEO_SHARED_FIELDS = {"account", "file", "thumbnail", "title", "desc", "declaration", "collection"}
 jobs = {}
 JOB_HISTORY_LIMIT = 12
@@ -308,7 +310,7 @@ def start_account_scheduler(app):
                 if not candidate:
                     continue
                 with jobs_lock:
-                    start_next_video_batch()
+                    start_next_publish_batch()
                     if any(job["state"] == "running" for job in jobs.values()) or not account_check_lock.acquire(blocking=False):
                         continue
                 try:
@@ -316,7 +318,7 @@ def start_account_scheduler(app):
                 finally:
                     with jobs_lock:
                         account_check_lock.release()
-                        start_next_video_batch()
+                        start_next_publish_batch()
             except (OSError, sqlite3.Error):
                 app.logger.exception("定时账号检测失败")
 
@@ -623,11 +625,11 @@ def run_job(job, argv):
         job["state"] = "finished" if code == 0 else "failed"
         if code != 0:
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
-        start_next_video_batch()
+        start_next_publish_batch()
     qr_path.unlink(missing_ok=True)
 
 
-def start_next_video_batch():
+def start_next_publish_batch():
     if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
         return
     for job in jobs.values():
@@ -663,8 +665,9 @@ def snapshot(job_id, job, include_log=True):
         response["account"] = job["account"]
     if "targets" in job:
         response["targets"] = [dict(item) for item in job["targets"]]
-    if "video_path" in job:
+    if "title" in job:
         response["title"] = job["title"]
+    if "video_path" in job:
         response["duration"] = job["duration"]
         response["video_name"] = job["video_path"].name
         response["has_video"] = job["state"] in {"queued", "running"}
@@ -894,6 +897,13 @@ def run_publish_batch(job, commands):
             job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
                               f"{'命令完成' if code == 0 else f'失败（退出码 {code}）'}\n")
     try:
+        if job["action"] == "publish-note":
+            directory = Path(job["temp"].name)
+            results = list((directory / "results").glob("*/result.json"))
+            if results:
+                with ZipFile(directory / "note-results.zip", "w") as archive:
+                    for result in results:
+                        archive.write(result, result.relative_to(directory / "results"))
         if isinstance(job["temp"], GroupedUploadDirectory):
             job["temp"].cleanup_mirrors()
         retain_artifacts(job, int(bool(failures)))
@@ -903,7 +913,157 @@ def run_publish_batch(job, commands):
     with jobs_lock:
         job["code"] = int(bool(failures))
         job["state"] = "failed" if failures else "finished"
-        start_next_video_batch()
+        start_next_publish_batch()
+
+
+def note_publish_action(platform):
+    return platform.choices.get("upload-note") or platform.choices.get("upload-article")
+
+
+def note_batch_commands(parser, catalog, config, directory):
+    keys = config["platforms"]
+    groups = config["groups"]
+    title = config.get("title")
+    body = config.get("body", "")
+    html = config.get("html", "")
+    advanced = config.get("advanced", {})
+    if (not isinstance(title, str) or not title.strip() or not isinstance(body, str)
+            or not isinstance(html, str) or not isinstance(advanced, dict)):
+        raise ValueError("请填写有效的图文标题和正文")
+    if (not isinstance(keys, list) or not keys or not all(
+            isinstance(key, str) and key in catalog and note_publish_action(catalog[key]) for key in keys)):
+        raise ValueError("请选择支持图文发布的平台")
+    targets = batch_targets(list(dict.fromkeys(keys)), groups)
+    confirmed = config.get("targets")
+    if (not isinstance(confirmed, list) or len(confirmed) != len(targets)
+            or not all(isinstance(row, list) and len(row) == 2 and all(isinstance(value, str) for value in row)
+                       for row in confirmed)
+            or set(map(tuple, confirmed)) != set(targets)):
+        raise ValueError("分组账号已变更，请刷新后重新确认发布范围")
+
+    cover = request.files.get("cover")
+    cover_path = save_file(cover, directory / "cover") if cover and cover.filename else None
+    image_paths = [
+        save_file(image, directory / "images" / str(index))
+        for index, image in enumerate(request.files.getlist("images"))
+    ]
+    inline_paths = [Path(save_file(image, directory / "inline")) for image in request.files.getlist("inline_images")]
+    images = ([cover_path] if cover_path else []) + [str(path) for path in inline_paths] + image_paths
+    article_path = None
+    if any("upload-note" not in catalog[key].choices for key in keys):
+        original = request.files.get("original")
+        article = directory / "article"
+        document = None
+        if original and original.filename:
+            for attachment in request.files.getlist("attachments"):
+                save_file(attachment, article, relative=True)
+            article_path = save_file(original, article)
+            document = load_article(article_path)
+        elif html.strip():
+            article.mkdir()
+            if inline_paths:
+                (article / "images").mkdir()
+                for image in inline_paths:
+                    os.link(image, article / "images" / image.name)
+            document = ArticleDocument(html, article)
+            article_path = str(article / "正文.html")
+            Path(article_path).write_text(html, encoding="utf-8")
+        elif body.strip():
+            article.mkdir()
+            article_path = str(article / "正文.txt")
+            Path(article_path).write_text(body, encoding="utf-8")
+        else:
+            raise ValueError("文章平台需要正文或长文原稿")
+        if document and any(not image.is_relative_to(article.resolve()) for image in document.images):
+            raise ValueError("正文配图必须来自本次上传的素材")
+
+    commands = []
+    for index, (platform, alias) in enumerate(targets, start=1):
+        operation = "upload-note" if "upload-note" in catalog[platform].choices else "upload-article"
+        command = catalog[platform].choices[operation]
+        settings = advanced.get(platform, {})
+        if not isinstance(settings, dict):
+            raise ValueError("平台设置无效")
+        argv = [platform, operation, f"--account={alias}", f"--title={title.strip()}"]
+        shared = {"note": body, "images": images, "cover": cover_path, "content_file": article_path}
+        visited = {"account", "title", "overwrite"}
+        for action in fields(command):
+            key = action.dest
+            if key in visited:
+                continue
+            visited.add(key)
+            flag = action.option_strings[0]
+            kind = field_type(action)
+            value = shared[key] if key in shared else settings.get(key)
+            if kind == "file":
+                if key == "notef":
+                    override = request.files.get(f"file.{platform}.{key}")
+                    if override and override.filename:
+                        path = directory / platform / key / Path(override.filename).name
+                        value = str(path) if path.is_file() else save_file(override, path.parent)
+                if value:
+                    argv.extend([flag, *(value if isinstance(value, list) else [value])])
+            elif kind == "output":
+                result_dir = directory / "results" / f"{index:02d}-{platform}"
+                result_dir.mkdir(parents=True, exist_ok=True)
+                argv.append(f"{flag}={result_dir / OUTPUTS[key]}")
+            elif kind == "browser":
+                if value in ("headless", "headed"):
+                    argv.append(f"--{value}")
+            elif kind == "checkbox":
+                if value is True:
+                    argv.append(flag)
+            elif action.nargs in {"+", "*"} and isinstance(value, list) and value:
+                argv.extend([flag, *(str(part) for part in value)])
+            elif type(value) in {str, int} and (value != "" or key == "proxy") and (
+                    key != "theme" or (article_path and Path(article_path).suffix.lower() in {".md", ".markdown"})):
+                argv.append(f"{flag}={value}")
+        if any("\0" in argument for argument in argv):
+            raise ValueError("参数包含无效字符")
+        try:
+            parser.parse_args(argv)
+        except ValueError as exc:
+            raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
+        commands.append((platform, alias, argv))
+    return commands
+
+
+@web.post("/note-batches")
+def submit_note_batch():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    if request.form.get("confirmed") != "1":
+        return jsonify(error="请确认发布范围"), 400
+    temp = None
+    try:
+        config = json.loads(request.form.get("config", ""))
+        if not isinstance(config, dict) or not isinstance(config.get("groups"), list) or not config["groups"]:
+            raise ValueError("请选择账号分组")
+        if "platforms" not in config:
+            raise ValueError("请选择发布平台")
+        temp = GroupedUploadDirectory(BASE_DIR, config["groups"])
+        parser, catalog = command_catalog()
+        commands = note_batch_commands(parser, catalog, config, Path(temp.name))
+        temp.link_other_groups()
+    except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        if temp is not None:
+            temp.cleanup()
+        return jsonify(error=str(exc)), 400
+    with jobs_lock:
+        if not make_job_history_space():
+            temp.cleanup()
+            return jsonify(error="任务队列已满"), 409
+        job_id = uuid4().hex
+        job = {
+            "platform": "batch", "action": "publish-note", "state": "queued", "code": None,
+            "title": config["title"].strip(), "commands": commands, "attachments": [], "temp": temp,
+            "targets": [{"platform": platform, "alias": alias, "state": "queued"}
+                        for platform, alias, _ in commands],
+            "log": deque(["服务器已接收图文发布任务。\n"], maxlen=250),
+        }
+        jobs[job_id] = job
+        start_next_publish_batch()
+        return jsonify(snapshot(job_id, job)), 202
 
 
 @web.post("/video-batches")
@@ -941,17 +1101,18 @@ def submit_video_batch():
             "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=250),
         }
         jobs[job_id] = job
-        start_next_video_batch()
+        start_next_publish_batch()
         return jsonify(snapshot(job_id, job)), 202
 
 
-@web.post("/video-batches/<job_id>/cancel")
-def cancel_video_batch(job_id):
+@web.post("/video-batches/<job_id>/cancel", defaults={"action": "upload-video"})
+@web.post("/note-batches/<job_id>/cancel", defaults={"action": "publish-note"})
+def cancel_publish_batch(job_id, action):
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
     with jobs_lock:
         job = jobs.get(job_id)
-        if job is None or "video_path" not in job:
+        if job is None or "targets" not in job or job["action"] != action:
             abort(404)
         if job["state"] != "queued":
             return jsonify(error="只有排队中的任务可以取消"), 409
@@ -964,7 +1125,7 @@ def cancel_video_batch(job_id):
             job["temp"].cleanup()
         except OSError:
             job["log"].append("清理取消任务的临时素材失败。\n")
-        start_next_video_batch()
+        start_next_publish_batch()
         return jsonify(snapshot(job_id, job))
 
 
