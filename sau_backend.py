@@ -9,7 +9,7 @@ from queue import Empty, Queue
 from flask import Flask, request, jsonify, Response, render_template, send_from_directory
 from werkzeug.utils import secure_filename
 from conf import BASE_DIR
-from sau_web import account_name, web
+from sau_web import account_name, start_account_scheduler, web
 
 app = Flask(__name__)
 PUBLIC_WEB_HOST = "video.zijing.org.cn"
@@ -773,5 +773,6 @@ def sse_stream(status_queue):
 
 
 if __name__ == '__main__':
+    start_account_scheduler(app)
     host = "0.0.0.0" if os.getenv("SAU_WEB_CONTAINER") == "1" else "127.0.0.1"
     app.run(host=host, port=5409)

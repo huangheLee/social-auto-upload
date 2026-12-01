@@ -1,16 +1,16 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import Workspace from '../views/Workspace.vue'
+import VideoPublish from '../views/VideoPublish.vue'
 import AccountManagement from '../views/AccountManagement.vue'
 import MaterialManagement from '../views/MaterialManagement.vue'
 import PublishCenter from '../views/PublishCenter.vue'
 import About from '../views/About.vue'
 
 const routes = [
-  {
-    path: '/',
-    name: 'Workspace',
-    component: Workspace
-  },
+  { path: '/', redirect: '/accounts' },
+  { path: '/accounts', name: 'Accounts', component: Workspace, props: { mode: 'accounts' } },
+  { path: '/publish-video', name: 'PublishVideo', component: VideoPublish },
+  { path: '/publish-note', name: 'PublishNote', component: Workspace, props: { mode: 'note' } },
   {
     path: '/account-management',
     name: 'AccountManagement',

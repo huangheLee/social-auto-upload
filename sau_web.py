@@ -9,11 +9,13 @@ import os
 from pathlib import Path, PurePosixPath
 from shutil import rmtree
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
+from time import time
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -21,6 +23,7 @@ from flask import Blueprint, abort, jsonify, request, send_file
 
 from conf import BASE_DIR
 from sau_cli import build_parser
+from sau_accounts import CHECK_INTERVAL, account_database, record_check, record_login
 from sau_commands.arguments import existing_file_path
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 
@@ -46,8 +49,10 @@ ACTION_NAMES = {
 }
 OUTPUTS = {"output": "sau-rendered.html", "result": "result.json"}
 ARTIFACTS = ("sau-rendered.html", "article.zip", "result.json")
+VIDEO_SHARED_FIELDS = {"account", "file", "thumbnail", "title", "desc", "declaration", "collection"}
 jobs = {}
 jobs_lock = Lock()
+account_check_lock = Lock()
 
 
 class WebArgumentParser(argparse.ArgumentParser):
@@ -142,13 +147,150 @@ def catalog():
 def accounts(platform):
     if platform not in command_catalog()[1] or platform == "article":
         abort(404)
-    prefix = f"{platform}_"
-    return jsonify(sorted(
-        name for path in (Path(BASE_DIR) / "cookies").glob(f"{prefix}*.json")
-        if path.is_file() and not path.is_symlink()
-        and account_name(name := path.stem[len(prefix):])
-    ))
+    return jsonify(account_aliases(platform))
 
+
+def account_aliases(platform):
+    prefix = f"{platform}_"
+    return sorted(
+        name for path in (Path(BASE_DIR) / "cookies").glob(f"{prefix}*.json")
+        if path.is_file() and not path.is_symlink() and not path.name.endswith(".identity.json")
+        and account_name(name := path.stem[len(prefix):])
+    )
+
+
+def account_inventory():
+    return [(platform, alias) for platform in command_catalog()[1] if platform != "article"
+            for alias in account_aliases(platform)]
+
+
+@web.get("/account-maintenance")
+def account_maintenance():
+    with account_database(BASE_DIR) as connection:
+        groups = [dict(row) for row in connection.execute("SELECT id, name FROM account_groups ORDER BY name")]
+        states = {
+            (row["platform"], row["alias"]): dict(row)
+            for row in connection.execute("SELECT * FROM accounts")
+        }
+    result = []
+    for platform, alias in account_inventory():
+        saved = states.get((platform, alias), {})
+        result.append({
+            "platform": platform, "alias": alias, "group_id": saved.get("group_id") or 0,
+            "state": saved.get("state", "unchecked"), "checked_at": saved.get("checked_at"),
+        })
+    return jsonify(groups=groups, accounts=result, checking=account_check_lock.locked())
+
+
+@web.post("/account-maintenance/groups")
+def add_account_group():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True) or {}
+    name = body.get("name") if isinstance(body, dict) else None
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or name.strip() == "未分组":
+        return jsonify(error="分组名需为 1–60 个字符，不能使用「未分组」"), 400
+    name = name.strip()
+    try:
+        with account_database(BASE_DIR) as connection:
+            cursor = connection.execute("INSERT INTO account_groups (name) VALUES (?)", (name,))
+            return jsonify(id=cursor.lastrowid, name=name), 201
+    except sqlite3.IntegrityError:
+        return jsonify(error="分组名已存在"), 409
+
+
+@web.put("/account-maintenance/membership")
+def move_account():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="请求参数无效"), 400
+    platform, alias, group_id = (body.get(key) for key in ("platform", "alias", "group_id"))
+    if not isinstance(platform, str) or platform not in command_catalog()[1] or platform == "article":
+        return jsonify(error="平台无效"), 400
+    if not isinstance(alias, str) or alias not in account_aliases(platform) or type(group_id) is not int:
+        return jsonify(error="账号或分组无效"), 400
+    try:
+        with account_database(BASE_DIR) as connection:
+            connection.execute("""
+                INSERT INTO accounts (platform, alias, group_id) VALUES (?, ?, ?)
+                ON CONFLICT(platform, alias) DO UPDATE SET group_id=excluded.group_id
+            """, (platform, alias, group_id or None))
+    except sqlite3.IntegrityError:
+        return jsonify(error="分组不存在"), 400
+    return jsonify(ok=True)
+
+
+def check_state(code, output):
+    if code == 0:
+        return "valid"
+    return "invalid" if any(line.strip() == "invalid" for line in output.splitlines()) else "error"
+
+
+def next_account_check():
+    inventory = account_inventory()
+    with account_database(BASE_DIR) as connection:
+        checked = {
+            (row["platform"], row["alias"]): (row["state"], row["checked_at"] or 0)
+            for row in connection.execute("SELECT platform, alias, state, checked_at FROM accounts")
+        }
+    now = time()
+    due = [item for item in inventory if checked.get(item, ("unchecked", 0))[1] + CHECK_INTERVAL <= now]
+    return min(due, key=lambda item: (checked.get(item, ("unchecked", 0))[0] != "pending",
+                                     checked.get(item, ("unchecked", 0))[1]), default=None)
+
+
+def check_account_in_background(platform, alias):
+    command = command_catalog()[1][platform].choices["check"]
+    argv = [platform, "check", f"--account={alias}"]
+    if any("--headless" in action.option_strings for action in fields(command)):
+        argv.append("--headless")
+
+    try:
+        with subprocess.Popen(
+            [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
+            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+            start_new_session=os.name == "posix",
+        ) as process:
+            try:
+                output, _ = process.communicate(timeout=75)
+                state = check_state(process.returncode, output)
+            except subprocess.TimeoutExpired:
+                if os.name == "posix":
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    process.kill()
+                process.communicate()
+                state = "error"
+    except OSError:
+        state = "error"
+    record_check(BASE_DIR, platform, alias, state)
+
+
+def start_account_scheduler(app):
+    def schedule():
+        interval = Event()
+        while not interval.wait(5):
+            try:
+                candidate = next_account_check()
+                if not candidate:
+                    continue
+                with jobs_lock:
+                    if any(job["state"] == "running" for job in jobs.values()) or not account_check_lock.acquire(blocking=False):
+                        continue
+                try:
+                    check_account_in_background(*candidate)
+                finally:
+                    account_check_lock.release()
+            except (OSError, sqlite3.Error):
+                app.logger.exception("定时账号检测失败")
+
+    Thread(target=schedule, name="sau-account-check", daemon=True).start()
 
 
 def legacy_rows(query, parameters=()):
@@ -242,6 +384,8 @@ def command_args(platform, operation, command, directory):
     metadata = {"platform", "action", "confirmed"}
     if operation == "upload-video":
         metadata.add("legacy_material")
+    if operation == "login":
+        metadata.add("account_group")
     value_fields = {action.dest for action in fields(command) if field_type(action) not in {"file", "output"}}
     if set(request.form) - (value_fields & allowed) - metadata:
         raise ValueError("含有未知参数")
@@ -339,12 +483,7 @@ def login_qrcode_path(job):
     return Path(job["temp"].name) / "login-qrcode.png"
 
 
-def run_job(job, argv):
-    environment = os.environ.copy()
-    environment.pop(WEB_LOGIN_QR_ENV, None)
-    qr_path = login_qrcode_path(job)
-    if job["action"] == "login" and job["platform"] in QR_LOGIN_PLATFORMS:
-        environment[WEB_LOGIN_QR_ENV] = str(qr_path)
+def execute_cli(job, argv, environment=None):
     try:
         with subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
@@ -361,6 +500,16 @@ def run_job(job, argv):
         with jobs_lock:
             job["log"].append(str(exc))
         code = 1
+    return code
+
+
+def run_job(job, argv):
+    environment = os.environ.copy()
+    environment.pop(WEB_LOGIN_QR_ENV, None)
+    qr_path = login_qrcode_path(job)
+    if job["action"] == "login" and job["platform"] in QR_LOGIN_PLATFORMS:
+        environment[WEB_LOGIN_QR_ENV] = str(qr_path)
+    code = execute_cli(job, argv, environment)
     # Several article commands print the result used by their verify command.
     if code == 0 and job["action"].startswith("upload-"):
         output = "".join(job["log"])
@@ -379,6 +528,15 @@ def run_job(job, argv):
         with jobs_lock:
             job["log"].append(f"保存任务文件失败：{exc}")
         code = 1
+    if job.get("account") and job["action"] in {"check", "login"}:
+        try:
+            if job["action"] == "check":
+                record_check(BASE_DIR, job["platform"], job["account"], check_state(code, "".join(job["log"])))
+            elif code == 0:
+                record_login(BASE_DIR, job["platform"], job["account"], job["group_id"])
+        except (OSError, sqlite3.Error):
+            with jobs_lock:
+                job["log"].append("会话操作已结束，保存账号维护记录失败。\n")
     with jobs_lock:
         job["code"] = code
         job["state"] = "finished" if code == 0 else "failed"
@@ -398,6 +556,8 @@ def snapshot(job_id, job, include_log=True):
         "id": job_id, "platform": job["platform"], "action": job["action"],
         "state": job["state"], "code": job["code"], "artifacts": artifacts,
     }
+    if "targets" in job:
+        response["targets"] = [dict(item) for item in job["targets"]]
     if include_log:
         response["log"] = "".join(job["log"])
         qr_path = login_qrcode_path(job)
@@ -418,9 +578,19 @@ def job_collection():
     parser, platforms = command_catalog()
     if platform not in platforms or operation not in platforms[platform].choices:
         return jsonify(error="未知的平台或操作"), 400
+    group_id = None
+    if operation == "login" and request.form.get("account_group") is not None:
+        group_id = request.form.get("account_group", type=int)
+        if group_id is None:
+            return jsonify(error="账号分组无效"), 400
+        with account_database(BASE_DIR) as connection:
+            if group_id and not connection.execute("SELECT 1 FROM account_groups WHERE id = ?", (group_id,)).fetchone():
+                return jsonify(error="账号分组不存在"), 400
     if (platform, operation) == ("bilibili", "login"):
         return jsonify(error="请在本机终端运行 sau bilibili login --account 账号别名"), 400
     with jobs_lock:
+        if account_check_lock.locked():
+            return jsonify(error="正在自动检查账号，请稍后提交"), 409
         if any(job["state"] == "running" for job in jobs.values()):
             return jsonify(error="已有任务运行中，完成后可提交下一项"), 409
     temp = TemporaryDirectory(prefix="sau-web-")
@@ -432,6 +602,9 @@ def job_collection():
         return jsonify(error=str(exc)), 400
 
     with jobs_lock:
+        if account_check_lock.locked():
+            temp.cleanup()
+            return jsonify(error="正在自动检查账号，请稍后提交"), 409
         if any(job["state"] == "running" for job in jobs.values()):
             temp.cleanup()
             return jsonify(error="已有任务运行中，完成后可提交下一项"), 409
@@ -440,11 +613,163 @@ def job_collection():
         job_id = uuid4().hex
         job = {
             "platform": platform, "action": operation, "state": "running",
+            "account": request.form.get("account"), "group_id": group_id,
             "code": None, "log": deque(["服务器已接收任务，正在启动 CLI。\n"], maxlen=250), "temp": temp,
             "attachments": [file.filename for file in request.files.getlist("attachments")],
         }
         jobs[job_id] = job
         Thread(target=run_job, args=(job, argv), daemon=True).start()
+        return jsonify(snapshot(job_id, job)), 202
+
+
+def batch_targets(platform_keys, group_ids):
+    with account_database(BASE_DIR) as connection:
+        existing_groups = {row["id"] for row in connection.execute("SELECT id FROM account_groups")}
+        membership = {(row["platform"], row["alias"]): row["group_id"] or 0
+                      for row in connection.execute("SELECT platform, alias, group_id FROM accounts")}
+    if set(group_ids) - (existing_groups | {0}):
+        raise ValueError("有账号分组已不存在，请刷新页面")
+    targets = [(platform, alias) for platform in platform_keys for alias in account_aliases(platform)
+               if membership.get((platform, alias), 0) in group_ids]
+    missing = set(platform_keys) - {platform for platform, _ in targets}
+    if missing:
+        labels = "、".join(PLATFORM_NAMES.get(key, key) for key in sorted(missing))
+        raise ValueError(f"所选分组没有这些平台的账号：{labels}")
+    return targets
+
+
+def video_batch_commands(parser, commands, config, directory):
+    keys = config.get("platforms")
+    groups = config.get("groups")
+    advanced = config.get("advanced", {})
+    shared = config.get("shared", {})
+    if (not isinstance(keys, list) or not keys or not all(
+            isinstance(key, str) and key in commands and "upload-video" in commands[key].choices for key in keys)
+            or not isinstance(groups, list) or not groups or not all(type(group) is int for group in groups)
+            or not isinstance(advanced, dict) or not isinstance(shared, dict)):
+        raise ValueError("请选择有效的平台和账号分组")
+    if any(not isinstance(shared.get(field, ""), str) for field in {"title", "desc", "declaration", "collection"}):
+        raise ValueError("作品信息无效")
+    if not shared.get("title", "").strip():
+        raise ValueError("请填写作品标题")
+    targets = batch_targets(list(dict.fromkeys(keys)), groups)
+    shown_targets = config.get("targets")
+    if (not isinstance(shown_targets, list) or not all(
+            isinstance(row, list) and len(row) == 2 and all(isinstance(value, str) for value in row)
+            for row in shown_targets)
+            or set(map(tuple, shown_targets)) != set(targets)):
+        raise ValueError("账号分组已变化，请刷新页面并重新确认发布范围")
+    video = request.files.get("video")
+    if not video or not video.filename:
+        raise ValueError("请上传视频")
+    video_path = save_file(video, directory / "video")
+    cover = request.files.get("cover")
+    cover_path = save_file(cover, directory / "cover") if cover and cover.filename else None
+    by_platform = {}
+    for platform in dict.fromkeys(keys):
+        selected = commands[platform].choices["upload-video"]
+        settings = advanced.get(platform, {})
+        specs = {action.dest: action for action in fields(selected)}
+        extra = specs.keys() - VIDEO_SHARED_FIELDS
+        if not isinstance(settings, dict) or set(settings) - extra:
+            raise ValueError(f"{PLATFORM_NAMES[platform]}包含未知选项")
+        argv = []
+        for key, action in specs.items():
+            if key == "account":
+                continue
+            flag = action.option_strings[0]
+            kind = field_type(action)
+            if key == "file":
+                argv.extend([flag, video_path])
+            elif key == "thumbnail":
+                if cover_path:
+                    argv.extend([flag, cover_path])
+            elif kind == "file":
+                upload = request.files.get(f"file.{platform}.{key}")
+                if upload and upload.filename:
+                    argv.extend([flag, save_file(upload, directory / platform / key)])
+            elif kind == "browser":
+                browser = settings.get(key)
+                if isinstance(browser, str) and browser in {"headless", "headed"}:
+                    argv.append(f"--{browser}")
+            elif kind == "checkbox":
+                if settings.get(key) is True:
+                    argv.append(flag)
+            elif kind != "output":
+                value = shared.get(key) if key in VIDEO_SHARED_FIELDS else settings.get(key)
+                if isinstance(value, (str, int)) and not isinstance(value, bool) and (value != "" or action.required):
+                    argv.append(f"{flag}={value}")
+        by_platform[platform] = argv
+    result = []
+    for platform, alias in targets:
+        argv = [platform, "upload-video", f"--account={alias}", *by_platform[platform]]
+        if any("\x00" in value for value in argv):
+            raise ValueError("参数包含无效字符")
+        try:
+            parser.parse_args(argv)
+        except ValueError as exc:
+            raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
+        result.append((platform, alias, argv))
+    return result
+
+
+def run_video_batch(job, commands):
+    failures = 0
+    for target, (platform, alias, argv) in zip(job["targets"], commands):
+        with jobs_lock:
+            target["state"] = "running"
+            job["log"].append(f"开始处理 {PLATFORM_NAMES[platform]} · {alias}\n")
+        code = execute_cli(job, argv)
+        with jobs_lock:
+            target["state"] = "failed" if code else "finished"
+            failures += code != 0
+            job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
+                              f"{'命令完成' if code == 0 else f'失败（退出码 {code}）'}\n")
+    try:
+        retain_artifacts(job, int(bool(failures)))
+    except OSError as exc:
+        with jobs_lock:
+            job["log"].append(f"清理批量任务素材失败：{exc}\n")
+    with jobs_lock:
+        job["code"] = int(bool(failures))
+        job["state"] = "failed" if failures else "finished"
+
+
+@web.post("/video-batches")
+def submit_video_batch():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    if request.form.get("confirmed") != "1":
+        return jsonify(error="请确认发布范围"), 400
+    with jobs_lock:
+        if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
+            return jsonify(error="已有任务或账号检查正在运行，请稍后提交"), 409
+    temp = TemporaryDirectory(prefix="sau-web-video-")
+    try:
+        config = json.loads(request.form.get("config", ""))
+        if not isinstance(config, dict):
+            raise ValueError("批量发布配置无效")
+        parser, commands = command_catalog()
+        selected = video_batch_commands(parser, commands, config, Path(temp.name))
+    except (ValueError, OSError) as exc:
+        temp.cleanup()
+        return jsonify(error=str(exc)), 400
+    with jobs_lock:
+        if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
+            temp.cleanup()
+            return jsonify(error="已有任务或账号检查正在运行，请稍后提交"), 409
+        if len(jobs) >= 12:
+            jobs.pop(next(iter(jobs)))["temp"].cleanup()
+        job_id = uuid4().hex
+        job = {
+            "platform": "batch", "action": "upload-video", "state": "running", "code": None,
+            "targets": [{"platform": platform, "alias": alias, "state": "queued"}
+                        for platform, alias, _ in selected],
+            "attachments": [], "temp": temp,
+            "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=250),
+        }
+        jobs[job_id] = job
+        Thread(target=run_video_batch, args=(job, selected), daemon=True).start()
         return jsonify(snapshot(job_id, job)), 202
 
 

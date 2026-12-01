@@ -12,3 +12,5 @@ uploadFile
 db/database.db
 logs
 utils/article_renderer/node_modules
+
+db/web_accounts.db*

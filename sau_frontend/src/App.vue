@@ -16,25 +16,17 @@
             text-color="#fff"
             active-text-color="#409EFF"
           >
-            <el-menu-item index="/">
-              <el-icon><HomeFilled /></el-icon>
-              <span>发布工作台</span>
-            </el-menu-item>
-            <el-menu-item index="/account-management">
+            <el-menu-item index="/accounts">
               <el-icon><User /></el-icon>
-              <span>旧版账号</span>
+              <span>账号维护</span>
             </el-menu-item>
-            <el-menu-item index="/material-management">
+            <el-menu-item index="/publish-video">
+              <el-icon><VideoCamera /></el-icon>
+              <span>发布视频</span>
+            </el-menu-item>
+            <el-menu-item index="/publish-note">
               <el-icon><Picture /></el-icon>
-              <span>旧版素材</span>
-            </el-menu-item>
-            <el-menu-item index="/publish-center">
-              <el-icon><Upload /></el-icon>
-              <span>旧版发布</span>
-            </el-menu-item>
-            <el-menu-item index="/about">
-              <el-icon><DataAnalysis /></el-icon>
-              <span>关于</span>
+              <span>发布图文</span>
             </el-menu-item>
           </el-menu>
         </div>
@@ -51,7 +43,7 @@
           </div>
         </el-header>
         <el-main>
-          <router-view />
+          <router-view :key="route.path" />
         </el-main>
       </el-container>
     </el-container>
@@ -61,10 +53,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
-import {
-  HomeFilled, User, DataAnalysis,
-  Fold, Picture, Upload
-} from '@element-plus/icons-vue'
+import { Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
 
 const route = useRoute()
 

@@ -190,3 +190,103 @@ class WebWorkspaceTests(unittest.TestCase):
         ):
             response = self.client.get("/login?type=4&id=test", buffered=True)
         self.assertEqual(response.data, b"data: 500\n\n")
+
+    def test_account_group_persists_and_sidecar_is_not_listed(self):
+        from sau_accounts import record_check
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "cookies").mkdir()
+            (base / "cookies" / "douyin_test.json").touch()
+            (base / "cookies" / "douyin_test.identity.json").touch()
+            with patch("sau_web.BASE_DIR", base):
+                endpoint = "/web/account-maintenance"
+                created = self.client.post(endpoint + "/groups", json={"name": "工作账号"}, headers=self.headers)
+                self.assertEqual(created.status_code, 201)
+                group_id = created.get_json()["id"]
+                moved = self.client.put(endpoint + "/membership", json={
+                    "platform": "douyin", "alias": "test", "group_id": group_id,
+                }, headers=self.headers)
+                self.assertEqual(moved.status_code, 200)
+                record_check(base, "douyin", "test", "valid")
+                rows = self.client.get(endpoint).get_json()["accounts"]
+                self.assertEqual([(row["alias"], row["group_id"], row["state"]) for row in rows],
+                                 [("test", group_id, "valid")])
+                self.assertEqual(self.client.get("/web/accounts/douyin").get_json(), ["test"])
+
+    def test_account_checks_are_due_every_thirty_minutes_and_after_login(self):
+        from sau_accounts import record_check, record_login
+        from sau_web import next_account_check
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "cookies").mkdir()
+            for name in ("douyin_existing.json", "douyin_new.json"):
+                (base / "cookies" / name).touch()
+            with patch("sau_web.BASE_DIR", base), patch("sau_accounts.time", return_value=10_000):
+                record_check(base, "douyin", "existing", "valid")
+                record_login(base, "douyin", "new", 0)
+                with patch("sau_web.time", return_value=11_799):
+                    self.assertEqual(next_account_check(), ("douyin", "new"))
+                    record_check(base, "douyin", "new", "valid")
+                    self.assertIsNone(next_account_check())
+                with patch("sau_web.time", return_value=11_800):
+                    self.assertEqual(next_account_check(), ("douyin", "existing"))
+
+    def test_check_classifies_expired_and_execution_failures_separately(self):
+        from sau_web import check_state
+
+        self.assertEqual(check_state(0, "valid"), "valid")
+        self.assertEqual(check_state(1, "platform response\ninvalid\n"), "invalid")
+        self.assertEqual(check_state(1, "network timeout"), "error")
+
+    def test_video_batch_uses_group_accounts_and_reuses_one_upload(self):
+        import json
+
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "cookies").mkdir()
+            for name in ("douyin_alpha.json", "kuaishou_beta.json", "douyin_other.json"):
+                (base / "cookies" / name).touch()
+
+            with patch("sau_web.BASE_DIR", base):
+                endpoint = "/web/account-maintenance"
+                created = self.client.post(endpoint + "/groups", json={"name": "批量"}, headers=self.headers)
+                group_id = created.get_json()["id"]
+                selected = [("douyin", "alpha"), ("kuaishou", "beta")]
+                for platform, alias in selected:
+                    response = self.client.put(endpoint + "/membership", json={
+                        "platform": platform, "alias": alias, "group_id": group_id,
+                    }, headers=self.headers)
+                    self.assertEqual(response.status_code, 200)
+                config = {
+                    "platforms": ["douyin", "kuaishou"], "groups": [group_id],
+                    "targets": selected, "shared": {"title": "标题", "collection": "合集"},
+                }
+
+                def data():
+                    return {"config": json.dumps(config), "confirmed": "1",
+                            "video": (io.BytesIO(b"video"), "video.mp4"),
+                            "cover": (io.BytesIO(b"image"), "cover.png")}
+
+                with patch("sau_web.execute_cli", side_effect=[0, 1]) as execute:
+                    response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
+                    self.assertEqual(response.status_code, 202, response.get_json())
+                    url = "/web/jobs/" + response.get_json()["id"]
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        job = self.client.get(url).get_json()
+                        if job["state"] != "running":
+                            break
+                        time.sleep(0.01)
+                    self.assertEqual([target["state"] for target in job["targets"]], ["finished", "failed"])
+                    argv = [call.args[1] for call in execute.call_args_list]
+                    self.assertEqual([args[:3] for args in argv],
+                                     [["douyin", "upload-video", "--account=alpha"],
+                                      ["kuaishou", "upload-video", "--account=beta"]])
+                    self.assertEqual(*(args[args.index("--file") + 1] for args in argv))
+                    self.assertEqual(*(args[args.index("--thumbnail") + 1] for args in argv))
+                config["targets"] = [["douyin", "other"], ["kuaishou", "beta"]]
+                response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("分组已变化", response.get_json()["error"])

@@ -1,19 +1,57 @@
 <template>
   <div class="workspace">
     <header>
-      <h1>发布工作台</h1>
-      <p>管理平台登录、发布内容并查看任务结果。</p>
+      <h1>{{ heading }}</h1>
     </header>
 
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
+    <section v-if="mode === 'accounts'" class="panel groups-panel">
+      <div class="section-heading">
+        <h2>账号与分组</h2>
+        <span class="hint">{{ maintenance.checking ? '正在自动检查账号' : '每 30 分钟自动检查登录状态' }}</span>
+      </div>
+      <el-alert v-if="maintenanceError" :title="maintenanceError" type="error" :closable="false" show-icon />
+      <div class="group-controls">
+        <el-select v-model="tableGroup" clearable placeholder="所有分组" aria-label="筛选分组">
+          <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
+        </el-select>
+        <el-input v-model.trim="newGroupName" placeholder="新分组名称" aria-label="新分组名称" @keyup.enter="createGroup" />
+        <el-button :disabled="savingGroup || !newGroupName" @click="createGroup">新建分组</el-button>
+      </div>
+      <el-table :data="tableAccounts" empty-text="当前分组还没有账号">
+        <el-table-column label="平台" min-width="120">
+          <template #default="{ row }">{{ platformLabel(row.platform) }}</template>
+        </el-table-column>
+        <el-table-column prop="alias" label="账号" min-width="120" />
+        <el-table-column label="分组" min-width="140">
+          <template #default="{ row }">
+            <el-select :model-value="row.group_id" aria-label="调整账号分组" @change="moveAccount(row, $event)">
+              <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="登录状态" min-width="110">
+          <template #default="{ row }">{{ statusLabels[row.state] || statusLabels.unchecked }}</template>
+        </el-table-column>
+        <el-table-column label="最近检测" min-width="155">
+          <template #default="{ row }">{{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" min-width="155">
+          <template #default="{ row }">
+            <el-button text size="small" @click="selectAccount(row, 'login')">更新会话</el-button>
+            <el-button text size="small" @click="selectAccount(row, 'check')">检查</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </section>
     <div v-loading="loading" class="workspace-grid">
       <section class="panel" aria-labelledby="command-heading">
-        <h2 id="command-heading">新任务</h2>
+        <h2 id="command-heading">{{ mode === 'accounts' ? '登录与检查' : '新任务' }}</h2>
         <el-form v-if="operations.length" label-position="top" @submit.prevent="submit">
           <div class="selectors">
             <el-form-item label="平台">
               <el-select v-model="platform" filterable aria-label="平台">
-                <el-option v-for="item in catalog" :key="item.key" :value="item.key" :label="item.label" />
+                <el-option v-for="item in eligiblePlatforms" :key="item.key" :value="item.key" :label="item.label" />
               </el-select>
             </el-form-item>
             <el-form-item label="操作">
@@ -40,11 +78,16 @@
             <template v-for="field in visibleFields" :key="field.key">
               <el-form-item :label="fieldLabel(field)" :required="field.required" :for="'field-' + field.key">
                 <template v-if="field.key === 'account'">
-                  <el-input v-model="values.account" id="field-account" list="account-aliases"
-                    placeholder="选用已有账号，或为新登录填写别名" />
-                  <datalist id="account-aliases">
-                    <option v-for="name in accounts" :key="name" :value="name" />
-                  </datalist>
+                  <div class="account-pickers">
+                    <el-select v-model="accountGroup" aria-label="账号分组">
+                      <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
+                    </el-select>
+                    <el-select v-model="values.account" id="field-account" filterable :allow-create="operation === 'login'"
+                      :default-first-option="operation === 'login'"
+                      :placeholder="operation === 'login' ? '选择账号或输入新别名' : '选择分组中的账号'">
+                      <el-option v-for="name in accounts" :key="name" :value="name" :label="name" />
+                    </el-select>
+                  </div>
                   <div v-if="oldAccounts.length" class="legacy-controls">
                     <el-select v-model="legacyAccount" placeholder="选择旧版账号" aria-label="旧版账号" clearable>
                       <el-option v-for="item in oldAccounts" :key="item.id" :label="item.name" :value="item.id" />
@@ -105,8 +148,8 @@
           <el-button text @click="refresh">刷新</el-button>
         </div>
         <p v-if="historyError" class="hint">{{ historyError }}</p>
-        <p v-if="!jobs.length" class="hint">运行登录、检查或发布后，结果会显示在这里。</p>
-        <button v-for="job in jobs" :key="job.id" type="button" class="job"
+        <p v-if="!visibleJobs.length" class="hint">执行任务后，结果会显示在这里。</p>
+        <button v-for="job in visibleJobs" :key="job.id" type="button" class="job"
           :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
           <span>{{ jobLabel(job) }}</span>
           <el-tag :type="job.state === 'failed' ? 'danger' : job.state === 'running' ? 'warning' : 'success'" size="small">
@@ -132,13 +175,29 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import axios from 'axios'
 
+const { mode } = defineProps({ mode: { type: String, required: true } })
+const headings = { accounts: '账号维护', note: '发布图文' }
+const actionsByMode = { accounts: ['login', 'check'], note: ['upload-note', 'upload-article'] }
+const heading = headings[mode]
+const actionKeys = actionsByMode[mode]
+const maintenance = ref({ groups: [], accounts: [], checking: false })
+const groups = computed(() => [{ id: 0, name: '未分组' }, ...maintenance.value.groups])
+const accountGroup = ref(0)
+const tableGroup = ref()
+const newGroupName = ref('')
+const savingGroup = ref(false)
+const maintenanceError = ref('')
+const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
+const tableAccounts = computed(() => maintenance.value.accounts.filter(row => tableGroup.value == null || row.group_id === tableGroup.value))
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const catalog = ref([])
-const accounts = ref([])
+const accounts = computed(() => maintenance.value.accounts
+  .filter(row => row.platform === platform.value && row.group_id === accountGroup.value)
+  .map(row => row.alias))
 const oldAccounts = ref([])
 const oldMaterials = ref([])
 const legacyAccount = ref()
@@ -148,7 +207,7 @@ const directConnection = ref(false)
 const legacyPlatforms = ['xiaohongshu', 'tencent', 'douyin', 'kuaishou']
 const jobs = ref([])
 const platform = ref('douyin')
-const operation = ref('upload-video')
+const operation = ref(actionKeys[0])
 const selectedId = ref('')
 const currentLog = ref('')
 const qrVersion = ref('')
@@ -184,11 +243,15 @@ const labels = {
   from_trash: '从垃圾箱核验', permanent: '永久删除', deleted: '查询删除状态', scheduled: '定时作品',
 }
 
-const operations = computed(() => catalog.value.find(item => item.key === platform.value)?.actions || [])
+const eligiblePlatforms = computed(() => catalog.value
+  .filter(item => item.actions.some(action => actionKeys.includes(action.key))))
+const operations = computed(() => (eligiblePlatforms.value.find(item => item.key === platform.value)?.actions || [])
+  .filter(action => actionKeys.includes(action.key)))
+const visibleJobs = computed(() => jobs.value.filter(job => actionKeys.includes(job.action)))
 const command = computed(() => operations.value.find(item => item.key === operation.value))
 const visibleFields = computed(() => command.value?.fields.filter(field => field.kind !== 'output') || [])
 const running = computed(() => jobs.value.some(job => job.state === 'running'))
-const selected = computed(() => jobs.value.find(job => job.id === selectedId.value) || jobs.value[0])
+const selected = computed(() => visibleJobs.value.find(job => job.id === selectedId.value) || visibleJobs.value[0])
 const publishAction = computed(() => operation.value.startsWith('upload-'))
 const submitLabel = computed(() => {
   if (values.value.prepare_only) return '仅准备内容'
@@ -238,33 +301,75 @@ async function request(url, options) {
   return response.json()
 }
 
-watch(platform, () => {
-  const defaultAction = platform.value === 'article' ? 'render' : 'upload-video'
-  operation.value = operations.value.find(action => action.key === defaultAction)?.key
-    || operations.value.find(action => action.key === 'upload-article')?.key
-    || operations.value[0]?.key || ''
+watch(eligiblePlatforms, available => {
+  if (!available.some(item => item.key === platform.value)) platform.value = available[0]?.key || ''
 })
 
+watch(platform, () => {
+  operation.value = operations.value[0]?.key || ''
+  values.value.account = ''
+})
+watch(accountGroup, () => { values.value.account = '' })
+
 watch([platform, catalog], async ([key], _previous, onCleanup) => {
-  accounts.value = []
   oldAccounts.value = []
   legacyAccount.value = undefined
-  if (!catalog.value.length || key === 'article') return
+  if (mode !== 'accounts' || !catalog.value.length || !legacyPlatforms.includes(key)) return
   let current = true
   onCleanup(() => { current = false })
-  try {
-    const [available, legacy] = await Promise.all([
-      request('/accounts/' + key),
-      legacyPlatforms.includes(key) ? request('/legacy/accounts/' + key).catch(() => []) : [],
-    ])
-    if (current) {
-      accounts.value = available
-      oldAccounts.value = legacy
-    }
-  } catch {
-    // Manual aliases still work when the list cannot be loaded.
-  }
+  const legacy = await request('/legacy/accounts/' + key).catch(() => [])
+  if (current) oldAccounts.value = legacy
 })
+
+async function refreshMaintenance(reportError = false) {
+  try {
+    maintenance.value = await request('/account-maintenance')
+  } catch (error) {
+    if (reportError) maintenanceError.value = error.message
+  }
+}
+
+function jsonOptions(method, body) {
+  return { method, headers: { 'Content-Type': 'application/json', 'X-SAU-Web': '1' }, body: JSON.stringify(body) }
+}
+
+async function createGroup() {
+  if (!newGroupName.value || savingGroup.value) return
+  savingGroup.value = true
+  maintenanceError.value = ''
+  try {
+    const group = await request('/account-maintenance/groups', jsonOptions('POST', { name: newGroupName.value }))
+    newGroupName.value = ''
+    await refreshMaintenance(true)
+    accountGroup.value = group.id
+  } catch (error) {
+    maintenanceError.value = error.message
+  } finally {
+    savingGroup.value = false
+  }
+}
+
+async function moveAccount(row, groupId) {
+  maintenanceError.value = ''
+  try {
+    await request('/account-maintenance/membership', jsonOptions('PUT', {
+      platform: row.platform, alias: row.alias, group_id: groupId,
+    }))
+    await refreshMaintenance(true)
+  } catch (error) {
+    maintenanceError.value = error.message
+  }
+}
+
+async function selectAccount(row, action) {
+  platform.value = row.platform
+  accountGroup.value = row.group_id
+  await nextTick()
+  operation.value = action
+  await nextTick()
+  values.value.account = row.alias
+  document.querySelector('#command-heading')?.scrollIntoView({ block: 'start' })
+}
 
 watch(command, (next, previous) => {
   const alias = next?.fields.some(field => field.key === 'account') &&
@@ -328,7 +433,10 @@ async function importAccount() {
       body: JSON.stringify({ id: row.id, account: alias }),
     })
     if (platform.value === key) {
-      accounts.value = await request('/accounts/' + key)
+      await request('/account-maintenance/membership', jsonOptions('PUT', {
+        platform: key, alias, group_id: accountGroup.value,
+      }))
+      await refreshMaintenance(true)
       values.value.account = alias
       legacyAccount.value = undefined
     }
@@ -345,6 +453,7 @@ async function submit() {
   const data = new FormData()
   data.append('platform', platform.value)
   data.append('action', operation.value)
+  if (operation.value === 'login') data.append('account_group', accountGroup.value)
   for (const field of visibleFields.value) {
     const value = values.value[field.key]
     if (field.key === 'proxy' && directConnection.value) {
@@ -406,11 +515,7 @@ onMounted(async () => {
     try {
       const wasRunning = running.value
       await refresh()
-      if (wasRunning && !running.value && platform.value !== 'article') {
-        const key = platform.value
-        const available = await request('/accounts/' + key).catch(() => null)
-        if (available && platform.value === key) accounts.value = available
-      }
+      if (mode === 'accounts' || (wasRunning && !running.value)) await refreshMaintenance()
     } finally {
       polling = false
     }
@@ -421,7 +526,7 @@ onMounted(async () => {
     ])
     catalog.value = platforms
     oldMaterials.value = materials
-    await refresh()
+    await Promise.all([refresh(), refreshMaintenance(true)])
   } catch (error) {
     loadError.value = error.message
   } finally {
@@ -441,6 +546,9 @@ header p, .hint { color: #5d697a; }
 .panel { background: #fff; border: 1px solid #e3e8ef; border-radius: 12px; padding: 22px; min-width: 0; }
 .selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .legacy-controls { display: flex; gap: 8px; margin-top: 8px; width: 100%; }
+.groups-panel { margin-bottom: 20px; }
+.group-controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; margin-bottom: 12px; }
+.account-pickers { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; width: 100%; }
 .fields { margin: 18px 0; }
 .el-select, .el-input { width: 100%; }
 .el-alert { margin-bottom: 12px; }

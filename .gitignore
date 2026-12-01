@@ -199,3 +199,5 @@ videoFile
 # Web server process IDs
 /logs/backend.pid
 /logs/frontend.pid
+
+/db/web_accounts.db*
