@@ -430,7 +430,7 @@ input[type='file'], input[type='datetime-local'] { max-width: 100%; font: inheri
 .section-heading { display: flex; justify-content: space-between; align-items: baseline; }
 .job { display: flex; justify-content: space-between; gap: 8px; align-items: center; text-align: left; width: 100%; margin-bottom: 6px; padding: 10px; border: 1px solid #e3e8ef; border-radius: 6px; background: white; color: inherit; cursor: pointer; }
 .job[aria-pressed='true'] { border-color: #409eff; background: #f2f8ff; }
-.log { margin: 16px 0 0; padding: 14px; max-height: 420px; overflow: auto; background: #162332; color: #f2f6fa; border-radius: 8px; font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log { margin: 16px 0 0; padding: 14px; max-height: 420px; overflow: auto; background: #162332; color: #f2f6fa; border-radius: 8px; font-size: 12px; line-height: 1.55; white-space: pre; }
 .artifact { display: inline-block; margin: 12px 12px 0 0; color: #175eae; }
 .login-qr { margin-top: 16px; text-align: center; }
 .login-qr img { width: 200px; max-width: 100%; height: auto; image-rendering: pixelated; }

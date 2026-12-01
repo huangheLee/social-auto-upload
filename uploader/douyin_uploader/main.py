@@ -14,7 +14,7 @@ from patchright.async_api import async_playwright
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
-from utils.login_qrcode import build_login_qrcode_path
+from utils.login_qrcode import WEB_LOGIN_QR_ENV, build_login_qrcode_path
 from utils.login_qrcode import decode_qrcode_from_path
 from utils.login_qrcode import print_terminal_qrcode
 from utils.login_qrcode import remove_qrcode_file
@@ -199,6 +199,9 @@ async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_pat
         "image_data_url": qrcode_src,
     }
     await _emit_qrcode_callback(qrcode_callback, qrcode_info)
+    if qrcode_callback and os.getenv(WEB_LOGIN_QR_ENV):
+        douyin_logger.info(_msg("📱", "请在工作台的任务记录中打开二维码图片扫码"))
+        return qrcode_info
 
     qrcode_content = decode_qrcode_from_path(qrcode_path)
     if qrcode_content:
