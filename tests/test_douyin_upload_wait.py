@@ -21,9 +21,10 @@ class DouyinUploadWaitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_completion_is_bounded(self):
         page = Mock()
+        uploader = Mock(_read_upload_progress=AsyncMock(return_value="转码中"))
         with patch.object(douyin, "DOUYIN_VIDEO_UPLOAD_TIMEOUT", 0):
-            with self.assertRaisesRegex(TimeoutError, "未点击发布"):
-                await douyin.DouYinVideo.wait_for_video_upload(Mock(), page)
+            with self.assertRaisesRegex(TimeoutError, "未点击发布.*转码中"):
+                await douyin.DouYinVideo.wait_for_video_upload(uploader, page)
 
     def test_request_diagnostics_return_host_without_signed_url(self):
         request = Mock(method="PUT", url="https://upload.example.com/file?signature=test")

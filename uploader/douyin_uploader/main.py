@@ -975,6 +975,28 @@ class DouYinVideo(DouYinBaseUploader):
             if host:
                 douyin_logger.warning(_msg("⚠️", f"上传服务 {host} 返回 HTTP {response.status}"))
 
+    @staticmethod
+    async def _read_upload_progress(page: Page) -> str:
+        indicators = page.locator('div.progress-div, progress, [role="progressbar"]').filter(visible=True)
+        try:
+            statuses = await asyncio.wait_for(
+                indicators.evaluate_all(r"""elements => elements.slice(0, 8).flatMap(el => {
+                    const percent = el.matches('progress') && el.hasAttribute('value')
+                        ? Math.round(el.value / el.max * 100) : el.getAttribute('aria-valuenow');
+                    const parts = (el.innerText || '').match(
+                        /\d{1,3}(?:\.\d+)?\s*%|正在上传|上传中|上传失败|上传超时|上传完成|转码中|处理中/g
+                    ) || [];
+                    if (percent !== null && /^\d{1,3}(\.\d+)?$/.test(String(percent))) {
+                        parts.push(percent + '%');
+                    }
+                    return parts;
+                })"""),
+                timeout=3,
+            )
+        except asyncio.TimeoutError:
+            return "浏览器未能及时返回页面进度"
+        return "、".join(dict.fromkeys(statuses)) or "页面未显示可读取的百分比或处理状态"
+
     async def wait_for_video_upload(self, page: Page) -> None:
         complete = (
             page.locator('[class^="long-card"] div:has-text("重新上传")')
@@ -1006,10 +1028,12 @@ class DouYinVideo(DouYinBaseUploader):
 
             now = clock()
             if now - last_log >= 15:
-                douyin_logger.info(_msg("⏳", f"已等候 {int(now - started)} 秒，抖音仍未确认视频上传完成"))
+                progress = await self._read_upload_progress(page)
+                douyin_logger.info(_msg("⏳", f"已等候 {int(now - started)} 秒，上传状态：{progress}"))
                 last_log = now
             await asyncio.sleep(min(2, max(0, deadline - now)))
-        raise TimeoutError(f"等待抖音视频上传超过 {DOUYIN_VIDEO_UPLOAD_TIMEOUT} 秒，未点击发布")
+        progress = await self._read_upload_progress(page)
+        raise TimeoutError(f"等待抖音视频上传超过 {DOUYIN_VIDEO_UPLOAD_TIMEOUT} 秒，未点击发布。页面状态：{progress}")
 
     async def handle_auto_video_cover(self, page):
         if await page.get_by_text("请设置封面后再发布").first.is_visible():
@@ -1209,7 +1233,9 @@ class DouYinVideo(DouYinBaseUploader):
         context = await set_init_script(context)
 
         page = await self.open_upload_page(context)
-        douyin_logger.info(_msg("🏃", f"开始上传视频: {self.title}.mp4"))
+        video_path = Path(self.file_path)
+        size_mib = video_path.stat().st_size / 1024 ** 2
+        douyin_logger.info(_msg("🏃", f"开始上传视频：{video_path.name}（{size_mib:.1f} MiB）"))
         upload_input = page.locator(DOUYIN_UPLOAD_INPUT).first
         page.on("requestfailed", self._log_upload_request_failure)
         page.on("response", self._log_upload_response)
@@ -1247,13 +1273,18 @@ class DouYinVideo(DouYinBaseUploader):
         # 按平台合规如实选「内容由AI生成」（与转载等并列，单选，无二级选项、无需填来源）。
         if not self.declaration:
             self.declaration = "内容由AI生成"
+        douyin_logger.info(_msg("⏳", "正在设置自主声明"))
         await self.apply_self_declaration(page)
 
         # 先归集：此时尚未打开封面弹窗，避免 dy-creator-content-portal 封面浮层拦截合集下拉
         # （实测：封面弹窗在 headless 下常滞留"检测中"未关闭，会盖住"添加合集"下拉）
+        if self.collection_name:
+            douyin_logger.info(_msg("⏳", "正在设置合集"))
         await self.apply_collection(page)
 
         # 再设封面（放最后，关掉弹窗，避免残留浮层挡住发布按钮）
+        if self.thumbnail_landscape_path or self.thumbnail_portrait_path:
+            douyin_logger.info(_msg("⏳", "正在设置视频封面"))
         await self.set_thumbnail(page)
 
         third_part_element = '[class^="info"] > [class^="first-part"] div div.semi-switch'
@@ -1262,9 +1293,11 @@ class DouYinVideo(DouYinBaseUploader):
                 await page.locator(third_part_element).locator("input.semi-switch-native-control").click()
 
         if self.publish_strategy == DOUYIN_PUBLISH_STRATEGY_SCHEDULED and self.publish_date != 0:
+            douyin_logger.info(_msg("⏳", "正在设置定时发布时间"))
             await self.set_schedule_time_douyin(page, self.publish_date)
 
         sms_prompt_logged = False
+        douyin_logger.info(_msg("⏳", "正在等待抖音发布按钮"))
         while True:
             try:
                 # 移除会拦截发布按钮点击的新手引导/话题下拉浮层
@@ -1293,6 +1326,7 @@ class DouYinVideo(DouYinBaseUploader):
                 publish_button = page.get_by_role("button", name="发布", exact=True)
                 if await publish_button.count():
                     await publish_button.click(force=True)
+                    douyin_logger.info(_msg("📤", "已点击发布，正在等待抖音确认"))
                 await page.wait_for_url(
                     "https://creator.douyin.com/creator-micro/content/manage**",
                     timeout=3000,

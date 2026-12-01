@@ -2,7 +2,7 @@ import asyncio
 
 from patchright.async_api import async_playwright
 
-from uploader.douyin_uploader.main import DOUYIN_UPLOAD_INPUT, DouYinBaseUploader, _douyin_form_diagnostics
+from uploader.douyin_uploader.main import DOUYIN_UPLOAD_INPUT, DouYinBaseUploader, DouYinVideo, _douyin_form_diagnostics
 
 
 def test_douyin_title_accepts_editable_new_editor_and_ignores_readonly_placeholder():
@@ -41,6 +41,8 @@ def test_douyin_title_accepts_editable_new_editor_and_ignores_readonly_placehold
                 assert diagnostics["rootChildren"] == 3
                 assert diagnostics["fields"][-1]["accept"] == ".mp4"
                 assert "新正文" not in str(diagnostics)
+                await page.set_content('<div class="progress-div">上传中 42%</div><progress value="42" max="100"></progress>')
+                assert await DouYinVideo._read_upload_progress(page) == "上传中、42%"
             finally:
                 await browser.close()
 
