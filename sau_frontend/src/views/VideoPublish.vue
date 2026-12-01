@@ -67,7 +67,8 @@
               <label for="video-file">视频 <b>*</b></label>
               <input id="video-file" class="file-input" type="file" accept="video/*,.mov,.mkv" @change="selectMedia('video', $event.target.files[0])" />
               <div v-if="videoUrl" class="preview video-preview">
-                <video :src="videoUrl" controls preload="metadata" />
+                <video v-if="!videoPreviewError" :key="videoUrl" :src="videoUrl" controls preload="metadata" @error="videoPreviewError = true" />
+                <span v-else class="preview-message">浏览器无法预览此视频，文件仍可提交。</span>
               </div>
               <label v-else for="video-file" class="drop-zone video-zone" @dragover.prevent @drop.prevent="selectMedia('video', $event.dataTransfer.files[0])">
                 <el-icon><UploadFilled /></el-icon>
@@ -176,6 +177,7 @@ const video = ref(null)
 const cover = ref(null)
 const videoUrl = ref('')
 const coverUrl = ref('')
+const videoPreviewError = ref(false)
 const settings = reactive({})
 const extraFiles = reactive({})
 const jobs = ref([])
@@ -232,6 +234,7 @@ function selectMedia(kind, file) {
   const selected = kind === 'video' ? video : cover
   const url = kind === 'video' ? videoUrl : coverUrl
   if (url.value) URL.revokeObjectURL(url.value)
+  if (kind === 'video') videoPreviewError.value = false
   selected.value = file
   url.value = URL.createObjectURL(file)
 }
@@ -399,16 +402,17 @@ h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .secondary-fields { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 17px; }
 .media-field { min-width: 0; display: grid; align-content: start; gap: 7px; }
 .file-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.file-input:focus-visible + .drop-zone { outline: 2px solid var(--accent); outline-offset: 2px; }
-.drop-zone, .preview { display: grid; align-content: center; justify-items: center; gap: 8px; min-height: 152px; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; }
+.file-input:focus-visible + :is(.drop-zone, .preview) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drop-zone, .preview { position: relative; display: grid; place-content: center; justify-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 152px; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; }
 .drop-zone { background: #f6f9fb; border: 1px dashed #9eb8c2; cursor: pointer; padding: 12px; text-align: center; }
 .drop-zone:hover { border-color: var(--accent); background: #edf7f7; }
 .drop-zone .el-icon { color: var(--accent); font-size: 24px; }
 .drop-zone strong { font-size: 13px; }
 .preview { background: #182433; }
-.preview video, .preview img { width: 100%; height: 100%; object-fit: contain; }
-.file-meta { display: flex; gap: 7px; align-items: center; font-size: 12px; }
-.file-meta > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview video, .preview img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
+.preview-message { padding: 0 12px; color: #e5edf3; font-size: 13px; text-align: center; }
+.file-meta { display: flex; min-width: 0; gap: 7px; align-items: center; font-size: 12px; }
+.file-meta > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .replace { border: 0; background: none; padding: 0; white-space: nowrap; }
 .advanced { margin-top: 16px; }
 .advanced > summary { font-weight: 650; cursor: pointer; }
@@ -429,7 +433,7 @@ h3 { font-size: 14px; margin: 0 0 10px; }
   .page-heading { align-items: start; flex-direction: column; gap: 8px; }
   .target-fields, .secondary-fields, .settings-grid { grid-template-columns: 1fr; }
   .target-fields label:nth-child(2) { grid-row: 3; }
-  .media-fields { gap: 8px; }
+  .media-fields { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .drop-zone, .preview { min-height: 114px; }
 }
 </style>

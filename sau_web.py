@@ -556,6 +556,8 @@ def snapshot(job_id, job, include_log=True):
         "id": job_id, "platform": job["platform"], "action": job["action"],
         "state": job["state"], "code": job["code"], "artifacts": artifacts,
     }
+    if job.get("account") and job["action"] in {"check", "login"}:
+        response["account"] = job["account"]
     if "targets" in job:
         response["targets"] = [dict(item) for item in job["targets"]]
     if include_log:

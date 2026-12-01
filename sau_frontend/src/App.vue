@@ -80,6 +80,7 @@ const toggleSidebar = () => {
 
 .el-container {
   height: 100vh;
+  min-width: 0;
 }
 
 .el-aside {

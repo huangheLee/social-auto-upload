@@ -17,6 +17,7 @@
         </el-select>
         <el-input v-model.trim="newGroupName" placeholder="新分组名称" aria-label="新分组名称" @keyup.enter="createGroup" />
         <el-button :disabled="savingGroup || !newGroupName" @click="createGroup">新建分组</el-button>
+        <el-button type="primary" :disabled="loading || running || submitting" @click="addAccount">添加账号</el-button>
       </div>
       <el-table :data="tableAccounts" empty-text="当前分组还没有账号">
         <el-table-column label="平台" min-width="120">
@@ -31,22 +32,22 @@
           </template>
         </el-table-column>
         <el-table-column label="登录状态" min-width="110">
-          <template #default="{ row }">{{ statusLabels[row.state] || statusLabels.unchecked }}</template>
+          <template #default="{ row }">{{ accountStatus(row) }}</template>
         </el-table-column>
         <el-table-column label="最近检测" min-width="155">
           <template #default="{ row }">{{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '—' }}</template>
         </el-table-column>
         <el-table-column label="操作" min-width="155">
           <template #default="{ row }">
-            <el-button text size="small" @click="selectAccount(row, 'login')">更新会话</el-button>
-            <el-button text size="small" @click="selectAccount(row, 'check')">检查</el-button>
+            <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">更新会话</el-button>
+            <el-button text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
           </template>
         </el-table-column>
       </el-table>
     </section>
-    <div v-loading="loading" class="workspace-grid">
-      <section class="panel" aria-labelledby="command-heading">
-        <h2 id="command-heading">{{ mode === 'accounts' ? '登录与检查' : '新任务' }}</h2>
+    <div v-loading="loading" class="workspace-grid" :class="{ 'account-history': mode === 'accounts' }">
+      <component :is="mode === 'accounts' ? ElDialog : 'section'" v-bind="formContainer">
+        <h2 v-if="mode !== 'accounts'" id="command-heading">新任务</h2>
         <el-form v-if="operations.length" label-position="top" @submit.prevent="submit">
           <div class="selectors">
             <el-form-item label="平台">
@@ -54,7 +55,7 @@
                 <el-option v-for="item in eligiblePlatforms" :key="item.key" :value="item.key" :label="item.label" />
               </el-select>
             </el-form-item>
-            <el-form-item label="操作">
+            <el-form-item v-if="mode !== 'accounts'" label="操作">
               <el-select v-model="operation" aria-label="操作">
                 <el-option v-for="item in operations" :key="item.key" :value="item.key" :label="item.label" />
               </el-select>
@@ -79,16 +80,16 @@
               <el-form-item :label="fieldLabel(field)" :required="field.required" :for="'field-' + field.key">
                 <template v-if="field.key === 'account'">
                   <div class="account-pickers">
-                    <el-select v-model="accountGroup" aria-label="账号分组">
+                    <el-select v-model="accountGroup" :disabled="!!editingAccount" aria-label="账号分组">
                       <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
                     </el-select>
-                    <el-select v-model="values.account" id="field-account" filterable :allow-create="operation === 'login'"
+                    <el-select v-model="values.account" id="field-account" filterable :disabled="!!editingAccount" :allow-create="operation === 'login'"
                       :default-first-option="operation === 'login'"
                       :placeholder="operation === 'login' ? '选择账号或输入新别名' : '选择分组中的账号'">
                       <el-option v-for="name in accounts" :key="name" :value="name" :label="name" />
                     </el-select>
                   </div>
-                  <div v-if="oldAccounts.length" class="legacy-controls">
+                  <div v-if="oldAccounts.length && !editingAccount" class="legacy-controls">
                     <el-select v-model="legacyAccount" placeholder="选择旧版账号" aria-label="旧版账号" clearable>
                       <el-option v-for="item in oldAccounts" :key="item.id" :label="item.name" :value="item.id" />
                     </el-select>
@@ -140,7 +141,7 @@
           <small v-if="submissionStatus" class="hint busy" role="status">{{ submissionStatus }}</small>
           <small v-else-if="running" class="hint busy">已有任务正在运行</small>
         </el-form>
-      </section>
+      </component>
 
       <section class="panel history" aria-labelledby="history-heading">
         <div class="section-heading">
@@ -176,7 +177,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElDialog, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 
 const { mode } = defineProps({ mode: { type: String, required: true } })
@@ -189,6 +190,15 @@ const groups = computed(() => [{ id: 0, name: '未分组' }, ...maintenance.valu
 const accountGroup = ref(0)
 const tableGroup = ref()
 const newGroupName = ref('')
+const accountDialog = ref(false)
+const editingAccount = ref(null)
+const formContainer = computed(() => mode === 'accounts' ? {
+  modelValue: accountDialog.value,
+  'onUpdate:modelValue': value => { accountDialog.value = value },
+  title: editingAccount.value ? `更新会话 · ${editingAccount.value.alias}` : '添加账号',
+  width: 'min(560px, 94vw)',
+  appendToBody: true,
+} : { class: 'panel', 'aria-labelledby': 'command-heading' })
 const savingGroup = ref(false)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
@@ -361,14 +371,55 @@ async function moveAccount(row, groupId) {
   }
 }
 
-async function selectAccount(row, action) {
+function accountStatus(row) {
+  const active = jobs.value.find(job => job.state === 'running' && job.platform === row.platform && job.account === row.alias)
+  if (active) return active.action === 'login' ? '正在更新会话' : '检查中'
+  return statusLabels[row.state] || statusLabels.unchecked
+}
+
+function addAccount() {
+  editingAccount.value = null
+  accountGroup.value = tableGroup.value ?? accountGroup.value
+  values.value.account = ''
+  submitError.value = ''
+  accountDialog.value = true
+}
+
+async function updateSession(row) {
+  editingAccount.value = row
   platform.value = row.platform
   accountGroup.value = row.group_id
   await nextTick()
-  operation.value = action
-  await nextTick()
   values.value.account = row.alias
-  document.querySelector('#command-heading')?.scrollIntoView({ block: 'start' })
+  submitError.value = ''
+  accountDialog.value = true
+}
+
+function trackJob(job) {
+  jobsRevision++
+  jobs.value = [job, ...jobs.value.filter(item => item.id !== job.id)]
+  selectedId.value = job.id
+}
+
+async function checkAccount(row) {
+  if (submitting.value || running.value || maintenance.value.checking) return
+  const check = catalog.value.find(item => item.key === row.platform)?.actions.find(action => action.key === 'check')
+  if (!check) return
+  const data = new FormData()
+  data.append('platform', row.platform)
+  data.append('action', 'check')
+  data.append('account', row.alias)
+  if (check.fields.some(field => field.kind === 'browser')) data.append('headless', 'headless')
+  submitting.value = true
+  maintenanceError.value = ''
+  try {
+    const job = await request('/jobs', { method: 'POST', body: data, headers: { 'X-SAU-Web': '1' } })
+    trackJob(job)
+  } catch (error) {
+    maintenanceError.value = error.message
+  } finally {
+    submitting.value = false
+  }
 }
 
 watch(command, (next, previous) => {
@@ -497,9 +548,12 @@ async function submit() {
           : `正在上传本地素材 ${Math.floor(progress * 100)}%`
       } }),
     })
-    jobsRevision++
-    jobs.value = [job, ...jobs.value.filter(item => item.id !== job.id)]
-    selectedId.value = job.id
+    trackJob(job)
+    if (mode === 'accounts') {
+      accountDialog.value = false
+      await nextTick()
+      document.querySelector('#history-heading')?.scrollIntoView({ block: 'nearest' })
+    }
   } catch (error) {
     if (error instanceof Error) submitError.value = error.response?.data?.error || error.message
   } finally {
@@ -543,11 +597,12 @@ h1 { font-size: 28px; margin: 0 0 8px; }
 h2 { font-size: 18px; margin: 0 0 18px; }
 header p, .hint { color: #5d697a; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
+.account-history { grid-template-columns: minmax(0, 1fr); }
 .panel { background: #fff; border: 1px solid #e3e8ef; border-radius: 12px; padding: 22px; min-width: 0; }
 .selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .legacy-controls { display: flex; gap: 8px; margin-top: 8px; width: 100%; }
 .groups-panel { margin-bottom: 20px; }
-.group-controls { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; margin-bottom: 12px; }
+.group-controls { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 10px; margin-bottom: 12px; }
 .account-pickers { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; width: 100%; }
 .fields { margin: 18px 0; }
 .el-select, .el-input { width: 100%; }
@@ -564,5 +619,5 @@ input[type='file'], input[type='datetime-local'] { max-width: 100%; font: inheri
 .login-qr img { width: 200px; max-width: 100%; height: auto; image-rendering: pixelated; }
 .login-qr p { margin: 6px 0; color: #5d697a; }
 @media (max-width: 1060px) { .workspace-grid { grid-template-columns: 1fr; } }
-@media (max-width: 570px) { .selectors { grid-template-columns: 1fr; } .panel { padding: 14px; } }
+@media (max-width: 570px) { .group-controls { grid-template-columns: 1fr 1fr; } .selectors { grid-template-columns: 1fr; } .panel { padding: 14px; } }
 </style>
