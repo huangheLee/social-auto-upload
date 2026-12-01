@@ -455,7 +455,7 @@ def save_file(upload, directory, relative=False):
     return str(target)
 
 
-def command_args(platform, operation, command, directory):
+def command_args(platform, operation, command, directory, *, account=None):
     argv = [platform, operation]
     allowed = {action.dest for action in fields(command)} - {"overwrite"}
     metadata = {"platform", "action", "confirmed"}
@@ -463,6 +463,8 @@ def command_args(platform, operation, command, directory):
         metadata.add("legacy_material")
     if operation == "login":
         metadata.add("account_group")
+    if account is not None:
+        metadata.update({"account_group", "publish_account"})
     value_fields = {action.dest for action in fields(command) if field_type(action) not in {"file", "output"}}
     if set(request.form) - (value_fields & allowed) - metadata:
         raise ValueError("含有未知参数")
@@ -471,7 +473,7 @@ def command_args(platform, operation, command, directory):
         upload_fields.add("attachments")
     if set(request.files) - upload_fields:
         raise ValueError("含有未知文件参数")
-    name = request.form.get("account")
+    name = account if account is not None else request.form.get("account")
     if "account" in allowed and not account_name(name):
         raise ValueError("请输入有效的账号别名，不能包含路径字符")
     if name and "account" in allowed:
@@ -526,7 +528,7 @@ def command_args(platform, operation, command, directory):
                         argv.append(flag)
                     argv.append(value)
         else:
-            values = request.form.getlist(key)
+            values = [account] if key == "account" and account is not None else request.form.getlist(key)
             if values and (values[0] != "" or action.required or key == "proxy"):
                 if action.nargs not in {"+", "*"} and len(values) != 1:
                     raise ValueError(f"{flag} 只接受一个值")
@@ -632,7 +634,7 @@ def start_next_video_batch():
         if job["state"] == "queued":
             job["state"] = "running"
             commands = job.pop("commands")
-            Thread(target=run_video_batch, args=(job, commands), daemon=True).start()
+            Thread(target=run_publish_batch, args=(job, commands), daemon=True).start()
             return
 
 
@@ -661,6 +663,7 @@ def snapshot(job_id, job, include_log=True):
         response["account"] = job["account"]
     if "targets" in job:
         response["targets"] = [dict(item) for item in job["targets"]]
+    if "video_path" in job:
         response["title"] = job["title"]
         response["duration"] = job["duration"]
         response["video_name"] = job["video_path"].name
@@ -686,6 +689,12 @@ def job_collection():
     if platform not in platforms or operation not in platforms[platform].choices:
         return jsonify(error="未知的平台或操作"), 400
     group_id = None
+    group_publish = operation in {"upload-note", "upload-article"} and "account_group" in request.form
+    aliases = request.form.getlist("publish_account") if group_publish else []
+    if group_publish:
+        group_id = request.form.get("account_group", type=int)
+        if group_id is None or not aliases or "account" in request.form:
+            return jsonify(error="请选择账号分组并确认发布账号"), 400
     if operation == "login" and request.form.get("account_group") is not None:
         group_id = request.form.get("account_group", type=int)
         if group_id is None:
@@ -702,13 +711,22 @@ def job_collection():
             return jsonify(error="已有任务运行中，完成后可提交下一项"), 409
     temp = None
     try:
+        if group_publish:
+            validate_group_publish(platform, group_id, aliases)
         if request.files:
-            group = account_group_id(BASE_DIR, platform, request.form.get("account"))
+            group = group_id if group_publish else account_group_id(BASE_DIR, platform, request.form.get("account"))
             temp = GroupedUploadDirectory(BASE_DIR, [group])
         else:
             temp = TemporaryDirectory(prefix="sau-web-")
-        argv = command_args(platform, operation, platforms[platform].choices[operation], Path(temp.name))
+        argv = command_args(platform, operation, platforms[platform].choices[operation], Path(temp.name),
+                            account=aliases[0] if group_publish else None)
         parser.parse_args(argv)
+        commands = []
+        if len(aliases) > 1:
+            commands = [(platform, alias, [
+                f"--account={alias}" if argument == f"--account={aliases[0]}" else argument
+                for argument in argv
+            ]) for alias in aliases]
     except (ValueError, OSError) as exc:
         if temp is not None:
             temp.cleanup()
@@ -721,6 +739,12 @@ def job_collection():
         if any(job["state"] == "running" for job in jobs.values()):
             temp.cleanup()
             return jsonify(error="已有任务运行中，完成后可提交下一项"), 409
+        if group_publish:
+            try:
+                validate_group_publish(platform, group_id, aliases)
+            except ValueError as exc:
+                temp.cleanup()
+                return jsonify(error=str(exc)), 409
         if not make_job_history_space():
             temp.cleanup()
             return jsonify(error="视频排队任务已满"), 409
@@ -732,7 +756,11 @@ def job_collection():
             "attachments": [file.filename for file in request.files.getlist("attachments")],
         }
         jobs[job_id] = job
-        Thread(target=run_job, args=(job, argv), daemon=True).start()
+        if commands:
+            job["targets"] = [{"platform": platform, "alias": alias, "state": "queued"} for alias in aliases]
+            Thread(target=run_publish_batch, args=(job, commands), daemon=True).start()
+        else:
+            Thread(target=run_job, args=(job, argv), daemon=True).start()
         return jsonify(snapshot(job_id, job)), 202
 
 
@@ -750,6 +778,12 @@ def batch_targets(platform_keys, group_ids):
         labels = "、".join(PLATFORM_NAMES.get(key, key) for key in sorted(missing))
         raise ValueError(f"所选分组没有这些平台的账号：{labels}")
     return targets
+
+
+def validate_group_publish(platform, group_id, aliases):
+    current = {alias for _, alias in batch_targets([platform], [group_id])}
+    if set(aliases) != current or len(aliases) != len(current):
+        raise ValueError("分组账号已变更，请刷新后重新确认发布范围")
 
 
 def video_batch_commands(parser, commands, config, directory):
@@ -848,7 +882,7 @@ def video_duration(value, path):
         return None
 
 
-def run_video_batch(job, commands):
+def run_publish_batch(job, commands):
     failures = 0
     for target, (platform, alias, argv) in zip(job["targets"], commands):
         with jobs_lock:
@@ -861,7 +895,8 @@ def run_video_batch(job, commands):
             job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
                               f"{'命令完成' if code == 0 else f'失败（退出码 {code}）'}\n")
     try:
-        job["temp"].cleanup_mirrors()
+        if isinstance(job["temp"], GroupedUploadDirectory):
+            job["temp"].cleanup_mirrors()
         retain_artifacts(job, int(bool(failures)))
     except OSError as exc:
         with jobs_lock:
@@ -917,7 +952,7 @@ def cancel_video_batch(job_id):
         abort(403)
     with jobs_lock:
         job = jobs.get(job_id)
-        if job is None or "targets" not in job:
+        if job is None or "video_path" not in job:
             abort(404)
         if job["state"] != "queued":
             return jsonify(error="只有排队中的任务可以取消"), 409

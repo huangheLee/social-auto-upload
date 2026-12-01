@@ -82,12 +82,13 @@
                     <el-select v-model="accountGroup" :disabled="!!editingAccount" aria-label="账号分组">
                       <el-option v-for="group in formGroups" :key="group.id" :value="group.id" :label="group.name" />
                     </el-select>
-                    <el-select v-model="values.account" id="field-account" filterable :disabled="!!editingAccount" :allow-create="operation === 'login'"
+                    <el-select v-if="mode === 'accounts'" v-model="values.account" id="field-account" filterable :disabled="!!editingAccount" :allow-create="operation === 'login'"
                       :default-first-option="operation === 'login'"
                       :placeholder="operation === 'login' ? '选择账号或输入新别名' : '选择分组中的账号'">
                       <el-option v-for="name in accounts" :key="name" :value="name" :label="name" />
                     </el-select>
                   </div>
+                  <p v-if="mode === 'note' && accounts.length" class="hint">发布至 {{ accounts.length }} 个账号</p>
                   <div v-if="oldAccounts.length && !editingAccount" class="legacy-controls">
                     <el-select v-model="legacyAccount" placeholder="选择旧版账号" aria-label="旧版账号" clearable>
                       <el-option v-for="item in oldAccounts" :key="item.id" :label="item.name" :value="item.id" />
@@ -136,7 +137,7 @@
           </div>
           <el-alert v-if="submitError" :title="submitError" type="error" show-icon :closable="false" />
           <el-button type="primary" native-type="submit" :loading="submitting"
-            :disabled="running || !command || command.terminalOnly">{{ submitLabel }}</el-button>
+            :disabled="running || !command || command.terminalOnly || (mode === 'note' && !accounts.length)">{{ submitLabel }}</el-button>
           <small v-if="submissionStatus" class="hint busy" role="status">{{ submissionStatus }}</small>
           <small v-else-if="running" class="hint busy">已有任务正在运行</small>
         </el-form>
@@ -274,6 +275,7 @@ const submitLabel = computed(() => {
 })
 
 function fieldLabel(field) {
+  if (mode === 'note' && field.key === 'account') return '账号分组'
   return labels[field.key] || field.flag
 }
 
@@ -325,9 +327,6 @@ watch(formGroups, available => {
   if (mode === 'note' && !available.some(group => group.id === accountGroup.value)) {
     accountGroup.value = available[0]?.id
   }
-})
-watch(accounts, available => {
-  if (mode === 'note' && !available.includes(values.value.account)) values.value.account = ''
 })
 
 watch([platform, catalog], async ([key], _previous, onCleanup) => {
@@ -514,7 +513,14 @@ async function submit() {
   data.append('platform', platform.value)
   data.append('action', operation.value)
   if (operation.value === 'login') data.append('account_group', accountGroup.value)
+  const publishAccounts = mode === 'note' ? [...accounts.value] : []
+  if (mode === 'note') {
+    if (!publishAccounts.length) return
+    data.append('account_group', accountGroup.value)
+    for (const alias of publishAccounts) data.append('publish_account', alias)
+  }
   for (const field of visibleFields.value) {
+    if (mode === 'note' && field.key === 'account') continue
     const value = values.value[field.key]
     if (field.key === 'proxy' && directConnection.value) {
       data.append(field.key, '')
@@ -532,6 +538,7 @@ async function submit() {
   }
   for (const file of attachments.value) data.append('attachments', file, file.webkitRelativePath)
   for (const field of visibleFields.value) {
+    if (mode === 'note' && field.key === 'account') continue
     if (field.required && !data.has(field.key) && !(field.key === 'file' && legacyMaterial.value)) {
       submitError.value = `请填写${fieldLabel(field)}`
       return
@@ -541,7 +548,7 @@ async function submit() {
   try {
     if (publishAction.value || operation.value === 'delete') {
       await ElMessageBox.confirm(
-        `确认在${catalog.value.find(item => item.key === platform.value)?.label}执行“${submitLabel.value}”？账号：${values.value.account}`,
+        `确认在${platformLabel(platform.value)}执行「${submitLabel.value}」？账号：${publishAccounts.join('、') || values.value.account}`,
         '确认操作', { confirmButtonText: '执行', cancelButtonText: '取消', type: 'warning' },
       )
       data.append('confirmed', '1')
