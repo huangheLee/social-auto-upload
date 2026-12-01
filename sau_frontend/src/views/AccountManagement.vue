@@ -801,8 +801,8 @@ const connectSSE = (platform, name) => {
   eventSource.onmessage = (event) => {
     const data = event.data
 
-    // 如果还没有二维码数据，且数据长度较长，认为是二维码
-    if (!qrCodeData.value && data.length > 100) {
+    // 登录二维码刷新时替换旧图片。
+    if (data.length > 100) {
       try {
         if (data.startsWith('data:image')) {
           qrCodeData.value = data
@@ -816,13 +816,11 @@ const connectSSE = (platform, name) => {
     // 如果收到状态码
     else if (data === '200' || data === '500') {
       loginStatus.value = data
+      closeSSEConnection()
 
       // 如果登录成功
       if (data === '200') {
         setTimeout(() => {
-          // 关闭连接
-          closeSSEConnection()
-
           // 1秒后关闭对话框并开始刷新
           setTimeout(() => {
             dialogVisible.value = false
@@ -847,9 +845,6 @@ const connectSSE = (platform, name) => {
           }, 1000)
         }, 1000)
       } else {
-        // 登录失败，关闭连接
-        closeSSEConnection()
-
         // 2秒后重置状态，允许重试
         setTimeout(() => {
           sseConnecting.value = false

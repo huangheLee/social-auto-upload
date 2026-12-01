@@ -27,6 +27,9 @@ def test_douyin_title_accepts_editable_new_editor_and_ignores_readonly_placehold
                     assert await page.locator("[readonly]").input_value() == "只读"
                     assert await page.get_by_placeholder("填写作品短标题").input_value() == "旧短标题"
                     assert await page.locator(".zone-container").inner_text() == "视频正文"
+                await page.set_content('<input id="title" placeholder="填写作品标题">')
+                await DouYinBaseUploader.fill_title_and_description(None, page, "只有标题", "")
+                assert await page.locator("#title").input_value() == "只有标题"
             finally:
                 await browser.close()
 

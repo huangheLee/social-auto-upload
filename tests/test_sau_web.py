@@ -152,3 +152,41 @@ class WebWorkspaceTests(unittest.TestCase):
         for platform, setup_name in setups.items():
             with self.subTest(platform=platform):
                 asyncio.run(simulate_login(platform, setup_name))
+
+    def test_legacy_login_streams_refreshed_qr_and_registers_saved_session(self):
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "db").mkdir()
+            with sqlite3.connect(base / "db" / "database.db") as connection:
+                connection.execute("CREATE TABLE user_info (type, filePath, userName, status)")
+
+            async def handler(path, *, qrcode_callback, headless):
+                self.assertTrue(headless)
+                qrcode_callback({"image_data_url": "data:image/png;base64,first"})
+                qrcode_callback({"image_data_url": "data:image/png;base64,second"})
+                Path(path).write_text('{"cookies": [], "origins": []}')
+                return {"success": True}
+
+            with patch("sau_backend.BASE_DIR", base), patch("sau_backend.legacy_login_handler", return_value=handler):
+                response = self.client.get("/login?type=3&id=test", buffered=True)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data.splitlines()[::2], [
+                b"data: data:image/png;base64,first",
+                b"data: data:image/png;base64,second",
+                b"data: 200",
+            ])
+            with sqlite3.connect(base / "db" / "database.db") as connection:
+                row = connection.execute("SELECT type, filePath, userName, status FROM user_info").fetchone()
+            self.assertEqual((row[0], row[2], row[3]), (3, "test", 1))
+            self.assertTrue((base / "cookiesFile" / row[1]).is_file())
+
+    def test_legacy_login_failure_ends_the_sse_stream(self):
+        async def handler(*_args, **_kwargs):
+            raise TimeoutError("platform page timed out")
+
+        with TemporaryDirectory() as directory, patch("sau_backend.BASE_DIR", Path(directory)), patch(
+            "sau_backend.legacy_login_handler", return_value=handler,
+        ):
+            response = self.client.get("/login?type=4&id=test", buffered=True)
+        self.assertEqual(response.data, b"data: 500\n\n")

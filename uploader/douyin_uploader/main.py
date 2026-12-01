@@ -190,12 +190,7 @@ async def douyin_setup(account_file, handle=False, return_detail=False, qrcode_c
 
 
 async def _extract_douyin_qrcode_src(page: Page) -> str:
-    # 等 SPA 加载完成（不只等"扫码登录"文字，否则抖音慢加载时 30s 就超时）。
-    # 给 domcontentloaded 后足够时间让客户端 JS 注入登录卡。
-    try:
-        await page.wait_for_load_state("networkidle", timeout=15000)
-    except Exception:
-        pass
+    # 等待登录控件由 SPA 挂载。
     scan_login_tab = page.get_by_text("扫码登录", exact=True).first
     # attached 状态：DOM 里出现即可，不要求 visible/渲染完整，避免 race
     await scan_login_tab.wait_for(state="attached", timeout=60000)
@@ -229,7 +224,7 @@ async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_pat
     try:
         qrcode_src = await _extract_douyin_qrcode_src(page)
     except Exception as exc:
-        douyin_logger.warning(_msg("😵", f"没定位到二维码元素（{str(exc)[:50]}）——请直接在弹出的浏览器里扫码，小人继续等登录跳转"))
+        douyin_logger.warning(_msg("😵", f"没定位到二维码元素（{str(exc)[:50]}）——请直接在弹出的浏览器里扫码，继续等登录跳转"))
         return {"image_path": "", "image_data_url": ""}
     qrcode_path = save_data_url_image(qrcode_src, build_login_qrcode_path(account_file))
     if previous_qrcode_path and previous_qrcode_path != qrcode_path:
@@ -343,7 +338,7 @@ async def _wait_for_douyin_login(
 
         expired_box = page.get_by_text("二维码失效", exact=True).locator("..").first
         if await expired_box.is_visible():
-            douyin_logger.warning(_msg("😵", "二维码失效了，小人马上去刷新"))
+            douyin_logger.warning(_msg("😵", "二维码失效了，马上去刷新"))
             await expired_box.click()
             await asyncio.sleep(1)
             qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_path, qrcode_callback=qrcode_callback)
@@ -384,10 +379,10 @@ async def douyin_cookie_gen(
         result = _build_login_result(False, "failed", "抖音登录失败", account_file)
         try:
             page = await context.new_page()
-            await page.goto("https://creator.douyin.com/")
+            await page.goto("https://creator.douyin.com/", wait_until="domcontentloaded", timeout=45000)
             qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_callback=qrcode_callback)
             qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
-            douyin_logger.info(_msg("🧍", "请扫码，小人正在耐心等待登录完成"))
+            douyin_logger.info(_msg("🧍", "请扫码，正在等待登录完成"))
             result = await _wait_for_douyin_login(
                 page,
                 account_file,
@@ -486,33 +481,52 @@ class DouYinBaseUploader(BaseVideoUploader):
             .first
         )
         # The video editor can mount the title only after the upload completes.
+        douyin_logger.info(_msg("✍️", "正在等待并填写作品标题，最多等待 120 秒"))
         try:
             await title_input.fill(title[:30], timeout=120000)
         except PlaywrightTimeoutError:
-            fields = await page.locator('input:visible, textarea:visible, [contenteditable="true"]:visible').evaluate_all(
-                """elements => elements.slice(0, 12).map(el => ({
-                    tag: el.tagName.toLowerCase(),
-                    placeholder: el.getAttribute('placeholder') || el.getAttribute('data-placeholder'),
-                    label: el.getAttribute('aria-label'),
-                    editable: !el.readOnly && !el.disabled
-                }))"""
-            )
-            raise RuntimeError(f"抖音发布页未找到可填写的作品标题。页面输入控件：{fields}") from None
+            try:
+                fields = await asyncio.wait_for(
+                    page.locator('input:visible, textarea:visible, [contenteditable="true"]:visible').evaluate_all(
+                        """elements => elements.slice(0, 12).map(el => ({
+                            tag: el.tagName.toLowerCase(),
+                            placeholder: el.getAttribute('placeholder') || el.getAttribute('data-placeholder'),
+                            label: el.getAttribute('aria-label'),
+                            editable: !el.readOnly && !el.disabled
+                        }))"""
+                    ),
+                    timeout=3,
+                )
+            except (asyncio.TimeoutError, PlaywrightTimeoutError):
+                fields = "无法在 3 秒内读取页面控件"
+            raise RuntimeError(f"等待可填写的抖音作品标题超时，未点击发布。页面输入控件：{fields}") from None
+        douyin_logger.info(_msg("✅", "抖音作品标题已填写"))
 
-        description_editor = page.locator('div.zone-container[contenteditable="true"]').first
-        await description_editor.wait_for(state="visible", timeout=120000)
-        await description_editor.click()
-        await page.keyboard.press("Control+KeyA")
-        await page.keyboard.press("Delete")
+        description_editor = page.locator('div.zone-container[contenteditable="true"]').filter(visible=True).first
+        text = (description or "").strip()
+        if not text and not tags and not await description_editor.count():
+            return
 
-        # 先填正文描述，再填 #话题（此前 description 参数未被写入，导致抖音只有标签没有正文）
-        if description and description.strip():
-            await page.keyboard.type(description.strip())
+        douyin_logger.info(_msg("✍️", "正在等待并填写正文编辑器，最多等待 25 秒"))
+        try:
+            await description_editor.fill(text, timeout=25000)
+        except PlaywrightTimeoutError as exc:
+            raise RuntimeError("等待可填写的抖音正文编辑器超时，标题已填写，未点击发布") from exc
+        douyin_logger.info(_msg("✅", "抖音正文已填写"))
 
-        for tag in tags or []:
-            await page.keyboard.type(" #" + tag)
-            await page.keyboard.press("Space")
-        await page.keyboard.press("Escape")  # 收起话题下拉，避免浮层拦截后续点击
+        if tags:
+            douyin_logger.info(_msg("🏷️", f"正在填写 {len(tags)} 个话题，最多等待 25 秒"))
+
+            async def fill_tags():
+                for tag in tags:
+                    await page.keyboard.type(" #" + tag)
+                    await page.keyboard.press("Space")
+                await page.keyboard.press("Escape")
+
+            try:
+                await asyncio.wait_for(fill_tags(), timeout=25)
+            except asyncio.TimeoutError as exc:
+                raise RuntimeError("填写抖音话题超时，未点击发布") from exc
 
     async def set_location(self, page: Page, location: str = ""):
         if not location:
@@ -543,7 +557,7 @@ class DouYinBaseUploader(BaseVideoUploader):
             await page.wait_for_selector(".semi-modal-content", state="hidden", timeout=5000)
             return True
 
-        douyin_logger.error(_msg("😵", "“完成编辑”按钮是灰的，小人先把弹窗关掉"))
+        douyin_logger.error(_msg("😵", "“完成编辑”按钮是灰的，先把弹窗关掉"))
         cancel_button = page.locator('button:has-text("取消")')
         if await cancel_button.count():
             await cancel_button.click()
@@ -561,7 +575,7 @@ class DouYinBaseUploader(BaseVideoUploader):
             if not await dropdown.count():
                 douyin_logger.error(_msg("😵", "没找到标签下拉框"))
                 return False
-            douyin_logger.debug(_msg("🧍", "找到标签下拉框，小人准备选择“购物车”"))
+            douyin_logger.debug(_msg("🧍", "找到标签下拉框，准备选择“购物车”"))
             await dropdown.click()
             await page.wait_for_selector('[role="listbox"]', timeout=5000)
             await page.locator('[role="option"]:has-text("购物车")').click()
@@ -701,7 +715,7 @@ class DouYinBaseUploader(BaseVideoUploader):
             try:
                 await first_card.wait_for(state="visible", timeout=8000)
             except Exception:
-                douyin_logger.warning(_msg("🎵", f"音乐「{bgm_name}」搜索结果为空，小人跳过"))
+                douyin_logger.warning(_msg("🎵", f"音乐「{bgm_name}」搜索结果为空，跳过"))
                 await self._close_music_sidesheet(page)
                 return False
 
@@ -710,7 +724,7 @@ class DouYinBaseUploader(BaseVideoUploader):
                 song_name_el = first_card.locator(".song-name-oRge4d").first
                 if await song_name_el.count():
                     song_name = await song_name_el.inner_text()
-                    douyin_logger.info(_msg("🎵", f"小人找到了: {song_name}"))
+                    douyin_logger.info(_msg("🎵", f"找到了: {song_name}"))
             except Exception:
                 pass
 
@@ -969,7 +983,7 @@ class DouYinVideo(DouYinBaseUploader):
             douyin_logger.info(_msg("🧍", "发布前还得先把封面弄好"))
             recommend_cover = page.locator('[class^="recommendCover-"]').first
             if await recommend_cover.count():
-                douyin_logger.info(_msg("🏃", "小人去选第一个推荐封面"))
+                douyin_logger.info(_msg("🏃", "去选第一个推荐封面"))
                 try:
                     await recommend_cover.click()
                     await asyncio.sleep(1)
@@ -989,7 +1003,7 @@ class DouYinVideo(DouYinBaseUploader):
         if not self.thumbnail_landscape_path and not self.thumbnail_portrait_path:
             return
 
-        douyin_logger.info(_msg("🏃", "小人正在设置视频封面"))
+        douyin_logger.info(_msg("🏃", "正在设置视频封面"))
         # 先清掉 shepherd 新手引导浮层，否则它会拦截封面点击导致弹窗打不开
         await page.evaluate(
             "() => document.querySelectorAll('.shepherd-element,.shepherd-modal-overlay-container').forEach(e=>e.remove())"
@@ -1141,7 +1155,7 @@ class DouYinVideo(DouYinBaseUploader):
 
 
     async def upload(self, playwright: Playwright) -> None:
-        douyin_logger.info(_msg("🧍", "小人先检查 cookie、视频文件、封面和发布时间"))
+        douyin_logger.info(_msg("🧍", "先检查 cookie、视频文件、封面和发布时间"))
         await self.validate_upload_args()
         douyin_logger.info(_msg("🥳", "上传前检查通过"))
 
@@ -1162,7 +1176,7 @@ class DouYinVideo(DouYinBaseUploader):
         context = await set_init_script(context)
 
         page = await self.open_upload_page(context)
-        douyin_logger.info(_msg("🏃", f"小人开始搬运视频: {self.title}.mp4"))
+        douyin_logger.info(_msg("🏃", f"开始上传视频: {self.title}.mp4"))
         upload_input = page.locator(DOUYIN_UPLOAD_INPUT).first
         page.on("requestfailed", self._log_upload_request_failure)
         page.on("response", self._log_upload_response)
@@ -1178,9 +1192,9 @@ class DouYinVideo(DouYinBaseUploader):
         douyin_logger.info(_msg("🥳", "已经进入抖音视频发布页面"))
 
         await asyncio.sleep(1)
-        douyin_logger.info(_msg("✍️", "小人开始填标题、描述和话题"))
+        douyin_logger.info(_msg("✍️", "开始填标题、描述和话题"))
         await self.fill_title_and_description(page, self.title, self.desc, self.tags)
-        douyin_logger.info(_msg("🏷️", f"小人一共贴了 {len(self.tags)} 个话题"))
+        douyin_logger.info(_msg("🏷️", f"一共贴了 {len(self.tags)} 个话题"))
 
         douyin_logger.info(_msg("⏳", "正在等待抖音确认视频上传完成"))
         await self.wait_for_video_upload(page)
@@ -1188,7 +1202,7 @@ class DouYinVideo(DouYinBaseUploader):
         page.remove_listener("response", self._log_upload_response)
 
         if self.productLink and self.productTitle:
-            douyin_logger.info(_msg("🛒", "小人正在设置商品链接"))
+            douyin_logger.info(_msg("🛒", "正在设置商品链接"))
             await self.set_product_link(page, self.productLink, self.productTitle)
             douyin_logger.info(_msg("🥳", "商品链接设置完成"))
 
@@ -1246,11 +1260,11 @@ class DouYinVideo(DouYinBaseUploader):
                     "https://creator.douyin.com/creator-micro/content/manage**",
                     timeout=3000,
                 )
-                douyin_logger.success(_msg("🥳", "视频发布成功，小人开心收工"))
+                douyin_logger.success(_msg("🥳", "视频发布成功"))
                 break
             except Exception:
                 await self.handle_auto_video_cover(page)
-                douyin_logger.info(_msg("🏃", "小人正在冲刺发布视频"))
+                douyin_logger.info(_msg("🏃", "正在确认发布结果视频"))
                 await asyncio.sleep(0.5)
 
         await context.storage_state(path=self.account_file)
@@ -1320,12 +1334,12 @@ class DouYinNote(DouYinBaseUploader):
         self.image_paths = normalized_image_paths
 
     async def upload_note_content(self, page: Page) -> None:
-        douyin_logger.info(_msg("🏃", f"小人开始搬运图文，共 {len(self.image_paths)} 张图片"))
-        douyin_logger.info(_msg("🔀", "小人正在切换到图文发布"))
+        douyin_logger.info(_msg("🏃", f"开始上传图文，共 {len(self.image_paths)} 张图片"))
+        douyin_logger.info(_msg("🔀", "正在切换到图文发布"))
         await page.get_by_text("发布图文", exact=True).click()
         await page.wait_for_timeout(1000)
 
-        douyin_logger.info(_msg("📤", "小人正在上传图片"))
+        douyin_logger.info(_msg("📤", "正在上传图片"))
         await page.locator("div[class^='container'] input[accept*='image']").set_input_files(self.image_paths)
 
         while True:
@@ -1337,17 +1351,17 @@ class DouYinNote(DouYinBaseUploader):
                 douyin_logger.info(_msg("🥳", "已经进入图文发布页面"))
                 break
             except Exception:
-                douyin_logger.debug(_msg("🧍", "小人还在等图片上传完成"))
+                douyin_logger.debug(_msg("🧍", "还在等图片上传完成"))
                 await asyncio.sleep(0.5)
 
         await asyncio.sleep(1)
-        douyin_logger.info(_msg("✍️", "小人开始填标题、描述和话题"))
+        douyin_logger.info(_msg("✍️", "开始填标题、描述和话题"))
         await self.fill_title_and_description(page, self.title, self.note, self.tags)
         title_len = len(self.title) if self.title else 0
         tags_text = " ".join(f"#{t}" for t in self.tags) if self.tags else ""
         desc_and_tags_len = len(self.note or "") + (len(tags_text) + 2 if self.tags else 0)
         douyin_logger.info(_msg("📝", f"标题总字数: {title_len}，描述+话题总字数: {desc_and_tags_len}"))
-        douyin_logger.info(_msg("🏷️", f"小人一共贴了 {len(self.tags)} 个话题"))
+        douyin_logger.info(_msg("🏷️", f"一共贴了 {len(self.tags)} 个话题"))
 
         if self.bgm:
             await self.select_bgm(page, self.bgm)
@@ -1364,14 +1378,14 @@ class DouYinNote(DouYinBaseUploader):
                     "**/creator-micro/content/manage?enter_from=publish**",
                     timeout=3000,
                 )
-                douyin_logger.success(_msg("🥳", "图文发布成功，小人开心收工"))
+                douyin_logger.success(_msg("🥳", "图文发布成功"))
                 break
             except Exception:
-                douyin_logger.info(_msg("🏃", "小人正在冲刺发布图文"))
+                douyin_logger.info(_msg("🏃", "正在确认发布结果图文"))
                 await asyncio.sleep(0.5)
 
     async def upload(self, playwright: Playwright) -> None:
-        douyin_logger.info(_msg("🧍", "小人先检查 cookie、图片和发布时间"))
+        douyin_logger.info(_msg("🧍", "先检查 cookie、图片和发布时间"))
         await self.validate_upload_args()
         douyin_logger.info(_msg("🥳", "图文上传前检查通过"))
 

@@ -3,16 +3,14 @@ import ipaddress
 import os
 import sqlite3
 import threading
-import time
 import uuid
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 from flask import Flask, request, jsonify, Response, render_template, send_from_directory
 from werkzeug.utils import secure_filename
 from conf import BASE_DIR
-from sau_web import web
+from sau_web import account_name, web
 
-active_queues = {}
 app = Flask(__name__)
 PUBLIC_WEB_HOST = "video.zijing.org.cn"
 
@@ -421,22 +419,15 @@ def delete_account():
 # SSE 登录接口
 @app.route('/login')
 def login():
-    # 1 小红书 2 视频号 3 抖音 4 快手
-    type = request.args.get('type')
-    # 账号名
-    id = request.args.get('id')
+    platform_type = request.args.get("type")
+    alias = request.args.get("id")
+    if platform_type not in {"1", "2", "3", "4"} or not account_name(alias):
+        return jsonify(error="平台或账号别名无效"), 400
 
-    # 模拟一个用于异步通信的队列
     status_queue = Queue()
-    active_queues[id] = status_queue
-
-    def on_close():
-        print(f"清理队列: {id}")
-        del active_queues[id]
-    # 启动异步任务线程
-    thread = threading.Thread(target=run_async_function, args=(type,id,status_queue), daemon=True)
+    thread = threading.Thread(target=run_async_function, args=(platform_type, alias, status_queue), daemon=True)
     thread.start()
-    response = Response(sse_stream(status_queue,), mimetype='text/event-stream')
+    response = Response(sse_stream(status_queue), mimetype="text/event-stream")
     response.headers['Cache-Control'] = 'no-cache'
     response.headers['X-Accel-Buffering'] = 'no'  # 关键：禁用 Nginx 缓冲
     response.headers['Content-Type'] = 'text/event-stream'
@@ -727,41 +718,59 @@ def download_cookie():
         }), 500
 
 
-# 包装函数：在线程中运行异步函数
-def run_async_function(type,id,status_queue):
-    from myUtils.login import get_tencent_cookie, douyin_cookie_gen, get_ks_cookie, xiaohongshu_cookie_gen
+def legacy_login_handler(platform_type):
+    from uploader.douyin_uploader.main import douyin_cookie_gen
+    from uploader.ks_uploader.main import get_ks_cookie
+    from uploader.tencent_uploader.main import tencent_cookie_gen
+    from uploader.xiaohongshu_uploader.main import xiaohongshu_cookie_gen
 
-    match type:
-        case '1':
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(xiaohongshu_cookie_gen(id, status_queue))
-            loop.close()
-        case '2':
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(get_tencent_cookie(id,status_queue))
-            loop.close()
-        case '3':
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(douyin_cookie_gen(id,status_queue))
-            loop.close()
-        case '4':
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            loop.run_until_complete(get_ks_cookie(id,status_queue))
-            loop.close()
+    return {
+        "1": xiaohongshu_cookie_gen,
+        "2": tencent_cookie_gen,
+        "3": douyin_cookie_gen,
+        "4": get_ks_cookie,
+    }[platform_type]
 
-# SSE 流生成器函数
+
+def run_async_function(platform_type, alias, status_queue):
+    directory = Path(BASE_DIR) / "cookiesFile"
+    account_file = directory / f"{uuid.uuid4()}.json"
+
+    def forward_qrcode(payload):
+        if payload.get("image_data_url"):
+            status_queue.put(payload["image_data_url"])
+
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        handler = legacy_login_handler(platform_type)
+        result = asyncio.run(handler(str(account_file), qrcode_callback=forward_qrcode, headless=True))
+        if not result["success"] or not account_file.is_file():
+            raise RuntimeError(result.get("message") or "登录会话未保存")
+
+        with sqlite3.connect(Path(BASE_DIR) / "db" / "database.db") as connection:
+            connection.execute(
+                "INSERT INTO user_info (type, filePath, userName, status) VALUES (?, ?, ?, ?)",
+                (int(platform_type), account_file.name, alias, 1),
+            )
+    except Exception as exc:
+        app.logger.warning("旧版登录失败（平台 %s）：%s", platform_type, exc)
+        status_queue.put("500")
+        account_file.unlink(missing_ok=True)
+    else:
+        status_queue.put("200")
+
+
 def sse_stream(status_queue):
     while True:
-        if not status_queue.empty():
-            msg = status_queue.get()
-            yield f"data: {msg}\n\n"
-        else:
-            # 避免 CPU 占满
-            time.sleep(0.1)
+        try:
+            msg = status_queue.get(timeout=10)
+        except Empty:
+            yield ": keep-alive\n\n"
+            continue
+        yield f"data: {msg}\n\n"
+        if msg in {"200", "500"}:
+            return
+
 
 if __name__ == '__main__':
     host = "0.0.0.0" if os.getenv("SAU_WEB_CONTAINER") == "1" else "127.0.0.1"
