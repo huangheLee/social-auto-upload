@@ -2,7 +2,7 @@ import asyncio
 
 from patchright.async_api import async_playwright
 
-from uploader.douyin_uploader.main import DouYinBaseUploader
+from uploader.douyin_uploader.main import DOUYIN_UPLOAD_INPUT, DouYinBaseUploader, _douyin_form_diagnostics
 
 
 def test_douyin_title_accepts_editable_new_editor_and_ignores_readonly_placeholder():
@@ -30,6 +30,17 @@ def test_douyin_title_accepts_editable_new_editor_and_ignores_readonly_placehold
                 await page.set_content('<input id="title" placeholder="填写作品标题">')
                 await DouYinBaseUploader.fill_title_and_description(None, page, "只有标题", "")
                 assert await page.locator("#title").input_value() == "只有标题"
+                await page.set_content(
+                    '<div id="root"><input placeholder="作品标题"><textarea aria-label="视频简介"></textarea>'
+                    '<input type="file" accept=".mp4" hidden></div>'
+                )
+                await DouYinBaseUploader.fill_title_and_description(None, page, "新标题", "新正文")
+                assert await page.get_by_role("textbox", name="视频简介").input_value() == "新正文"
+                assert await page.locator(DOUYIN_UPLOAD_INPUT).count() == 1
+                diagnostics = await _douyin_form_diagnostics(page)
+                assert diagnostics["rootChildren"] == 3
+                assert diagnostics["fields"][-1]["accept"] == ".mp4"
+                assert "新正文" not in str(diagnostics)
             finally:
                 await browser.close()
 

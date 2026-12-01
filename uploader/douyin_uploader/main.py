@@ -27,8 +27,9 @@ from utils.log import douyin_logger
 DOUYIN_PUBLISH_STRATEGY_IMMEDIATE = "immediate"
 DOUYIN_UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
 DOUYIN_UPLOAD_INPUT = (
-    "input.upload-btn-input, div[class^='container'] input[accept], "
-    "div[class^='container'] input[type='file'], div[class^='container'] input.upload-input"
+    'input[type="file"].upload-btn-input, input[type="file"].upload-input, '
+    'input[type="file"][accept*="video" i], input[type="file"][accept*=".mp4" i], '
+    'div[class^="container"] input[type="file"]'
 )
 DOUYIN_COOKIE_CHECK_TIMEOUT = 40
 DOUYIN_VIDEO_UPLOAD_TIMEOUT = 600
@@ -120,6 +121,29 @@ def _build_login_result(success: bool, status: str, message: str, account_file: 
     }
 
 
+async def _douyin_form_diagnostics(page: Page):
+    try:
+        return await asyncio.wait_for(
+            page.evaluate("""() => ({
+                readyState: document.readyState,
+                rootChildren: document.querySelector('#root')?.childElementCount ?? null,
+                fields: [...document.querySelectorAll('input, textarea, [contenteditable="true"]')]
+                    .filter(el => el.type === 'file' || !!el.getClientRects().length)
+                    .slice(0, 16).map(el => ({
+                        tag: el.tagName.toLowerCase(),
+                        type: el.getAttribute('type'),
+                        placeholder: el.getAttribute('placeholder') || el.getAttribute('data-placeholder'),
+                        label: el.getAttribute('aria-label'),
+                        accept: el.getAttribute('accept'),
+                        editable: !el.readOnly && !el.disabled
+                    }))
+            })"""),
+            timeout=3,
+        )
+    except (asyncio.TimeoutError, PlaywrightTimeoutError):
+        return "无法在 3 秒内读取页面控件"
+
+
 async def _open_douyin_upload_page(page: Page) -> bool:
     response = await page.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=18000)
     if response is not None:
@@ -139,7 +163,8 @@ async def _open_douyin_upload_page(page: Page) -> bool:
     if page.url.split("?", 1)[0].rstrip("/") == DOUYIN_UPLOAD_URL and await upload_input.count():
         douyin_logger.success(_msg("🥳", "抖音创作者中心会话检查通过"))
         return True
-    raise RuntimeError("抖音页面未显示上传控件或登录提示，无法确认会话状态")
+    fields = await _douyin_form_diagnostics(page)
+    raise RuntimeError(f"抖音页面未显示上传控件或登录提示，无法确认会话状态。页面输入控件：{fields}")
 
 
 async def cookie_auth(account_file):
@@ -485,24 +510,20 @@ class DouYinBaseUploader(BaseVideoUploader):
         try:
             await title_input.fill(title[:30], timeout=120000)
         except PlaywrightTimeoutError:
-            try:
-                fields = await asyncio.wait_for(
-                    page.locator('input:visible, textarea:visible, [contenteditable="true"]:visible').evaluate_all(
-                        """elements => elements.slice(0, 12).map(el => ({
-                            tag: el.tagName.toLowerCase(),
-                            placeholder: el.getAttribute('placeholder') || el.getAttribute('data-placeholder'),
-                            label: el.getAttribute('aria-label'),
-                            editable: !el.readOnly && !el.disabled
-                        }))"""
-                    ),
-                    timeout=3,
-                )
-            except (asyncio.TimeoutError, PlaywrightTimeoutError):
-                fields = "无法在 3 秒内读取页面控件"
+            fields = await _douyin_form_diagnostics(page)
             raise RuntimeError(f"等待可填写的抖音作品标题超时，未点击发布。页面输入控件：{fields}") from None
         douyin_logger.info(_msg("✅", "抖音作品标题已填写"))
 
-        description_editor = page.locator('div.zone-container[contenteditable="true"]').filter(visible=True).first
+        description_name = re.compile(r"^(?:(?:请)?(?:填写|输入|添加))?(?:(?:作品|视频|图文)\s*)?(?:描述|简介|正文)(?:$|[\s（(：:，,])")
+        description_editor = (
+            page.locator('div.zone-container[contenteditable="true"]')
+            .or_(page.get_by_placeholder(description_name))
+            .or_(page.get_by_role("textbox", name=description_name))
+            .or_(page.locator('[contenteditable="true"][data-placeholder*="作品描述"]'))
+            .and_(editable)
+            .filter(visible=True)
+            .first
+        )
         text = (description or "").strip()
         if not text and not tags and not await description_editor.count():
             return
@@ -511,7 +532,8 @@ class DouYinBaseUploader(BaseVideoUploader):
         try:
             await description_editor.fill(text, timeout=25000)
         except PlaywrightTimeoutError as exc:
-            raise RuntimeError("等待可填写的抖音正文编辑器超时，标题已填写，未点击发布") from exc
+            fields = await _douyin_form_diagnostics(page)
+            raise RuntimeError(f"等待可填写的抖音正文编辑器超时，标题已填写，未点击发布。页面输入控件：{fields}") from exc
         douyin_logger.info(_msg("✅", "抖音正文已填写"))
 
         if tags:
