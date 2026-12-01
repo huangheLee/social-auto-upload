@@ -119,11 +119,12 @@ def test_login_can_finish_after_initial_cookie_read_times_out():
 
     async def scenario():
         page = Mock(url=tencent.TENCENT_HOME_URL)
-        with (
-            patch.object(tencent, "_tencent_login_cookies", AsyncMock(side_effect=TimeoutError)),
-            patch.object(tencent, "_is_tencent_login_completed", AsyncMock(return_value=True)),
-        ):
-            result = await tencent._wait_for_tencent_login(page, "session.json", None, max_checks=1)
-        assert result["success"]
+        for timeout in (asyncio.TimeoutError(), tencent.BrowserTimeoutError("Browser operation timed out")):
+            with (
+                patch.object(tencent, "_tencent_login_cookies", AsyncMock(side_effect=timeout)),
+                patch.object(tencent, "_is_tencent_login_completed", AsyncMock(return_value=True)),
+            ):
+                result = await tencent._wait_for_tencent_login(page, "session.json", None, max_checks=1)
+            assert result["success"]
 
     asyncio.run(scenario())

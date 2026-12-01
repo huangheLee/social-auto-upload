@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 from patchright.async_api import Page
 from patchright.async_api import Playwright
+from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright
 
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
@@ -25,6 +26,7 @@ TENCENT_UPLOAD_URL = "https://channels.weixin.qq.com/platform/post/create"
 TENCENT_MANAGE_URL = "https://channels.weixin.qq.com/platform/post/list"
 TENCENT_PUBLISH_STRATEGY_IMMEDIATE = "immediate"
 TENCENT_PUBLISH_STRATEGY_SCHEDULED = "scheduled"
+TENCENT_LOGIN_TIMEOUTS = (TimeoutError, asyncio.TimeoutError, BrowserTimeoutError)
 
 
 def _msg(emoji: str, text: str) -> str:
@@ -280,7 +282,7 @@ async def _tencent_login_cookies(page: Page):
 async def _read_tencent_login_signal(operation, label):
     try:
         return await asyncio.wait_for(operation, timeout=8)
-    except TimeoutError:
+    except TENCENT_LOGIN_TIMEOUTS:
         tencent_logger.warning(f"视频号{label}超时（8 秒），保留二维码并继续等待")
         return None
 
@@ -397,20 +399,23 @@ async def _wait_for_tencent_login(
 
         if await _read_tencent_login_signal(_is_tencent_qrcode_expired(page), "检查二维码有效期"):
             tencent_logger.warning(_msg("😵", "二维码失效了，马上去刷新"))
-            await _refresh_tencent_qrcode(page)
-            scanned_logged = False
-            verify_after = None
-            await asyncio.sleep(1)
             try:
-                qrcode_info = await _save_tencent_qrcode(
-                    page,
-                    account_file,
-                    previous_qrcode_path=qrcode_path,
-                    qrcode_callback=qrcode_callback,
+                await asyncio.wait_for(_refresh_tencent_qrcode(page), timeout=8)
+                scanned_logged = False
+                verify_after = None
+                await asyncio.sleep(1)
+                qrcode_info = await asyncio.wait_for(
+                    _save_tencent_qrcode(
+                        page,
+                        account_file,
+                        previous_qrcode_path=qrcode_path,
+                        qrcode_callback=qrcode_callback,
+                    ),
+                    timeout=25,
                 )
                 qrcode_path = Path(qrcode_info["image_path"])
             except Exception as exc:
-                tencent_logger.warning(_msg("⚠️", f"刷新后未能重新提取二维码({exc})，请直接在浏览器窗口中扫码"))
+                tencent_logger.warning(f"视频号二维码刷新未完成（{type(exc).__name__}），继续检查当前页面")
             initial_cookies = await _read_tencent_login_signal(_tencent_login_cookies(page), "读取浏览器会话")
 
         await asyncio.sleep(poll_interval)
