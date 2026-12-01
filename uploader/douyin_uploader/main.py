@@ -4,6 +4,7 @@ from datetime import datetime
 import asyncio
 import inspect
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -216,10 +217,13 @@ async def _verify_douyin_login_in_context(page: Page) -> bool:
     probe = await page.context.new_page()
     try:
         await probe.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
-        await probe.locator("input.upload-btn-input, div[class^='container'] input[accept]").first.wait_for(
+        await probe.locator(
+            "input.upload-btn-input, div[class^='container'] input[accept], "
+            "div[class^='container'] input[type='file'], div[class^='container'] input.upload-input"
+        ).first.wait_for(
             state="attached", timeout=5000,
         )
-        return probe.url.split("?", 1)[0] == DOUYIN_UPLOAD_URL
+        return probe.url.split("?", 1)[0].rstrip("/") == DOUYIN_UPLOAD_URL
     except Exception:
         return False
     finally:
@@ -229,22 +233,42 @@ async def _verify_douyin_login_in_context(page: Page) -> bool:
 async def _wait_for_douyin_login(page: Page, account_file: str, qrcode_info: dict, qrcode_callback=None, poll_interval: int = 3, max_checks: int = 100) -> dict:
     qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
     saw_2fa = False
+    saw_scan = False
+    saw_session = False
     next_probe = 0
+    started_at = asyncio.get_running_loop().time()
+    deadline = started_at + poll_interval * max_checks
     for attempt in range(max_checks):
+        if poll_interval > 0 and asyncio.get_running_loop().time() >= deadline:
+            break
+
+        sms_input = page.locator('input[placeholder*="验证码"]:visible, input[placeholder*="短信"]:visible')
+        needs_verification = bool(await sms_input.count())
+        if needs_verification and not saw_2fa:
+            douyin_logger.warning(_msg("⚠️", "检测到抖音短信或安全验证，请在浏览器中完成确认"))
+            saw_2fa = True
+
+        if not saw_scan and await page.get_by_text(
+            re.compile(r"^(已扫码|扫码成功|请在手机上确认|请在抖音(?:APP| App)上确认登录)[！!。]?$")
+        ).first.is_visible():
+            saw_scan = True
+            douyin_logger.info(_msg("📱", "抖音登录页已收到扫码，请在手机上确认登录"))
+
         if attempt >= next_probe:
             cookies = await page.context.cookies([DOUYIN_UPLOAD_URL])
-            has_session = any(cookie["name"] == "sessionid" and cookie["value"] for cookie in cookies)
-            if has_session:
-                next_probe = attempt + 3
-                douyin_logger.info(_msg("🔍", "已收到抖音登录会话，正在验证创作者中心"))
+            has_session = any(cookie["name"] in {"sessionid", "sessionid_ss"} and cookie["value"] for cookie in cookies)
+            if has_session and not saw_session:
+                douyin_logger.info(_msg("🔍", "已收到抖音登录会话"))
+                saw_session = True
+            # Some layouts update neither the QR screen nor the cookies visible on this URL.
+            # Probe occasionally even without those signals, while leaving the QR tab open.
+            if has_session or saw_scan or attempt >= 7:
+                next_probe = attempt + 7
+                douyin_logger.info(_msg("🔍", "正在用当前会话验证抖音创作者中心"))
                 if await _verify_douyin_login_in_context(page):
                     douyin_logger.success(_msg("🥳", "已确认抖音创作者中心登录成功"))
                     return _build_login_result(True, "success", "抖音扫码登录成功", account_file, qrcode_info, page.url)
-
-        sms_input = page.locator('input[placeholder*="验证码"]:visible, input[placeholder*="短信"]:visible')
-        if not saw_2fa and await sms_input.count():
-            douyin_logger.warning(_msg("⚠️", "检测到抖音短信或安全验证，请在浏览器中完成确认"))
-            saw_2fa = True
+                douyin_logger.info(_msg("⏳", "创作者中心尚未验证通过，继续等待登录"))
 
         expired_box = page.get_by_text("二维码失效", exact=True).locator("..").first
         if await expired_box.is_visible():
@@ -253,10 +277,17 @@ async def _wait_for_douyin_login(page: Page, account_file: str, qrcode_info: dic
             await asyncio.sleep(1)
             qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_path, qrcode_callback=qrcode_callback)
             qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
+            saw_scan = False
+            next_probe = attempt + 7
 
         await asyncio.sleep(poll_interval)
 
-    message = "等待抖音安全验证超时" if saw_2fa else "等待抖音扫码登录超时"
+    if saw_2fa:
+        message = "等待抖音安全验证超时"
+    elif saw_scan or saw_session:
+        message = "抖音已收到扫码或会话信号，但创作者中心验证超时"
+    else:
+        message = "等待抖音扫码登录超时，网页登录页未报告扫码或登录会话"
     return _build_login_result(False, "timeout", message, account_file, qrcode_info, page.url)
 
 

@@ -7,8 +7,9 @@ from uploader.douyin_uploader import main as douyin
 class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
     async def test_login_retries_verification_without_waiting_for_qr_page_redirect(self):
         page = Mock(url="https://creator.douyin.com/")
-        page.context.cookies = AsyncMock(side_effect=[[], [{"name": "sessionid", "value": "valid"}],
-                                                        [{"name": "sessionid", "value": "valid"}]])
+        cookie = {"name": "sessionid_ss", "value": "valid"}
+        page.context.cookies = AsyncMock(side_effect=[[], [cookie], [cookie]])
+        page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
         sms = Mock(count=AsyncMock(return_value=0))
         page.locator.return_value = sms
         expired = Mock(is_visible=AsyncMock(return_value=False))
@@ -19,7 +20,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         page.context.new_page = AsyncMock(return_value=probe)
 
         result = await douyin._wait_for_douyin_login(
-            page, "account.json", {}, poll_interval=0, max_checks=5,
+            page, "account.json", {}, poll_interval=0, max_checks=10,
         )
 
         self.assertTrue(result["success"])
@@ -31,6 +32,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         page = Mock(url="https://creator.douyin.com/")
         page.context.cookies = AsyncMock(return_value=[])
         page.context.new_page = AsyncMock()
+        page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
         page.locator.return_value.count = AsyncMock(return_value=1)
         page.get_by_text.return_value.locator.return_value.first.is_visible = AsyncMock(return_value=False)
 
@@ -41,3 +43,22 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["success"])
         self.assertIn("安全验证", result["message"])
         page.context.new_page.assert_not_awaited()
+
+
+    async def test_periodic_probe_can_confirm_session_without_qr_feedback_or_cookie_signal(self):
+        page = Mock(url="https://creator.douyin.com/")
+        page.context.cookies = AsyncMock(return_value=[])
+        page.locator.return_value.count = AsyncMock(return_value=0)
+        page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
+        page.get_by_text.return_value.locator.return_value.first.is_visible = AsyncMock(return_value=False)
+        probe = Mock(url=douyin.DOUYIN_UPLOAD_URL, goto=AsyncMock(), close=AsyncMock())
+        probe.locator.return_value.first.wait_for = AsyncMock()
+        page.context.new_page = AsyncMock(return_value=probe)
+
+        result = await douyin._wait_for_douyin_login(
+            page, "account.json", {}, poll_interval=0, max_checks=8,
+        )
+
+        self.assertTrue(result["success"])
+        page.context.new_page.assert_awaited_once()
+        probe.close.assert_awaited_once()
