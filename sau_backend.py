@@ -14,7 +14,7 @@ import conf
 from conf import BASE_DIR
 from db.createTable import initialize_legacy_database
 from sau_accounts import group_folder_names
-from sau_web import account_name, legacy_path, start_account_scheduler, web
+from sau_web import account_name, legacy_path, migrate_flat_cookies, start_account_scheduler, web
 
 app = Flask(__name__)
 PUBLIC_WEB_HOST = "video.zijing.org.cn"
@@ -772,14 +772,14 @@ def legacy_login_handler(platform_type):
 
 def run_async_function(platform_type, alias, status_queue):
     directory = Path(BASE_DIR) / "cookiesFile"
-    account_file = directory / f"{uuid.uuid4()}.json"
+    account_file = directory / "未分组" / f"{uuid.uuid4()}.json"
 
     def forward_qrcode(payload):
         if payload.get("image_data_url"):
             status_queue.put(payload["image_data_url"])
 
     try:
-        directory.mkdir(parents=True, exist_ok=True)
+        account_file.parent.mkdir(parents=True, exist_ok=True)
         handler = legacy_login_handler(platform_type)
         result = asyncio.run(handler(str(account_file), qrcode_callback=forward_qrcode, headless=True))
         if not result["success"] or not account_file.is_file():
@@ -788,7 +788,7 @@ def run_async_function(platform_type, alias, status_queue):
         with sqlite3.connect(Path(BASE_DIR) / "db" / "database.db") as connection:
             connection.execute(
                 "INSERT INTO user_info (type, filePath, userName, status) VALUES (?, ?, ?, ?)",
-                (int(platform_type), account_file.name, alias, 1),
+                (int(platform_type), account_file.relative_to(directory).as_posix(), alias, 1),
             )
     except Exception as exc:
         app.logger.warning("旧版登录失败（平台 %s）：%s", platform_type, exc)
@@ -816,6 +816,7 @@ def create_web_service():
         if settings.get(key) is not None:
             app.config[key] = settings[key]
     initialize_legacy_database(Path(BASE_DIR) / "db" / "database.db")
+    migrate_flat_cookies(app)
     start_account_scheduler(app)
     return app
 

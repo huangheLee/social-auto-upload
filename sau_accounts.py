@@ -1,5 +1,6 @@
 """Persistent account groups and last observed login state."""
 from contextlib import closing, contextmanager
+from pathlib import Path
 import sqlite3
 from time import time
 
@@ -47,6 +48,7 @@ def record_login(base, platform, alias, group_id):
                 ON CONFLICT(platform, alias) DO UPDATE SET state='pending', checked_at=NULL
             """, (platform, alias))
         else:
+            set_cookie_group(base, platform, alias, group_id)
             connection.execute("""
                 INSERT INTO accounts (platform, alias, group_id, state) VALUES (?, ?, ?, 'pending')
                 ON CONFLICT(platform, alias) DO UPDATE SET
@@ -78,3 +80,51 @@ def account_group_id(base, platform, alias):
         row = connection.execute("SELECT group_id FROM accounts WHERE platform = ? AND alias = ?",
                                  (platform, alias)).fetchone()
     return (row["group_id"] or 0) if row else 0
+
+
+def grouped_cookie_path(base, platform, alias, group_id):
+    filename = f"{platform}_{alias}.json"
+    if Path(filename).name != filename or "\\" in filename or "\x00" in filename:
+        raise ValueError("账号别名不能包含路径字符")
+    folder, = group_folder_names(base, [group_id])
+    path = base / "cookies" / folder / filename
+    if any(item.is_symlink() for item in (path.parent.parent, path.parent, path, path.with_suffix(".identity.json"))):
+        raise ValueError("会话路径不能是符号链接")
+    return path
+
+
+def move_cookie_files(source, target):
+    if source == target or not source.is_file():
+        return
+    files = [(source, target)]
+    identity = source.with_suffix(".identity.json")
+    if identity.exists() or identity.is_symlink():
+        files.append((identity, target.with_suffix(".identity.json")))
+    if any(old.is_symlink() or new.exists() or new.is_symlink() for old, new in files):
+        raise ValueError("会话文件已存在或包含符号链接")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    moved = []
+    try:
+        for old, new in files:
+            old.rename(new)
+            moved.append((old, new))
+    except OSError:
+        for old, new in reversed(moved):
+            new.rename(old)
+        raise
+
+
+def resolve_cookie_path(base, platform, alias):
+    path = grouped_cookie_path(base, platform, alias, account_group_id(base, platform, alias))
+    flat = base / "cookies" / path.name
+    if flat.is_symlink():
+        raise ValueError("会话文件不能是符号链接")
+    if not path.exists():
+        move_cookie_files(flat, path)
+    return path
+
+
+def set_cookie_group(base, platform, alias, group_id):
+    target = grouped_cookie_path(base, platform, alias, group_id)
+    source = resolve_cookie_path(base, platform, alias)
+    move_cookie_files(source, target)

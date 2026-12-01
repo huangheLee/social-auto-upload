@@ -90,6 +90,7 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(self.client.post(url, json=data, headers=self.headers).status_code, 201)
                 self.assertEqual(self.client.post(url, json=data, headers=self.headers).status_code, 409)
                 self.assertEqual(self.client.get("/web/accounts/douyin").get_json(), ["别名"])
+                self.assertEqual((base / "cookies" / "未分组" / "douyin_别名.json").read_text(), state)
                 self.assertEqual((base / "cookiesFile" / "legacy.json").read_text(), state)
 
     def test_jobs_require_local_origin_and_explicit_mutation_header(self):
@@ -225,11 +226,18 @@ class WebWorkspaceTests(unittest.TestCase):
                     "platform": "douyin", "alias": "test", "group_id": group_id,
                 }, headers=self.headers)
                 self.assertEqual(moved.status_code, 200)
+                destination = base / "cookies" / "工作账号"
+                self.assertTrue((destination / "douyin_test.json").is_file())
+                self.assertTrue((destination / "douyin_test.identity.json").is_file())
+                self.assertFalse((base / "cookies" / "douyin_test.json").exists())
                 record_check(base, "douyin", "test", "valid")
                 rows = self.client.get(endpoint).get_json()["accounts"]
                 self.assertEqual([(row["alias"], row["group_id"], row["state"]) for row in rows],
                                  [("test", group_id, "valid")])
                 self.assertEqual(self.client.get("/web/accounts/douyin").get_json(), ["test"])
+                from sau_commands.arguments import resolve_account_file
+                with patch("sau_commands.arguments.BASE_DIR", base):
+                    self.assertEqual(resolve_account_file("douyin", "test"), destination / "douyin_test.json")
 
     def test_account_checks_are_due_every_thirty_minutes_and_after_login(self):
         from sau_accounts import record_check, record_login

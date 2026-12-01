@@ -32,7 +32,7 @@ web = [
 package = true
 
 [tool.setuptools]
-py-modules = ["cli_main", "conf", "sau_cli"]
+py-modules = ["cli_main", "conf", "sau_accounts", "sau_cli"]
 include-package-data = true
 
 [tool.setuptools.packages.find]

@@ -25,7 +25,10 @@ from flask import Blueprint, abort, jsonify, request, send_file
 
 from conf import BASE_DIR
 from sau_cli import build_parser
-from sau_accounts import CHECK_INTERVAL, account_database, account_group_id, group_folder_names, record_check, record_login
+from sau_accounts import (
+    CHECK_INTERVAL, account_database, account_group_id, group_folder_names, grouped_cookie_path,
+    record_check, record_login, resolve_cookie_path, set_cookie_group,
+)
 from sau_commands.arguments import existing_file_path
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 
@@ -155,16 +158,31 @@ def accounts(platform):
 
 def account_aliases(platform):
     prefix = f"{platform}_"
-    return sorted(
-        name for path in (Path(BASE_DIR) / "cookies").glob(f"{prefix}*.json")
-        if path.is_file() and not path.is_symlink() and not path.name.endswith(".identity.json")
+    directory = Path(BASE_DIR) / "cookies"
+    if directory.is_symlink():
+        return []
+    paths = [*directory.glob(f"{prefix}*.json"), *directory.glob(f"*/{prefix}*.json")]
+    return sorted({
+        name for path in paths
+        if path.is_file() and not path.is_symlink() and not path.parent.is_symlink()
+        and not path.name.endswith(".identity.json")
         and account_name(name := path.stem[len(prefix):])
-    )
+    })
 
 
 def account_inventory():
     return [(platform, alias) for platform in command_catalog()[1] if platform != "article"
             for alias in account_aliases(platform)]
+
+
+def migrate_flat_cookies(app):
+    for platform, alias in account_inventory():
+        if not (Path(BASE_DIR) / "cookies" / f"{platform}_{alias}.json").is_file():
+            continue
+        try:
+            resolve_cookie_path(BASE_DIR, platform, alias)
+        except (OSError, ValueError, sqlite3.Error):
+            app.logger.warning("无法归档 %s 的会话文件，保留原文件", platform)
 
 
 @web.get("/account-maintenance")
@@ -214,14 +232,20 @@ def move_account():
         return jsonify(error="平台无效"), 400
     if not isinstance(alias, str) or alias not in account_aliases(platform) or type(group_id) is not int:
         return jsonify(error="账号或分组无效"), 400
-    try:
-        with account_database(BASE_DIR) as connection:
-            connection.execute("""
-                INSERT INTO accounts (platform, alias, group_id) VALUES (?, ?, ?)
-                ON CONFLICT(platform, alias) DO UPDATE SET group_id=excluded.group_id
-            """, (platform, alias, group_id or None))
-    except sqlite3.IntegrityError:
-        return jsonify(error="分组不存在"), 400
+    with jobs_lock:
+        if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
+            return jsonify(error="请等待当前任务完成后再移动账号"), 409
+        try:
+            with account_database(BASE_DIR) as connection:
+                set_cookie_group(BASE_DIR, platform, alias, group_id)
+                connection.execute("""
+                    INSERT INTO accounts (platform, alias, group_id) VALUES (?, ?, ?)
+                    ON CONFLICT(platform, alias) DO UPDATE SET group_id=excluded.group_id
+                """, (platform, alias, group_id or None))
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            return jsonify(error=str(exc)), 400
+        except OSError:
+            return jsonify(error="移动会话文件失败"), 500
     return jsonify(ok=True)
 
 
@@ -315,7 +339,7 @@ def legacy_path(directory, filename, base=None):
     if not filename or "\\" in filename:
         return None
     relative = PurePosixPath(filename)
-    max_parts = 2 if directory == "videoFile" else 1
+    max_parts = 2 if directory in {"videoFile", "cookiesFile"} else 1
     if relative.is_absolute() or ".." in relative.parts or not 1 <= len(relative.parts) <= max_parts:
         return None
     root = Path(BASE_DIR if base is None else base) / directory
@@ -362,18 +386,20 @@ def legacy_accounts(platform):
             raise ValueError()
     except (ValueError, OSError):
         return jsonify(error="旧会话格式不兼容，请在工作台重新登录"), 400
-    directory = Path(BASE_DIR) / "cookies"
-    directory.mkdir(exist_ok=True)
-    target = directory / f"{platform}_{body['account']}.json"
     with jobs_lock:
-        if any(job["state"] == "running" for job in jobs.values()):
+        if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
             return jsonify(error="请等待当前任务完成后再迁移账号"), 409
+        if body["account"] in account_aliases(platform):
+            return jsonify(error="账号别名已存在，请选择其他别名"), 409
         try:
+            target = grouped_cookie_path(BASE_DIR, platform, body["account"],
+                                         account_group_id(BASE_DIR, platform, body["account"]))
+            target.parent.mkdir(parents=True, exist_ok=True)
             with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as output:
                 json.dump(state, output, ensure_ascii=False)
         except FileExistsError:
             return jsonify(error="账号别名已存在，请选择其他别名"), 409
-        except OSError:
+        except (OSError, ValueError):
             return jsonify(error="保存会话失败"), 500
     return jsonify(account=body["account"]), 201
 
@@ -448,9 +474,9 @@ def command_args(platform, operation, command, directory):
     name = request.form.get("account")
     if "account" in allowed and not account_name(name):
         raise ValueError("请输入有效的账号别名，不能包含路径字符")
-    if name:
-        session = Path(BASE_DIR) / "cookies" / f"{platform}_{name}.json"
-        if session.is_symlink():
+    if name and "account" in allowed:
+        grouped_cookie_path(BASE_DIR, platform, name, account_group_id(BASE_DIR, platform, name))
+        if (Path(BASE_DIR) / "cookies" / f"{platform}_{name}.json").is_symlink():
             raise ValueError("会话文件不能是符号链接")
     if operation == "delete" or operation.startswith("upload-"):
         if request.form.get("confirmed") != "1":
@@ -585,9 +611,11 @@ def run_job(job, argv):
                 record_check(BASE_DIR, job["platform"], job["account"], check_state(code, "".join(job["log"])))
             elif code == 0:
                 record_login(BASE_DIR, job["platform"], job["account"], job["group_id"])
-        except (OSError, sqlite3.Error):
+        except (OSError, ValueError, sqlite3.Error):
             with jobs_lock:
                 job["log"].append("会话操作已结束，保存账号维护记录失败。\n")
+            if job["action"] == "login":
+                code = 1
     with jobs_lock:
         job["code"] = code
         job["state"] = "finished" if code == 0 else "failed"
