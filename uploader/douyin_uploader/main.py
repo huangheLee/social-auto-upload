@@ -34,6 +34,11 @@ DOUYIN_UPLOAD_INPUT = (
 DOUYIN_COOKIE_CHECK_TIMEOUT = 40
 DOUYIN_VIDEO_UPLOAD_TIMEOUT = 600
 DOUYIN_VIDEO_UPLOAD_RETRIES = 1
+DOUYIN_PUBLISH_CONFIRM_TIMEOUT = 120
+DOUYIN_PUBLISH_RESULT_URL = re.compile(
+    r"^https://creator\.douyin\.com/creator-micro/"
+    r"(?:content/manage|work-management/work-detail/[^/?#]+)(?:$|[/?#])"
+)
 DOUYIN_PUBLISH_STRATEGY_SCHEDULED = "scheduled"
 
 
@@ -68,7 +73,7 @@ async def _native_click(page, locator) -> bool:
     except Exception:
         pass
     try:
-        box = await locator.bounding_box()
+        box = await locator.bounding_box(timeout=3000)
     except Exception:
         box = None
     if not box:
@@ -1274,16 +1279,19 @@ class DouYinVideo(DouYinBaseUploader):
             await self.set_product_link(page, self.productLink, self.productTitle)
             douyin_logger.info(_msg("🥳", "商品链接设置完成"))
 
+        clock = asyncio.get_running_loop().time
+
         async def run_stage(name, operation, timeout):
+            started = clock()
             douyin_logger.info(_msg("⏳", f"正在{name}，最多等待 {timeout} 秒"))
             try:
                 await asyncio.wait_for(operation, timeout=timeout)
             except (asyncio.TimeoutError, PlaywrightTimeoutError) as exc:
                 raise RuntimeError(f"{name}超时，未点击发布") from exc
+            douyin_logger.info(_msg("✅", f"{name}完成，耗时 {clock() - started:.1f} 秒"))
 
         if self.declaration:
             await run_stage("设置自主声明", self.apply_self_declaration(page), 60)
-            douyin_logger.info(_msg("✅", "自主声明设置完成"))
 
         # 先归集：此时尚未打开封面弹窗，避免 dy-creator-content-portal 封面浮层拦截合集下拉
         # （实测：封面弹窗在 headless 下常滞留"检测中"未关闭，会盖住"添加合集"下拉）
@@ -1294,19 +1302,38 @@ class DouYinVideo(DouYinBaseUploader):
         if self.thumbnail_landscape_path or self.thumbnail_portrait_path:
             await run_stage("设置视频封面", self.set_thumbnail(page), 120)
 
-        third_part_element = '[class^="info"] > [class^="first-part"] div div.semi-switch'
-        if await page.locator(third_part_element).count():
-            if "semi-switch-checked" not in await page.eval_on_selector(third_part_element, "div => div.className"):
-                await page.locator(third_part_element).locator("input.semi-switch-native-control").click()
+        async def set_distribution_switch():
+            third_part_element = '[class^="info"] > [class^="first-part"] div div.semi-switch'
+            switch = page.locator(third_part_element).first
+            if await switch.count() and "semi-switch-checked" not in (await switch.get_attribute("class") or ""):
+                await switch.locator("input.semi-switch-native-control").click(timeout=8000)
+
+        await run_stage("检查分发开关", set_distribution_switch(), 15)
 
         if self.publish_strategy == DOUYIN_PUBLISH_STRATEGY_SCHEDULED and self.publish_date != 0:
             await run_stage("设置定时发布时间", self.set_schedule_time_douyin(page, self.publish_date), 30)
 
+        try:
+            await asyncio.wait_for(self._submit_video(page), timeout=DOUYIN_PUBLISH_CONFIRM_TIMEOUT)
+        except asyncio.TimeoutError as exc:
+            path = urlsplit(page.url).path
+            raise RuntimeError(
+                f"抖音发布确认超过 {DOUYIN_PUBLISH_CONFIRM_TIMEOUT} 秒（页面路径：{path}）。"
+                "请先在作品管理核对，再决定是否重试"
+            ) from exc
+
+        await context.storage_state(path=self.account_file)
+        douyin_logger.success(_msg("🥳", "cookie 更新完毕"))
+        await asyncio.sleep(2)
+        await context.close()
+
+    async def _submit_video(self, page: Page) -> None:
         sms_prompt_logged = False
         publish_clicked = False
-        douyin_logger.info(_msg("⏳", "正在等待抖音发布按钮，最多等待 120 秒"))
-        deadline = asyncio.get_running_loop().time() + 120
-        while asyncio.get_running_loop().time() < deadline:
+        clock = asyncio.get_running_loop().time
+        started = clock()
+        douyin_logger.info(_msg("⏳", f"正在等待抖音发布按钮，确认限时 {DOUYIN_PUBLISH_CONFIRM_TIMEOUT} 秒"))
+        while True:
             try:
                 # 移除会拦截发布按钮点击的新手引导/话题下拉浮层
                 await page.evaluate(
@@ -1333,30 +1360,20 @@ class DouYinVideo(DouYinBaseUploader):
                 # ── 正常发布流程 ──
                 publish_button = page.get_by_role("button", name="发布", exact=True)
                 if not publish_clicked and await publish_button.count():
+                    douyin_logger.info(_msg("📤", "正在点击抖音发布按钮"))
                     await publish_button.click(force=True, timeout=8000)
                     publish_clicked = True
-                    douyin_logger.info(_msg("📤", "已点击发布，正在等待抖音确认"))
+                    douyin_logger.info(_msg("📤", f"已点击发布，耗时 {clock() - started:.1f} 秒，正在等待抖音确认"))
                 await page.wait_for_url(
-                    "https://creator.douyin.com/creator-micro/content/manage**",
-                    timeout=3000,
+                    DOUYIN_PUBLISH_RESULT_URL, wait_until="commit", timeout=3000,
                 )
-                douyin_logger.success(_msg("🥳", "视频发布成功"))
-                break
-            except Exception:
+                douyin_logger.success(_msg("🥳", f"视频发布成功，发布阶段耗时 {clock() - started:.1f} 秒"))
+                return
+            except PlaywrightTimeoutError:
                 if await self.handle_auto_video_cover(page):
                     publish_clicked = False
                     douyin_logger.info(_msg("🖼️", "抖音要求设置封面，已应用封面后继续"))
                 await asyncio.sleep(0.5)
-
-        else:
-            if publish_clicked:
-                raise RuntimeError("已点击抖音发布，但未确认结果。请先在作品管理核对，再决定是否重试")
-            raise RuntimeError("抖音发布按钮等待超时，未确认提交结果")
-
-        await context.storage_state(path=self.account_file)
-        douyin_logger.success(_msg("🥳", "cookie 更新完毕"))
-        await asyncio.sleep(2)
-        await context.close()
 
     async def douyin_upload_video(self):
         async with async_playwright() as playwright:

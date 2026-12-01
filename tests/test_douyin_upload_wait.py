@@ -76,3 +76,19 @@ class DouyinUploadWaitTests(unittest.IsolatedAsyncioTestCase):
                     await uploader._upload_video_in_browser(browser)
             declaration.assert_not_awaited()
             self.assertIsNone(uploader.declaration)
+
+    async def test_delayed_publish_navigation_does_not_click_twice(self):
+        uploader = Mock(handle_auto_video_cover=AsyncMock(return_value=False))
+        publish_button = Mock(count=AsyncMock(return_value=1), click=AsyncMock())
+        page = Mock(evaluate=AsyncMock(), get_by_role=Mock(return_value=publish_button))
+        page.locator.return_value.first.count = AsyncMock(return_value=0)
+        page.wait_for_url = AsyncMock(side_effect=[douyin.PlaywrightTimeoutError("pending"), None])
+
+        with patch.object(douyin.asyncio, "sleep", AsyncMock()):
+            await douyin.DouYinVideo._submit_video(uploader, page)
+
+        publish_button.click.assert_awaited_once()
+        self.assertEqual(page.wait_for_url.await_count, 2)
+        pattern = page.wait_for_url.await_args.args[0]
+        self.assertIsNotNone(pattern.match("https://creator.douyin.com/creator-micro/work-management/work-detail/123"))
+        self.assertIsNone(pattern.match("https://creator.douyin.com/creator-micro/content/post/video"))
