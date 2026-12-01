@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 
 case "${1:-}" in
     -h|--help)
@@ -13,12 +13,12 @@ case "${1:-}" in
         exit 2
         ;;
 esac
-if [[ $# -gt 1 ]]; then
+if [ "$#" -gt 1 ]; then
     printf '用法 %s [--dry-run]\n' "$0" >&2
     exit 2
 fi
 
-if [[ "$(uname -s)" != Linux ]]; then
+if [ "$(uname -s)" != Linux ]; then
     printf '此脚本需要在 Linux 服务器上运行。\n' >&2
     exit 1
 fi
@@ -49,25 +49,28 @@ still_running() {
 }
 
 signal_browsers() {
-    local signal="$1" pid state name
+    signal="$1"
+    running="$(still_running)"
     while read -r pid state name; do
-        [[ -n "$pid" ]] || continue
+        [ -n "$pid" ] || continue
         if ! kill -s "$signal" "$pid" 2>/dev/null; then
             if kill -0 "$pid" 2>/dev/null; then
                 printf '无法向 %s (%s) 发送 %s。\n' "$pid" "$name" "$signal" >&2
             fi
         fi
-    done < <(still_running)
+    done <<EOF_PROCESSES
+$running
+EOF_PROCESSES
 }
 
 targets="$(browser_processes)"
-if [[ -z "$targets" ]]; then
+if [ -z "$targets" ]; then
     printf '没有找到自动化浏览器进程。\n'
     exit 0
 fi
 
 printf 'PID STAT COMMAND\n%s\n' "$targets"
-[[ "${1:-}" == "--dry-run" ]] && exit 0
+[ "${1:-}" = "--dry-run" ] && exit 0
 
 signal_browsers TERM
 sleep 3
@@ -75,7 +78,7 @@ signal_browsers KILL
 sleep 1
 
 remaining="$(still_running)"
-if [[ -n "$remaining" ]]; then
+if [ -n "$remaining" ]; then
     printf '以下浏览器尚未退出，D 状态通常需要等待内核 I/O 返回：\n%s\n' "$remaining" >&2
     exit 1
 fi
