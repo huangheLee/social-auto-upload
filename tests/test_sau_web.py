@@ -116,9 +116,11 @@ class WebWorkspaceTests(unittest.TestCase):
             for host in ("video.zijing.org.cn", "127.0.0.1:5409"):
                 response = self.client.get("/web/catalog", headers={**public, "Host": host, "Authorization": auth})
                 self.assertEqual(response.status_code, 200)
+            http = {"Host": public["Host"], "Origin": "http://video.zijing.org.cn"}
+            self.assertEqual(self.client.get("/web/catalog", headers=http).status_code, 401)
             self.assertEqual(self.client.get(
-                "/web/catalog", headers={**public, "Authorization": auth, "X-Forwarded-Proto": "http"},
-            ).status_code, 403)
+                "/web/catalog", headers={**http, "Authorization": auth},
+            ).status_code, 200)
         self.assertEqual(self.client.get(
             "/web/catalog", headers={"Host": "video.zijing.org.cn", "Origin": "https://example.com"},
         ).status_code, 403)

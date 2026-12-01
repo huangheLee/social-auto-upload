@@ -48,8 +48,6 @@ def protect_local_requests():
     if host == PUBLIC_WEB_HOST:
         if not expected_user or not expected_password:
             return jsonify(error="管理员尚未配置 Web 登录账号和密码"), 503
-        if not request.is_secure and request.headers.get("X-Forwarded-Proto") != "https":
-            return jsonify(error="请使用 HTTPS 打开工作台"), 403
     if expected_user or expected_password:
         if not expected_user or not expected_password:
             return jsonify(error="Web 登录账号和密码必须同时配置"), 503
