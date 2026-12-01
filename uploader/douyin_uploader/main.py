@@ -22,6 +22,7 @@ from utils.login_qrcode import save_data_url_image
 from utils.log import douyin_logger
 
 DOUYIN_PUBLISH_STRATEGY_IMMEDIATE = "immediate"
+DOUYIN_UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
 DOUYIN_PUBLISH_STRATEGY_SCHEDULED = "scheduled"
 
 
@@ -211,51 +212,42 @@ async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_pat
     return qrcode_info
 
 
-async def _is_douyin_login_completed(page: Page) -> bool:
-    # 登录后会跳到 creator-micro 下任意页（home/content 等）；登录页是 creator.douyin.com/ 根路径
-    if "creator.douyin.com/creator-micro" not in page.url:
+async def _verify_douyin_login_in_context(page: Page) -> bool:
+    probe = await page.context.new_page()
+    try:
+        await probe.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
+        await probe.locator("input.upload-btn-input, div[class^='container'] input[accept]").first.wait_for(
+            state="attached", timeout=5000,
+        )
+        return probe.url.split("?", 1)[0] == DOUYIN_UPLOAD_URL
+    except Exception:
         return False
-
-    login_markers = [
-        page.get_by_text("扫码登录", exact=True).first,
-        page.get_by_text("手机号登录", exact=True).first,
-        page.get_by_text("二维码失效", exact=True).first,
-        page.get_by_role("img", name="二维码").first,
-    ]
-
-    for marker in login_markers:
-        if not await marker.count():
-            continue
-        try:
-            if await marker.is_visible():
-                return False
-        except Exception:
-            continue
-
-    return True
+    finally:
+        await probe.close()
 
 
 async def _wait_for_douyin_login(page: Page, account_file: str, qrcode_info: dict, qrcode_callback=None, poll_interval: int = 3, max_checks: int = 100) -> dict:
     qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
-    original_url = page.url
     saw_2fa = False
-    for _ in range(max_checks):
-        if await _is_douyin_login_completed(page):
-            douyin_logger.info(_msg("🥳", f"扫码成功，已经跳转到登录后页面: {page.url}"))
-            return _build_login_result(True, "success", "抖音扫码登录成功", account_file, qrcode_info, page.url)
+    next_probe = 0
+    for attempt in range(max_checks):
+        if attempt >= next_probe:
+            cookies = await page.context.cookies([DOUYIN_UPLOAD_URL])
+            has_session = any(cookie["name"] == "sessionid" and cookie["value"] for cookie in cookies)
+            if has_session:
+                next_probe = attempt + 3
+                douyin_logger.info(_msg("🔍", "已收到抖音登录会话，正在验证创作者中心"))
+                if await _verify_douyin_login_in_context(page):
+                    douyin_logger.success(_msg("🥳", "已确认抖音创作者中心登录成功"))
+                    return _build_login_result(True, "success", "抖音扫码登录成功", account_file, qrcode_info, page.url)
 
-        # URL 变化 + sessionid 未到位 → 二验流程，继续等
-        if page.url != original_url and not await _is_douyin_login_completed(page):
-            sms_input = page.locator('input[placeholder*="验证码"], input[type="tel"], input[placeholder*="短信"], input[placeholder*="手机号"]')
-            if await sms_input.count() > 0:
-                if not saw_2fa:
-                    douyin_logger.warning(_msg("⚠️", f"检测到抖音短信/安全二次验证，请在弹出的浏览器中手动输入。等待 sessionid ({_}/{max_checks})"))
-                    saw_2fa = True
-            await asyncio.sleep(poll_interval)
-            continue
+        sms_input = page.locator('input[placeholder*="验证码"]:visible, input[placeholder*="短信"]:visible')
+        if not saw_2fa and await sms_input.count():
+            douyin_logger.warning(_msg("⚠️", "检测到抖音短信或安全验证，请在浏览器中完成确认"))
+            saw_2fa = True
 
         expired_box = page.get_by_text("二维码失效", exact=True).locator("..").first
-        if await expired_box.count() and await expired_box.is_visible():
+        if await expired_box.is_visible():
             douyin_logger.warning(_msg("😵", "二维码失效了，小人马上去刷新"))
             await expired_box.click()
             await asyncio.sleep(1)
@@ -264,7 +256,9 @@ async def _wait_for_douyin_login(page: Page, account_file: str, qrcode_info: dic
 
         await asyncio.sleep(poll_interval)
 
-    return _build_login_result(False, "timeout", "等待抖音扫码登录超时", account_file, qrcode_info, page.url)
+    message = "等待抖音安全验证超时" if saw_2fa else "等待抖音扫码登录超时"
+    return _build_login_result(False, "timeout", message, account_file, qrcode_info, page.url)
+
 
 async def douyin_cookie_gen(
     account_file,
@@ -300,27 +294,10 @@ async def douyin_cookie_gen(
                 poll_interval=poll_interval,
                 max_checks=max_checks,
             )
+            if result["qrcode"] and result["qrcode"].get("image_path"):
+                qrcode_path = Path(result["qrcode"]["image_path"])
             if result["success"]:
-                await asyncio.sleep(2)
                 await context.storage_state(path=account_file)
-                # 登录已通过"发布视频"确认成功、storage_state 刚从已登录浏览器抓下来，
-                # 不再用 flaky 的浏览器重检（那正是导致成功被误判为失败的老 bug）。
-                # 只轻量确认文件里有 sessionid。
-                try:
-                    import json as _json
-                    _d = _json.load(open(account_file))
-                    _has_sess = any(c.get("name") == "sessionid" and c.get("value") for c in _d.get("cookies", []))
-                    if not _has_sess:
-                        result = _build_login_result(
-                            False,
-                            "cookie_invalid",
-                            "抖音扫码流程结束，但 cookie 中无 sessionid",
-                            account_file,
-                            qrcode_info,
-                            page.url,
-                        )
-                except Exception as _e:
-                    douyin_logger.warning(_msg("⚠️", f"cookie 文件校验异常（忽略，按成功处理）: {_e}"))
         except Exception as exc:
             result = _build_login_result(False, "failed", str(exc), account_file, current_url=page.url if "page" in locals() else "")
         finally:

@@ -1,0 +1,43 @@
+import unittest
+from unittest.mock import AsyncMock, Mock
+
+from uploader.douyin_uploader import main as douyin
+
+
+class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
+    async def test_login_retries_verification_without_waiting_for_qr_page_redirect(self):
+        page = Mock(url="https://creator.douyin.com/")
+        page.context.cookies = AsyncMock(side_effect=[[], [{"name": "sessionid", "value": "valid"}],
+                                                        [{"name": "sessionid", "value": "valid"}]])
+        sms = Mock(count=AsyncMock(return_value=0))
+        page.locator.return_value = sms
+        expired = Mock(is_visible=AsyncMock(return_value=False))
+        page.get_by_text.return_value.locator.return_value.first = expired
+        probe = Mock(url=douyin.DOUYIN_UPLOAD_URL, goto=AsyncMock(), close=AsyncMock())
+        control = Mock(wait_for=AsyncMock(side_effect=[TimeoutError(), None]))
+        probe.locator.return_value.first = control
+        page.context.new_page = AsyncMock(return_value=probe)
+
+        result = await douyin._wait_for_douyin_login(
+            page, "account.json", {}, poll_interval=0, max_checks=5,
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(page.url, "https://creator.douyin.com/")
+        self.assertEqual(control.wait_for.await_count, 2)
+        self.assertEqual(probe.close.await_count, 2)
+
+    async def test_sms_prompt_does_not_count_as_success(self):
+        page = Mock(url="https://creator.douyin.com/")
+        page.context.cookies = AsyncMock(return_value=[])
+        page.context.new_page = AsyncMock()
+        page.locator.return_value.count = AsyncMock(return_value=1)
+        page.get_by_text.return_value.locator.return_value.first.is_visible = AsyncMock(return_value=False)
+
+        result = await douyin._wait_for_douyin_login(
+            page, "account.json", {}, poll_interval=0, max_checks=1,
+        )
+
+        self.assertFalse(result["success"])
+        self.assertIn("安全验证", result["message"])
+        page.context.new_page.assert_not_awaited()
