@@ -723,10 +723,9 @@ def job_collection():
         parser.parse_args(argv)
         commands = []
         if len(aliases) > 1:
-            commands = [(platform, alias, [
-                f"--account={alias}" if argument == f"--account={aliases[0]}" else argument
-                for argument in argv
-            ]) for alias in aliases]
+            account_index = argv.index(f"--account={aliases[0]}")
+            commands = [(platform, alias, [*argv[:account_index], f"--account={alias}", *argv[account_index + 1:]])
+                        for alias in aliases]
     except (ValueError, OSError) as exc:
         if temp is not None:
             temp.cleanup()
