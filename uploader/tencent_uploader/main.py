@@ -216,6 +216,12 @@ async def _save_tencent_qrcode(page: Page, account_file: str, previous_qrcode_pa
             tencent_logger.info(_msg("🧹", f"临时二维码文件已清理: {previous_qrcode_path}"))
 
     tencent_logger.info(_msg("🖼️", f"二维码已经准备好啦，已保存到: {qrcode_path}"))
+    qrcode_info = {
+        "image_path": str(qrcode_path),
+        "image_data_url": qrcode_src,
+    }
+    await _emit_qrcode_callback(qrcode_callback, qrcode_info)
+
     qrcode_content = qrcode_utils["decode_qrcode_from_path"](qrcode_path)
     if qrcode_content:
         qrcode_utils["print_terminal_qrcode"](qrcode_content, qrcode_path, "微信")
@@ -227,44 +233,40 @@ async def _save_tencent_qrcode(page: Page, account_file: str, previous_qrcode_pa
             )
         )
 
-    qrcode_info = {
-        "image_path": str(qrcode_path),
-        "image_data_url": qrcode_src,
-    }
-    await _emit_qrcode_callback(qrcode_callback, qrcode_info)
     return qrcode_info
 
 
 async def _is_tencent_login_completed(page: Page) -> bool:
-    publish_markers = [
-        page.locator('div:has-text("发表视频")').first,
-        page.locator('button:has-text("发表")').first,
-        page.locator('button:has-text("保存草稿")').first,
-    ]
-    for marker in publish_markers:
-        try:
-            if await marker.count() and await marker.is_visible():
-                return True
-        except Exception:
-            continue
-
-    if not (page.url.startswith(TENCENT_UPLOAD_URL) or page.url.startswith(TENCENT_MANAGE_URL)):
+    if not page.url.startswith((TENCENT_UPLOAD_URL, TENCENT_MANAGE_URL)):
         return False
+    markers = (
+        page.get_by_role("button", name="发表视频", exact=True).first,
+        page.get_by_role("button", name="发表", exact=True).first,
+        page.get_by_role("button", name="保存草稿", exact=True).first,
+    )
+    for marker in markers:
+        if await marker.is_visible():
+            return True
+    return False
 
-    login_markers = [
-        page.locator("div.login-qrcode-wrap").first,
-        page.locator("div.qrcode-wrap").first,
-        page.locator("img.qrcode").first,
-        page.locator('span:has-text("微信扫码登录 视频号助手")').first,
-    ]
-    for marker in login_markers:
-        try:
-            if await marker.count() and await marker.is_visible():
-                return False
-        except Exception:
-            continue
 
-    return True
+async def _verify_tencent_login_in_context(page: Page) -> bool:
+    probe = await page.context.new_page()
+    try:
+        await probe.goto(TENCENT_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
+        await probe.get_by_role("button", name="发表视频", exact=True).first.wait_for(
+            state="visible", timeout=5000,
+        )
+        return probe.url.startswith(TENCENT_UPLOAD_URL)
+    except Exception:
+        return False
+    finally:
+        await probe.close()
+
+
+async def _tencent_login_cookies(page: Page):
+    cookies = await page.context.cookies([TENCENT_UPLOAD_URL])
+    return {(cookie["domain"], cookie["path"], cookie["name"], cookie["value"]) for cookie in cookies}
 
 
 async def _is_tencent_qrcode_expired(page: Page) -> bool:
@@ -289,13 +291,13 @@ async def _is_tencent_qrcode_scanned(page: Page) -> bool:
         'div.qr-tip div:has-text("已扫码")',
         'div.qr-tip div:has-text("需在手机上进行确认")',
     ]
-    for selector in scanned_tips:
-        tip = page.locator(selector).first
-        try:
-            if await tip.count() and await tip.is_visible():
-                return True
-        except Exception:
-            continue
+    for frame in page.frames:
+        for selector in scanned_tips:
+            try:
+                if await frame.locator(selector).first.is_visible():
+                    return True
+            except Exception:
+                continue
     return False
 
 
@@ -352,7 +354,9 @@ async def _wait_for_tencent_login(
 ) -> dict:
     qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info else None
     scanned_logged = False
-    for _ in range(max_checks):
+    initial_cookies = await _tencent_login_cookies(page)
+    next_probe = 0
+    for attempt in range(max_checks):
         if await _is_tencent_login_completed(page):
             tencent_logger.info(_msg("🥳", f"扫码成功，已经跳转到登录后页面: {page.url}"))
             return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
@@ -361,9 +365,18 @@ async def _wait_for_tencent_login(
             tencent_logger.info(_msg("📱", "已经扫码啦，还差手机端确认一下"))
             scanned_logged = True
 
+        if attempt >= next_probe and (
+            scanned_logged or await _tencent_login_cookies(page) != initial_cookies
+        ):
+            next_probe = attempt + 3
+            if await _verify_tencent_login_in_context(page):
+                tencent_logger.success(_msg("🥳", "已确认视频号创作者中心登录成功"))
+                return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
+
         if await _is_tencent_qrcode_expired(page):
             tencent_logger.warning(_msg("😵", "二维码失效了，小人马上去刷新"))
             await _refresh_tencent_qrcode(page)
+            scanned_logged = False
             await asyncio.sleep(1)
             try:
                 qrcode_info = await _save_tencent_qrcode(
@@ -418,17 +431,7 @@ async def tencent_cookie_gen(
                 max_checks=max_checks,
             )
             if result["success"]:
-                await asyncio.sleep(2)
                 await context.storage_state(path=account_file)
-                if not await cookie_auth(account_file):
-                    result = _build_login_result(
-                        False,
-                        "cookie_invalid",
-                        "视频号扫码流程结束，但 cookie 校验失败",
-                        account_file,
-                        qrcode_info,
-                        page.url,
-                    )
             return result
         except Exception as exc:
             result = _build_login_result(
@@ -441,6 +444,8 @@ async def tencent_cookie_gen(
             return result
         finally:
             qrcode_utils = _get_qrcode_utils()
+            if result["qrcode"]:
+                qrcode_path = Path(result["qrcode"]["image_path"])
             if qrcode_utils["remove_qrcode_file"](qrcode_path):
                 tencent_logger.info(_msg("🧹", f"临时二维码文件已清理: {qrcode_path}"))
             if not result["success"]:

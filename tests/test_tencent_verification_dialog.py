@@ -41,3 +41,30 @@ def test_wait_for_realtime_verification_saves_qr_and_resumes(tmp_path: Path):
             assert qr_path.stat().st_size > 0
 
     asyncio.run(scenario())
+
+
+def test_login_verifies_creator_center_when_qr_tab_stays_open():
+    from unittest.mock import AsyncMock, Mock, patch
+
+    from uploader.tencent_uploader import main as tencent
+
+    async def scenario():
+        page = Mock(url=tencent.TENCENT_LOGIN_URL)
+        probe = AsyncMock()
+        probe.url = tencent.TENCENT_UPLOAD_URL
+        probe.get_by_role = Mock(return_value=Mock(first=Mock(wait_for=AsyncMock())))
+        page.context = Mock(new_page=AsyncMock(return_value=probe))
+        with (
+            patch.object(tencent, "_is_tencent_login_completed", AsyncMock(return_value=False)),
+            patch.object(tencent, "_is_tencent_qrcode_scanned", AsyncMock(return_value=True)),
+            patch.object(tencent, "_tencent_login_cookies", AsyncMock(return_value=set())),
+            patch.object(tencent, "_is_tencent_qrcode_expired", AsyncMock(return_value=False)),
+        ):
+            result = await tencent._wait_for_tencent_login(page, "session.json", None, max_checks=1)
+
+        assert result["success"]
+        assert page.url == tencent.TENCENT_LOGIN_URL
+        probe.get_by_role.assert_called_once_with("button", name="发表视频", exact=True)
+        probe.close.assert_awaited_once()
+
+    asyncio.run(scenario())

@@ -19,6 +19,8 @@ from sau_commands.arguments import (
     schedule_value,
 )
 
+from utils.login_qrcode import web_login_qrcode_options
+
 
 def register(platform_parsers):
     """声明本平台命令、参数及合法选项。"""
@@ -71,7 +73,10 @@ class TencentVideoUploadRequest:
 
 async def login_tencent_account(account_name: str, headless: bool = True) -> dict:
     account_file = resolve_account_file("tencent", account_name)
-    return await tencent_setup(str(account_file), handle=True, return_detail=True, headless=headless)
+    return await tencent_setup(
+        str(account_file), handle=True, return_detail=True, headless=headless,
+        **web_login_qrcode_options(),
+    )
 
 
 async def check_tencent_account(account_name: str) -> bool:

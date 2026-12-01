@@ -22,6 +22,8 @@ from sau_commands.arguments import (
     schedule_value,
 )
 
+from utils.login_qrcode import web_login_qrcode_options
+
 
 def register(platform_parsers):
     """声明本平台命令、参数及合法选项。"""
@@ -102,7 +104,10 @@ class DouyinNoteUploadRequest:
 
 async def login_douyin_account(account_name: str, headless: bool = True) -> dict:
     account_file = resolve_account_file("douyin", account_name)
-    return await douyin_setup(str(account_file), handle=True, return_detail=True, headless=headless)
+    return await douyin_setup(
+        str(account_file), handle=True, return_detail=True, headless=headless,
+        **web_login_qrcode_options(),
+    )
 
 
 async def check_douyin_account(account_name: str) -> bool:

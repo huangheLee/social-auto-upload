@@ -22,7 +22,7 @@ from flask import Blueprint, abort, jsonify, request, send_file
 from conf import BASE_DIR
 from sau_cli import build_parser
 from sau_commands.arguments import existing_file_path
-from sau_commands.kuaishou import WEB_LOGIN_QR_ENV
+from utils.login_qrcode import WEB_LOGIN_QR_ENV
 
 web = Blueprint("sau_web", __name__, url_prefix="/web")
 ROOT = Path(__file__).resolve().parent
@@ -36,6 +36,7 @@ PLATFORM_NAMES = {
     "instagram": "Instagram", "youtube": "YouTube", "baijiahao": "百家号",
     "dayu": "大鱼号", "xueqiu": "雪球", "zhihu": "知乎", "wechat": "微信公众号",
 }
+QR_LOGIN_PLATFORMS = {"douyin", "kuaishou", "tencent"}
 ACTION_NAMES = {
     "login": "登录 / 更新会话", "check": "检查登录状态", "upload-video": "发布视频",
     "upload-note": "发布图文", "upload-article": "发布文章", "verify": "核验作品",
@@ -109,6 +110,7 @@ def catalog():
                 {
                     "key": key, "label": ACTION_NAMES.get(key, key),
                     "terminalOnly": platform == "bilibili" and key == "login",
+                    "webQrLogin": platform in QR_LOGIN_PLATFORMS and key == "login",
                     "help": next((item.help for item in commands._choices_actions if item.dest == key), ""),
                     "groups": [
                         [action.dest for action in group._group_actions]
@@ -339,7 +341,7 @@ def run_job(job, argv):
     environment = os.environ.copy()
     environment.pop(WEB_LOGIN_QR_ENV, None)
     qr_path = login_qrcode_path(job)
-    if (job["platform"], job["action"]) == ("kuaishou", "login"):
+    if job["action"] == "login" and job["platform"] in QR_LOGIN_PLATFORMS:
         environment[WEB_LOGIN_QR_ENV] = str(qr_path)
     try:
         with subprocess.Popen(
@@ -457,7 +459,9 @@ def login_qrcode(job_id):
         path = login_qrcode_path(job)
         if not path.is_file():
             abort(404)
-        return send_file(path, mimetype="image/png", conditional=False)
+        with path.open("rb") as image:
+            is_jpeg = image.read(3) == b"\xff\xd8\xff"
+        return send_file(path, mimetype="image/jpeg" if is_jpeg else "image/png", conditional=False)
 
 
 @web.get("/jobs/<job_id>/files/<name>")

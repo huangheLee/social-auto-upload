@@ -1,12 +1,33 @@
 # -*- coding: utf-8 -*-
 from datetime import datetime
 import base64
+import os
 from pathlib import Path
+from shutil import copyfile
 import sys
 
 import cv2
 import numpy as np
 import segno
+
+
+WEB_LOGIN_QR_ENV = "SAU_WEB_LOGIN_QR_PATH"
+
+
+def web_login_qrcode_options() -> dict:
+    """Publish the current QR image to the parent Web job when requested."""
+    output = os.getenv(WEB_LOGIN_QR_ENV)
+    if not output:
+        return {}
+
+    target = Path(output)
+
+    def publish_qrcode(payload):
+        temporary = target.with_suffix(".tmp")
+        copyfile(payload["image_path"], temporary)
+        temporary.replace(target)
+
+    return {"qrcode_callback": publish_qrcode}
 
 
 def build_login_qrcode_path(account_file: str, suffix: str = "login_qrcode") -> Path:
