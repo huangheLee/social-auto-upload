@@ -252,9 +252,13 @@ async def _has_douyin_login_challenge(page: Page) -> bool:
     return bool(await page.locator('input[placeholder*="验证码"]:visible, input[placeholder*="短信"]:visible').count())
 
 
-async def _wait_for_douyin_login(page: Page, account_file: str, qrcode_info: dict, qrcode_callback=None, poll_interval: int = 3, max_checks: int = 100) -> dict:
+async def _wait_for_douyin_login(
+    page: Page, account_file: str, qrcode_info: dict, qrcode_callback=None,
+    poll_interval: int = 3, max_checks: int = 100, *, headless: bool = False,
+) -> dict:
     qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
     saw_2fa = False
+    challenge_checks = 0
     saw_scan = False
     saw_session = False
     next_probe = 0
@@ -264,9 +268,19 @@ async def _wait_for_douyin_login(page: Page, account_file: str, qrcode_info: dic
         if poll_interval > 0 and asyncio.get_running_loop().time() >= deadline:
             break
 
-        if not saw_2fa and await _has_douyin_login_challenge(page):
-            douyin_logger.warning(_msg("⚠️", "检测到抖音短信或安全验证，请在浏览器中完成确认"))
-            saw_2fa = True
+        if await _has_douyin_login_challenge(page):
+            challenge_checks += 1
+            if not saw_2fa:
+                douyin_logger.warning(_msg("⚠️", "检测到抖音短信或安全验证，请在浏览器中完成确认"))
+                saw_2fa = True
+            if headless and challenge_checks >= 2:
+                return _build_login_result(
+                    False, "manual_verification_required",
+                    "抖音要求在网页完成安全验证。请在有图形界面的电脑上用 --headed 登录，再将会话文件复制到服务器 cookies/。",
+                    account_file, qrcode_info, page.url,
+                )
+        else:
+            challenge_checks = 0
 
         if not saw_scan and await page.get_by_text(
             re.compile(r"^(已扫码|扫码成功|请在手机上确认|请在抖音(?:APP| App)上确认登录)[！!。]?$")
@@ -344,6 +358,7 @@ async def douyin_cookie_gen(
                 qrcode_callback=qrcode_callback,
                 poll_interval=poll_interval,
                 max_checks=max_checks,
+                headless=headless,
             )
             if result["qrcode"] and result["qrcode"].get("image_path"):
                 qrcode_path = Path(result["qrcode"]["image_path"])

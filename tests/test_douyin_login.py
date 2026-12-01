@@ -79,3 +79,22 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await douyin._verify_douyin_login_in_context(page))
         probe.locator.assert_not_called()
         probe.close.assert_awaited_once()
+
+    async def test_headless_login_stops_with_manual_verification_result(self):
+        page = Mock(url="https://creator.douyin.com/")
+        page.context.cookies = AsyncMock(return_value=[])
+        page.context.new_page = AsyncMock()
+        page.locator.return_value.count = AsyncMock(return_value=1)
+        visible = Mock(first=Mock(is_visible=AsyncMock(return_value=True)))
+        hidden = Mock(first=Mock(is_visible=AsyncMock(return_value=False)))
+        unexpired = Mock(locator=Mock(return_value=hidden))
+        page.get_by_text.side_effect = [visible, hidden, unexpired, visible]
+
+        result = await douyin._wait_for_douyin_login(
+            page, "account.json", {}, poll_interval=0, max_checks=5, headless=True,
+        )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["status"], "manual_verification_required")
+        self.assertIn("--headed", result["message"])
+        page.context.new_page.assert_not_awaited()
