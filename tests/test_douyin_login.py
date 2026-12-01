@@ -14,7 +14,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         page.locator.return_value = sms
         expired = Mock(is_visible=AsyncMock(return_value=False))
         page.get_by_text.return_value.locator.return_value.first = expired
-        probe = Mock(url=douyin.DOUYIN_UPLOAD_URL, goto=AsyncMock(), close=AsyncMock())
+        probe = Mock(url=douyin.DOUYIN_UPLOAD_URL, goto=AsyncMock(return_value=None), close=AsyncMock())
         control = Mock(wait_for=AsyncMock(side_effect=[TimeoutError(), None]))
         probe.locator.return_value.first = control
         page.context.new_page = AsyncMock(return_value=probe)
@@ -28,22 +28,29 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(control.wait_for.await_count, 2)
         self.assertEqual(probe.close.await_count, 2)
 
-    async def test_sms_prompt_does_not_count_as_success(self):
+    async def test_sms_input_without_challenge_heading_is_not_security_verification(self):
+        await self._check_sms_prompt(heading_visible=False, message="未报告扫码")
+
+    async def test_real_sms_prompt_does_not_count_as_success(self):
+        await self._check_sms_prompt(heading_visible=True, message="安全验证")
+
+    async def _check_sms_prompt(self, heading_visible, message):
         page = Mock(url="https://creator.douyin.com/")
         page.context.cookies = AsyncMock(return_value=[])
         page.context.new_page = AsyncMock()
-        page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
+        challenge = Mock(first=Mock(is_visible=AsyncMock(return_value=heading_visible)))
+        no_scan = Mock(first=Mock(is_visible=AsyncMock(return_value=False)))
+        unexpired = Mock(locator=Mock(return_value=Mock(first=Mock(is_visible=AsyncMock(return_value=False)))))
+        page.get_by_text.side_effect = [challenge, no_scan, unexpired]
         page.locator.return_value.count = AsyncMock(return_value=1)
-        page.get_by_text.return_value.locator.return_value.first.is_visible = AsyncMock(return_value=False)
 
         result = await douyin._wait_for_douyin_login(
             page, "account.json", {}, poll_interval=0, max_checks=1,
         )
 
         self.assertFalse(result["success"])
-        self.assertIn("安全验证", result["message"])
+        self.assertIn(message, result["message"])
         page.context.new_page.assert_not_awaited()
-
 
     async def test_periodic_probe_can_confirm_session_without_qr_feedback_or_cookie_signal(self):
         page = Mock(url="https://creator.douyin.com/")
@@ -51,7 +58,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         page.locator.return_value.count = AsyncMock(return_value=0)
         page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
         page.get_by_text.return_value.locator.return_value.first.is_visible = AsyncMock(return_value=False)
-        probe = Mock(url=douyin.DOUYIN_UPLOAD_URL, goto=AsyncMock(), close=AsyncMock())
+        probe = Mock(url=douyin.DOUYIN_UPLOAD_URL, goto=AsyncMock(return_value=None), close=AsyncMock())
         probe.locator.return_value.first.wait_for = AsyncMock()
         page.context.new_page = AsyncMock(return_value=probe)
 
@@ -61,4 +68,14 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(result["success"])
         page.context.new_page.assert_awaited_once()
+        probe.close.assert_awaited_once()
+
+
+    async def test_probe_redirect_does_not_wait_for_upload_controls(self):
+        page = Mock()
+        probe = Mock(url="https://creator.douyin.com/", goto=AsyncMock(return_value=None), close=AsyncMock())
+        page.context.new_page = AsyncMock(return_value=probe)
+
+        self.assertFalse(await douyin._verify_douyin_login_in_context(page))
+        probe.locator.assert_not_called()
         probe.close.assert_awaited_once()

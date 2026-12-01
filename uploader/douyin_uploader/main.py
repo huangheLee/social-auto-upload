@@ -214,9 +214,16 @@ async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_pat
 
 
 async def _verify_douyin_login_in_context(page: Page) -> bool:
-    probe = await page.context.new_page()
+    probe = None
     try:
-        await probe.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
+        probe = await asyncio.wait_for(page.context.new_page(), timeout=5)
+        response = await probe.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
+        if response is not None and response.status >= 400:
+            douyin_logger.warning(_msg("⚠️", f"创作者中心返回 HTTP {response.status}"))
+            return False
+        if probe.url.split("?", 1)[0].rstrip("/") != DOUYIN_UPLOAD_URL:
+            douyin_logger.info(_msg("⏳", "上传页请求已跳转，当前会话尚未通过验证"))
+            return False
         await probe.locator(
             "input.upload-btn-input, div[class^='container'] input[accept], "
             "div[class^='container'] input[type='file'], div[class^='container'] input.upload-input"
@@ -224,10 +231,25 @@ async def _verify_douyin_login_in_context(page: Page) -> bool:
             state="attached", timeout=5000,
         )
         return probe.url.split("?", 1)[0].rstrip("/") == DOUYIN_UPLOAD_URL
-    except Exception:
+    except Exception as exc:
+        stage = "打开验证标签页" if probe is None else "加载创作者中心或等待上传控件"
+        douyin_logger.warning(_msg("⚠️", f"{stage}失败（{type(exc).__name__}）"))
         return False
     finally:
-        await probe.close()
+        if probe is not None:
+            try:
+                await asyncio.wait_for(probe.close(), timeout=3)
+            except Exception as exc:
+                douyin_logger.warning(_msg("⚠️", f"关闭验证标签页失败（{type(exc).__name__}）"))
+
+
+async def _has_douyin_login_challenge(page: Page) -> bool:
+    challenge_heading = page.get_by_text(
+        re.compile(r"^(安全验证|身份验证|短信验证|请完成安全验证|请完成身份验证)[！!。]?$")
+    ).first
+    if not await challenge_heading.is_visible():
+        return False
+    return bool(await page.locator('input[placeholder*="验证码"]:visible, input[placeholder*="短信"]:visible').count())
 
 
 async def _wait_for_douyin_login(page: Page, account_file: str, qrcode_info: dict, qrcode_callback=None, poll_interval: int = 3, max_checks: int = 100) -> dict:
@@ -242,9 +264,7 @@ async def _wait_for_douyin_login(page: Page, account_file: str, qrcode_info: dic
         if poll_interval > 0 and asyncio.get_running_loop().time() >= deadline:
             break
 
-        sms_input = page.locator('input[placeholder*="验证码"]:visible, input[placeholder*="短信"]:visible')
-        needs_verification = bool(await sms_input.count())
-        if needs_verification and not saw_2fa:
+        if not saw_2fa and await _has_douyin_login_challenge(page):
             douyin_logger.warning(_msg("⚠️", "检测到抖音短信或安全验证，请在浏览器中完成确认"))
             saw_2fa = True
 
