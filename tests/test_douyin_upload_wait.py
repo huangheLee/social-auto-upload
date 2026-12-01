@@ -50,3 +50,29 @@ class DouyinUploadWaitTests(unittest.IsolatedAsyncioTestCase):
         cookie_auth.assert_not_awaited()
         launch.assert_awaited_once()
         browser.close.assert_awaited_once()
+
+    async def test_video_flow_skips_declaration_when_omitted(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            video_file = Path(directory) / "video.mp4"
+            video_file.touch()
+            uploader = douyin.DouYinVideo("标题", str(video_file), [], 0, "account.json", collection_name="合集")
+            browser = Mock(new_context=AsyncMock())
+            page = Mock(wait_for_url=AsyncMock())
+            page.locator.return_value.first.set_input_files = AsyncMock()
+            page.locator.return_value.first.wait_for = AsyncMock()
+
+            with (
+                patch.object(douyin, "set_init_script", AsyncMock()),
+                patch.object(uploader, "open_upload_page", AsyncMock(return_value=page)),
+                patch.object(uploader, "wait_for_video_upload", AsyncMock()),
+                patch.object(uploader, "fill_title_and_description", AsyncMock()),
+                patch.object(uploader, "apply_self_declaration", AsyncMock()) as declaration,
+                patch.object(uploader, "apply_collection", AsyncMock(side_effect=RuntimeError("end of test"))),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "end of test"):
+                    await uploader._upload_video_in_browser(browser)
+            declaration.assert_not_awaited()
+            self.assertIsNone(uploader.declaration)
