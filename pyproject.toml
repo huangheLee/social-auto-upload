@@ -25,6 +25,7 @@ sau = "sau_cli:main"
 web = [
   "Flask[async]==3.1.1",
   "flask-cors==6.0.0",
+  "python-dotenv==1.2.1",
 ]
 
 [tool.uv]

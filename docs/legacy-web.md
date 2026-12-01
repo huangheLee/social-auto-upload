@@ -71,7 +71,7 @@ ssh -N -L 5173:127.0.0.1:5173 用户名@服务器
 
 ## 域名访问验证
 
-在服务器的 `conf.py` 中填写 `SAU_WEB_USERNAME` 和 `SAU_WEB_PASSWORD`，或通过后端进程的环境变量设置。
+Linux 直接启动时也可将 `.env.example` 复制为项目根目录的 `.env`，填写 `SAU_WEB_USERNAME` 和 `SAU_WEB_PASSWORD`。已有 `.env` 可直接沿用。进程环境变量优先，其次是 `.env`，最后是 `conf.py`。修改后重启后端。
 域名入口要求 HTTPS，浏览器会弹出账号密码窗口。同一套验证保护页面、API、视频预览和下载。
 配置 Nginx 反向代理时保留访问域名、HTTPS 协议和 Authorization 请求头：
 

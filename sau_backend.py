@@ -7,6 +7,7 @@ import threading
 import uuid
 from pathlib import Path
 from queue import Empty, Queue
+from dotenv import dotenv_values
 from flask import Flask, request, jsonify, Response, render_template, send_from_directory
 from werkzeug.utils import secure_filename
 import conf
@@ -42,8 +43,8 @@ def protect_local_requests():
             or request.headers.get("Sec-Fetch-Site") == "cross-site"
             or (origin and origin not in allowed_origins)):
         return jsonify(error="仅支持本机访问"), 403
-    expected_user = os.environ.get("SAU_WEB_USERNAME", getattr(conf, "SAU_WEB_USERNAME", ""))
-    expected_password = os.environ.get("SAU_WEB_PASSWORD", getattr(conf, "SAU_WEB_PASSWORD", ""))
+    expected_user = os.environ.get("SAU_WEB_USERNAME", app.config.get("SAU_WEB_USERNAME", getattr(conf, "SAU_WEB_USERNAME", "")))
+    expected_password = os.environ.get("SAU_WEB_PASSWORD", app.config.get("SAU_WEB_PASSWORD", getattr(conf, "SAU_WEB_PASSWORD", "")))
     if host == PUBLIC_WEB_HOST:
         if not expected_user or not expected_password:
             return jsonify(error="管理员尚未配置 Web 登录账号和密码"), 503
@@ -810,6 +811,10 @@ def sse_stream(status_queue):
 
 
 def create_web_service():
+    settings = dotenv_values(Path(BASE_DIR) / ".env", interpolate=False)
+    for key in ("SAU_WEB_USERNAME", "SAU_WEB_PASSWORD"):
+        if settings.get(key) is not None:
+            app.config[key] = settings[key]
     initialize_legacy_database(Path(BASE_DIR) / "db" / "database.db")
     start_account_scheduler(app)
     return app
