@@ -11,6 +11,9 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
+    "@tiptap/extension-image": "3.15.3",
+    "@tiptap/starter-kit": "3.15.3",
+    "@tiptap/vue-3": "3.15.3",
     "axios": "^1.9.0",
     "element-plus": "^2.9.11",
     "pinia": "^3.0.2",

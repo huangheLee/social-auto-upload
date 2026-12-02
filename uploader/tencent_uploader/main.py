@@ -9,7 +9,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 from tempfile import mkstemp
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from patchright.async_api import Page
 from patchright.async_api import Playwright
@@ -135,42 +135,31 @@ async def cookie_auth(account_file):
             await browser.close()
 
 
+async def _rendered_tencent_qrcode(image) -> str:
+    await image.wait_for(state="visible", timeout=8000)
+    source = await image.get_attribute("src", timeout=3000)
+    if source and source.startswith("data:image/"):
+        return source
+    await asyncio.wait_for(image.evaluate("img => img.decode()", timeout=4000), timeout=5)
+    png = await image.screenshot(type="png", timeout=5000)
+    return f"data:image/png;base64,{base64.b64encode(png).decode()}"
+
+
 async def _extract_tencent_qrcode_src(page: Page) -> str:
     if hasattr(page, "frame_locator"):
         try:
             iframe_locator = page.frame_locator('[src*="login-for-iframe"]')
             qr_code_img = iframe_locator.locator('div#app img.qrcode').first
-            await qr_code_img.wait_for(state="visible", timeout=8000)
-            src = await qr_code_img.get_attribute("src")
-            if src and src.startswith("data:image/"):
-                return src
+            return await _rendered_tencent_qrcode(qr_code_img)
         except Exception:
             pass
 
-    # 2026 新版登录页: 二维码在 open.weixin.qq.com/connect/qrconnect 的 iframe 里,
-    # img.qrcode 的 src 是相对路径(如 /connect/qrcode/xxxx), 需要下载后转成 data URL
+    # 捕获微信 iframe 实际显示的二维码，避免重新请求图片地址。
     for frame in page.frames:
         if "open.weixin.qq.com/connect/qrconnect" not in frame.url:
             continue
         try:
-            qr_img = frame.locator("img.qrcode").first
-            await qr_img.wait_for(state="attached", timeout=15000)
-            src = None
-            for _ in range(20):
-                src = await qr_img.get_attribute("src")
-                if src:
-                    break
-                await page.wait_for_timeout(500)
-            if not src:
-                continue
-            if src.startswith("data:image/"):
-                return src
-            abs_url = urljoin(frame.url, src)
-            resp = await page.context.request.get(abs_url)
-            if resp.ok:
-                body = await resp.body()
-                content_type = resp.headers.get("content-type", "image/png").split(";")[0]
-                return f"data:{content_type};base64,{base64.b64encode(body).decode()}"
+            return await _rendered_tencent_qrcode(frame.locator("img.qrcode").first)
         except Exception:
             continue
 
@@ -185,9 +174,7 @@ async def _extract_tencent_qrcode_src(page: Page) -> str:
         try:
             if not await qr_code_img.count() or not await qr_code_img.is_visible():
                 continue
-            src = await qr_code_img.get_attribute("src")
-            if src and src.startswith("data:image/"):
-                return src
+            return await _rendered_tencent_qrcode(qr_code_img)
         except Exception:
             continue
 
@@ -280,6 +267,19 @@ async def _tencent_login_cookies(page: Page):
     return {(cookie["domain"], cookie["path"], cookie["name"], cookie["value"]) for cookie in cookies}
 
 
+async def _probe_tencent_login_without_leaving_qr(page: Page) -> bool:
+    probe = None
+    try:
+        probe = await asyncio.wait_for(page.context.new_page(), timeout=5)
+        return await _verify_tencent_creator_page(probe)
+    except TENCENT_LOGIN_TIMEOUTS:
+        tencent_logger.warning("打开视频号验证页超时，继续保留原扫码页")
+        return False
+    finally:
+        if probe is not None and not probe.is_closed():
+            await _close_tencent_login_resource(probe.close(), "关闭验证标签页")
+
+
 async def _read_tencent_login_signal(operation, label, timeout=8):
     try:
         return await asyncio.wait_for(operation, timeout=timeout)
@@ -363,12 +363,19 @@ async def _wait_for_tencent_login(
     qrcode_callback=None,
     poll_interval: int = 3,
     max_checks: int = 100,
+    initial_cookies=None,
 ) -> dict:
     qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info else None
     scanned_logged = False
-    initial_cookies = await _read_tencent_login_signal(_tencent_login_cookies(page), "读取浏览器会话")
+    if initial_cookies is None:
+        initial_cookies = await _read_tencent_login_signal(_tencent_login_cookies(page), "读取浏览器会话")
     verify_after = None
     next_qr_check = 0
+    clock = asyncio.get_running_loop().time
+    started = clock()
+    next_status = started + 15
+    next_fallback = started + 30
+    scan_seen_at = None
     for attempt in range(max_checks):
         if await _read_tencent_login_signal(_is_tencent_login_completed(page), "检查登录页面"):
             tencent_logger.success("已确认视频号创作者页面登录成功")
@@ -380,14 +387,26 @@ async def _wait_for_tencent_login(
         if current_cookies is not None and current_cookies != initial_cookies and verify_after is None:
             # 让扫码页先处理授权回跳，再用同一个标签页验证。
             verify_after = time.monotonic() + 6
+        if scan_seen_at is not None and clock() - scan_seen_at >= 30 and verify_after is None:
+            tencent_logger.info("扫码页长时间未跳转，将使用原标签页检查网页会话")
+            verify_after = time.monotonic()
         if verify_after is not None and time.monotonic() >= verify_after:
-            tencent_logger.info("检测到浏览器会话变化，正在使用原标签页验证视频号")
+            tencent_logger.info("正在使用原标签页验证视频号网页会话")
             if await _verify_tencent_creator_page(page):
                 tencent_logger.success("已确认视频号创作者中心登录成功")
                 return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
             tencent_logger.info("暂未验证到创作者页面，保留当前浏览器会话，稍后复查")
             verify_after = time.monotonic() + 20
 
+        if clock() >= next_status:
+            stage = "等待创作者页面验证" if verify_after is not None else "等待网页收到扫码授权"
+            tencent_logger.info(f"视频号登录进行中：{stage}，已等待 {int(clock() - started)} 秒")
+            next_status = clock() + 15
+        if verify_after is None and clock() >= next_fallback:
+            tencent_logger.info("扫码页尚未回跳，正在使用当前会话主动验证创作者首页")
+            if await _probe_tencent_login_without_leaving_qr(page):
+                return _build_login_result(True, "success", "视频号扫码登录成功", account_file, qrcode_info, page.url)
+            next_fallback = clock() + 45
         if attempt < next_qr_check:
             await asyncio.sleep(poll_interval)
             continue
@@ -397,6 +416,7 @@ async def _wait_for_tencent_login(
         if scanned:
             tencent_logger.info("检测到微信扫码，正在等网页接收授权结果")
             scanned_logged = True
+            scan_seen_at = clock()
         expired = await _read_tencent_login_signal(_is_tencent_qrcode_expired(page), "检查二维码有效期", timeout=2)
         if scanned is None or expired is None:
             next_qr_check = attempt + 4
@@ -405,6 +425,7 @@ async def _wait_for_tencent_login(
             try:
                 await asyncio.wait_for(_refresh_tencent_qrcode(page), timeout=8)
                 scanned_logged = False
+                scan_seen_at = None
                 verify_after = None
                 await asyncio.sleep(1)
                 qrcode_info = await asyncio.wait_for(
@@ -459,6 +480,7 @@ async def tencent_cookie_gen(
 
             page.on("requestfailed", log_failed_request)
             await page.goto(TENCENT_LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
+            initial_cookies = await _read_tencent_login_signal(_tencent_login_cookies(page), "读取扫码前会话")
             try:
                 qrcode_info = await _save_tencent_qrcode(page, account_file, qrcode_callback=qrcode_callback)
                 qrcode_path = Path(qrcode_info["image_path"])
@@ -476,6 +498,7 @@ async def tencent_cookie_gen(
                 qrcode_callback=qrcode_callback,
                 poll_interval=poll_interval,
                 max_checks=max_checks,
+                initial_cookies=initial_cookies,
             )
             if result["success"]:
                 tencent_logger.info("正在保存视频号登录会话，最多等待 20 秒")

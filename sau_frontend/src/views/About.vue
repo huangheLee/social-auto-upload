@@ -2,7 +2,7 @@
   <div class="about">
     <el-card class="about-card">
       <div class="about-header">
-        <h1>自媒体自动化运营系统</h1>
+        <h1>自媒体发布平台</h1>
         <p class="version">social-auto-upload</p>
       </div>
 

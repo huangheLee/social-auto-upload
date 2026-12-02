@@ -82,6 +82,16 @@ def account_group_id(base, platform, alias):
     return (row["group_id"] or 0) if row else 0
 
 
+def record_login_in_alias_group(base, platform, alias):
+    group_id = account_group_id(base, platform, alias)
+    if not group_id and alias != "未分组":
+        with account_database(base) as connection:
+            connection.execute("INSERT INTO account_groups (name) VALUES (?) ON CONFLICT(name) DO NOTHING", (alias,))
+            group_id = connection.execute("SELECT id FROM account_groups WHERE name = ?", (alias,)).fetchone()["id"]
+    record_login(base, platform, alias, group_id)
+    return grouped_cookie_path(base, platform, alias, group_id)
+
+
 def grouped_cookie_path(base, platform, alias, group_id):
     filename = f"{platform}_{alias}.json"
     if Path(filename).name != filename or "\\" in filename or "\x00" in filename:

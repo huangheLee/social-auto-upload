@@ -1,7 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import Workspace from '../views/Workspace.vue'
 import VideoPublish from '../views/VideoPublish.vue'
-import NotePublish from '../views/NotePublish.vue'
 import AccountManagement from '../views/AccountManagement.vue'
 import MaterialManagement from '../views/MaterialManagement.vue'
 import PublishCenter from '../views/PublishCenter.vue'
@@ -11,7 +10,7 @@ const routes = [
   { path: '/', redirect: '/accounts' },
   { path: '/accounts', name: 'Accounts', component: Workspace, props: { mode: 'accounts' } },
   { path: '/publish-video', name: 'PublishVideo', component: VideoPublish },
-  { path: '/publish-note', name: 'PublishNote', component: NotePublish },
+  { path: '/publish-note', name: 'PublishNote', component: () => import('../views/NotePublish.vue') },
   {
     path: '/account-management',
     name: 'AccountManagement',

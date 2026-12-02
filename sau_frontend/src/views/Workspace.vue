@@ -19,6 +19,11 @@
         <el-button :disabled="savingGroup || !newGroupName" @click="createGroup">新建分组</el-button>
         <el-button type="primary" :disabled="loading || running || submitting" @click="addAccount">添加账号</el-button>
       </div>
+      <details class="terminal-login">
+        <summary>视频号终端登录</summary>
+        <p>在有桌面的电脑上运行以下命令，用微信扫描 Chrome 窗口里的二维码。未分组账号登录后会归入同名分组。</p>
+        <pre><code>uv run sau tencent login --account '视频号长夜' --headed</code></pre>
+      </details>
       <el-table :data="tableAccounts" empty-text="当前分组还没有账号">
         <el-table-column label="平台" min-width="120">
           <template #default="{ row }">{{ platformLabel(row.platform) }}</template>
@@ -608,6 +613,9 @@ onUnmounted(() => clearInterval(timer))
 
 <style scoped>
 .workspace { max-width: 1260px; margin: 0 auto; color: #202939; }
+.terminal-login { margin: 12px 0 16px; color: #465569; font-size: 14px; }
+.terminal-login summary { cursor: pointer; color: #245c9f; }
+.terminal-login pre { padding: 10px 12px; overflow-x: auto; background: #f3f6fa; border-radius: 6px; }
 header { margin-bottom: 24px; }
 h1 { font-size: 28px; margin: 0 0 8px; }
 h2 { font-size: 18px; margin: 0 0 18px; }

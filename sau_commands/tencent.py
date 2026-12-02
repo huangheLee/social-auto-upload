@@ -2,7 +2,10 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
+import os
 from pathlib import Path
+from conf import BASE_DIR
+from sau_accounts import record_login_in_alias_group
 from uploader.tencent_uploader.main import (
     TENCENT_PUBLISH_STRATEGY_IMMEDIATE,
     TENCENT_PUBLISH_STRATEGY_SCHEDULED,
@@ -19,7 +22,7 @@ from sau_commands.arguments import (
     schedule_value,
 )
 
-from utils.login_qrcode import web_login_qrcode_options
+from utils.login_qrcode import WEB_LOGIN_QR_ENV, web_login_qrcode_options
 
 
 def register(platform_parsers):
@@ -127,6 +130,8 @@ async def run(args):
         result = await login_tencent_account(args.account, headless=args.headless)
         if not result["success"]:
             raise RuntimeError(result["message"])
+        if not os.environ.get(WEB_LOGIN_QR_ENV):
+            result["account_file"] = str(record_login_in_alias_group(Path(BASE_DIR), "tencent", args.account))
         print(f"Tencent/WeChat Channels login flow completed: {result['account_file']}")
         return 0
 

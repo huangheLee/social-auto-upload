@@ -50,7 +50,7 @@ def test_login_verifies_session_changes_in_the_original_tab():
 
     async def scenario():
         page = Mock(url=tencent.TENCENT_LOGIN_URL)
-        cookies = AsyncMock(side_effect=[set(), {"changed"}, {"changed"}])
+        cookies = AsyncMock(side_effect=[{"changed"}, {"changed"}])
         verify = AsyncMock(return_value=True)
         with (
             patch.object(tencent, "time", Mock(monotonic=Mock(side_effect=[0, 0, 6]))),
@@ -59,7 +59,9 @@ def test_login_verifies_session_changes_in_the_original_tab():
             patch.object(tencent, "_is_tencent_qrcode_expired", AsyncMock(return_value=False)),
             patch.object(tencent, "_verify_tencent_creator_page", verify),
         ):
-            result = await tencent._wait_for_tencent_login(page, "session.json", None, poll_interval=0, max_checks=2)
+            result = await tencent._wait_for_tencent_login(
+                page, "session.json", None, poll_interval=0, max_checks=2, initial_cookies=set(),
+            )
         assert result["success"]
         verify.assert_awaited_once_with(page)
         page.context.new_page.assert_not_called()

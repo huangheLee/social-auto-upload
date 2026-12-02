@@ -1,52 +1,47 @@
 <template>
   <main class="note-workspace">
-    <header class="heading">
-      <h1>发布图文</h1>
-      <router-link to="/accounts">管理账号分组</router-link>
-    </header>
-
-    <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
-    <form v-loading="loading" @submit.prevent="submit">
-      <section class="surface scope" aria-label="发布范围">
-        <label>平台
-          <el-select v-model="platforms" multiple filterable clearable aria-label="平台" placeholder="选择发布平台"
-            :disabled="!platformOptions.length">
-            <el-option v-for="item in platformOptions" :key="item.key" :label="item.label" :value="item.key" />
-          </el-select>
-        </label>
-        <label>分组
-          <el-select v-model="groupIds" multiple filterable clearable aria-label="分组" placeholder="选择账号分组"
-            :disabled="!groupOptions.length">
-            <el-option v-for="group in groupOptions" :key="group.id" :label="group.name" :value="group.id" />
-          </el-select>
-        </label>
-        <p v-if="!loading && !loadError && !platformOptions.length" class="scope-status">
-          暂无可发布图文的账号，请先在账号维护中添加。
-        </p>
-        <p v-else-if="platforms.length && groupIds.length" class="scope-status">
-          {{ missing.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : `将发布到 ${targets.length} 个账号` }}
-        </p>
+    <form v-loading="loading" class="compose" @submit.prevent="submit">
+      <section class="writing" aria-label="作品信息">
+        <input id="note-title" v-model="title" class="document-title" aria-label="标题" placeholder="输入标题">
+        <span id="note-body-label" class="visually-hidden">正文</span>
+        <div class="editor-frame">
+          <div class="toolbar" role="group" aria-label="正文格式">
+            <button v-for="tool in tools" :key="tool.label" type="button" @mousedown.prevent
+              :aria-pressed="editor?.isActive(tool.active, tool.attributes)"
+              @click="tool.run(editor.chain().focus()).run()">{{ tool.label }}</button>
+            <button type="button" @mousedown.prevent @click="pickInlineImage">插图</button>
+          </div>
+          <EditorContent :editor="editor" class="document-body" :class="{ 'is-empty': editor?.isEmpty }" />
+        </div>
+        <input ref="inlinePicker" type="file" :accept="imageAccept" hidden @change="insertInlineImage">
       </section>
 
-      <div class="compose">
-        <section class="surface writing" aria-label="作品信息">
-          <label for="note-title">标题</label>
-          <el-input id="note-title" v-model="title" placeholder="输入作品标题" />
-          <label id="note-body-label">正文</label>
-          <div class="editor-frame">
-            <div class="toolbar" role="group" aria-label="正文格式">
-              <button v-for="tool in tools" :key="tool.label" type="button" @mousedown.prevent
-                @click="format(tool.command, tool.value)">{{ tool.label }}</button>
-              <button type="button" @mousedown.prevent @click="pickInlineImage">插图</button>
-            </div>
-            <div ref="editor" class="editor" contenteditable="true" role="textbox" aria-multiline="true"
-              aria-labelledby="note-body-label" data-placeholder="在这里撰写正文…" @paste.prevent="pasteText" @drop.prevent></div>
-          </div>
-          <div class="editor-actions">
-            <el-button text native-type="button" @click="copyRichText">复制富文本</el-button>
-            <el-button text native-type="button" @click="exportHtml">导出 HTML</el-button>
-          </div>
-          <input ref="inlinePicker" type="file" :accept="imageAccept" hidden @change="insertInlineImage">
+      <aside class="publish-sidebar" aria-label="发布设置">
+        <header class="heading">
+          <h1>发布图文</h1>
+          <router-link to="/accounts">管理账号分组</router-link>
+        </header>
+
+        <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
+        <section class="surface scope" aria-label="发布范围">
+          <label>平台
+            <el-select v-model="platforms" multiple filterable clearable aria-label="平台" placeholder="选择发布平台"
+              :disabled="!platformOptions.length">
+              <el-option v-for="item in platformOptions" :key="item.key" :label="item.label" :value="item.key" />
+            </el-select>
+          </label>
+          <label>分组
+            <el-select v-model="groupIds" multiple filterable clearable aria-label="分组" placeholder="选择账号分组"
+              :disabled="!groupOptions.length">
+              <el-option v-for="group in groupOptions" :key="group.id" :label="group.name" :value="group.id" />
+            </el-select>
+          </label>
+          <p v-if="!loading && !loadError && !platformOptions.length" class="scope-status">
+            暂无可发布图文的账号，请先在账号维护中添加。
+          </p>
+          <p v-else-if="platforms.length && groupIds.length" class="scope-status">
+            {{ missing.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : `将发布到 ${targets.length} 个账号` }}
+          </p>
         </section>
 
         <section class="surface artwork" aria-labelledby="note-cover-label">
@@ -64,73 +59,75 @@
           </div>
           <p v-if="hasImageNotes" class="hint">图片图文会将封面作为首图。</p>
         </section>
-      </div>
-
-      <details class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
-        <summary>更多设置</summary>
-        <div class="advanced-fields">
-          <label v-if="hasImageNotes">追加图片
-            <input type="file" :accept="imageAccept" multiple @change="images = [...$event.target.files]">
-          </label>
-          <template v-if="hasArticles">
-            <label>长文原稿（文章平台优先使用）
-              <input type="file" accept=".md,.markdown,.html,.htm,.txt" @change="original = $event.target.files[0] || null">
+        <details class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
+          <summary>更多设置</summary>
+          <div class="advanced-fields">
+            <label v-if="hasImageNotes">追加图片
+              <input type="file" :accept="imageAccept" multiple @change="images = [...$event.target.files]">
             </label>
-            <label v-if="original">原稿配图目录
-              <input type="file" webkitdirectory multiple @change="attachments = [...$event.target.files]">
-            </label>
-          </template>
-          <fieldset v-for="item in settingsPlatforms" :key="item.key">
-            <legend>{{ item.label }}</legend>
-            <label v-for="field in item.fields" :key="field.key">
-              {{ fieldLabels[field.key] || field.flag }}
-              <span v-if="field.required" class="required">必填</span>
-              <el-checkbox v-if="field.kind === 'checkbox'" v-model="settings[item.key][field.key]" />
-              <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'"
-                v-model="settings[item.key][field.key]" :aria-label="fieldLabels[field.key] || field.flag" :clearable="!field.required">
-                <template v-if="field.kind === 'browser'">
-                  <el-option label="无头浏览器" value="headless" /><el-option label="显示浏览器" value="headed" />
-                </template>
-                <template v-else>
-                  <el-option v-for="choice in field.choices" :key="choice" :value="choice" :label="String(choice)" />
-                </template>
-              </el-select>
-              <input v-else-if="field.kind === 'file'" type="file" accept=".txt,.md"
-                @change="platformFiles[item.key] = $event.target.files[0] || null">
-              <input v-else-if="field.kind === 'schedule'" v-model="settings[item.key][field.key]" type="datetime-local">
-              <el-input v-else v-model="settings[item.key][field.key]"
-                :type="field.kind === 'number' && !field.multiple ? 'number' : 'text'" />
-              <small v-if="field.help">{{ field.help }}</small>
-            </label>
-          </fieldset>
+            <template v-if="hasArticles">
+              <label>长文原稿（文章平台优先使用）
+                <input type="file" accept=".md,.markdown,.html,.htm,.txt" @change="original = $event.target.files[0] || null">
+              </label>
+              <label v-if="original">原稿配图目录
+                <input type="file" webkitdirectory multiple @change="attachments = [...$event.target.files]">
+              </label>
+            </template>
+            <fieldset v-for="item in settingsPlatforms" :key="item.key">
+              <legend>{{ item.label }}</legend>
+              <label v-for="field in item.fields" :key="field.key">
+                {{ fieldLabels[field.key] || field.flag }}
+                <span v-if="field.required" class="required">必填</span>
+                <el-checkbox v-if="field.kind === 'checkbox'" v-model="settings[item.key][field.key]" />
+                <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'"
+                  v-model="settings[item.key][field.key]" :aria-label="fieldLabels[field.key] || field.flag" :clearable="!field.required">
+                  <template v-if="field.kind === 'browser'">
+                    <el-option label="无头浏览器" value="headless" /><el-option label="显示浏览器" value="headed" />
+                  </template>
+                  <template v-else>
+                    <el-option v-for="choice in field.choices" :key="choice" :value="choice" :label="String(choice)" />
+                  </template>
+                </el-select>
+                <input v-else-if="field.kind === 'file'" type="file" accept=".txt,.md"
+                  @change="platformFiles[item.key] = $event.target.files[0] || null">
+                <input v-else-if="field.kind === 'schedule'" v-model="settings[item.key][field.key]" type="datetime-local">
+                <el-input v-else v-model="settings[item.key][field.key]"
+                  :type="field.kind === 'number' && !field.multiple ? 'number' : 'text'" />
+                <small v-if="field.help">{{ field.help }}</small>
+              </label>
+            </fieldset>
+          </div>
+        </details>
+        <div class="publish-bar">
+          <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+          <span v-if="progress" role="status">{{ progress }}</span>
+          <el-button type="primary" native-type="submit" size="large" :loading="submitting" :disabled="!targets.length || !!missing.length">
+            {{ busy ? '加入队列' : '提交图文' }}
+          </el-button>
         </div>
-      </details>
-      <div class="publish-bar">
-        <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
-        <span v-if="progress" role="status">{{ progress }}</span>
-        <el-button type="primary" native-type="submit" size="large" :loading="submitting" :disabled="!targets.length || !!missing.length">
-          {{ busy ? '加入队列' : '提交图文' }}
-        </el-button>
-      </div>
+        <div class="editor-actions">
+          <el-button text native-type="button" @click="copyRichText">复制富文本</el-button>
+          <el-button text native-type="button" @click="exportHtml">导出 HTML</el-button>
+        </div>
+        <section v-if="history.length" class="surface history" aria-labelledby="note-jobs">
+          <div class="heading"><h2 id="note-jobs">图文任务</h2><el-button text @click="refresh">刷新</el-button></div>
+          <div v-for="job in history" :key="job.id" class="history-row">
+            <button type="button" :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
+              <span>{{ job.title || platformLabel(job.platform) }}</span><small>{{ states[job.state] }}</small>
+            </button>
+            <el-button v-if="job.action === 'publish-note' && job.state === 'queued'" text type="danger"
+              @click="cancel(job)">取消排队</el-button>
+          </div>
+          <ul v-if="selected?.targets" class="target-results">
+            <li v-for="target in selected.targets" :key="`${target.platform}/${target.alias}`">
+              <span>{{ platformLabel(target.platform) }} · {{ target.alias }}</span><small>{{ states[target.state] }}</small>
+            </li>
+          </ul>
+          <pre v-if="detail?.id === selected?.id && detail?.log" class="job-log">{{ detail.log }}</pre>
+          <a v-for="name in selected?.artifacts || []" :key="name" :href="`${api}/jobs/${selected.id}/files/${name}`" download>下载任务结果</a>
+        </section>
+      </aside>
     </form>
-
-    <section v-if="history.length" class="surface history" aria-labelledby="note-jobs">
-      <div class="heading"><h2 id="note-jobs">图文任务</h2><el-button text @click="refresh">刷新</el-button></div>
-      <div v-for="job in history" :key="job.id" class="history-row">
-        <button type="button" :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
-          <span>{{ job.title || platformLabel(job.platform) }}</span><small>{{ states[job.state] }}</small>
-        </button>
-        <el-button v-if="job.action === 'publish-note' && job.state === 'queued'" text type="danger"
-          @click="cancel(job)">取消排队</el-button>
-      </div>
-      <ul v-if="selected?.targets" class="target-results">
-        <li v-for="target in selected.targets" :key="`${target.platform}/${target.alias}`">
-          <span>{{ platformLabel(target.platform) }} · {{ target.alias }}</span><small>{{ states[target.state] }}</small>
-        </li>
-      </ul>
-      <pre v-if="detail?.id === selected?.id && detail?.log" class="job-log">{{ detail.log }}</pre>
-      <a v-for="name in selected?.artifacts || []" :key="name" :href="`${api}/jobs/${selected.id}/files/${name}`" download>下载任务结果</a>
-    </section>
   </main>
 </template>
 
@@ -139,6 +136,9 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { Picture } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
+import { EditorContent, useEditor } from '@tiptap/vue-3'
+import StarterKit from '@tiptap/starter-kit'
+import Image from '@tiptap/extension-image'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const catalog = ref([])
@@ -147,7 +147,25 @@ const groups = ref([])
 const platforms = ref([])
 const groupIds = ref([])
 const title = ref('')
-const editor = ref()
+const editor = useEditor({
+  extensions: [StarterKit.configure({ heading: { levels: [2, 3] }, link: false }), Image],
+  editorProps: {
+    attributes: { class: 'editor', role: 'textbox', 'aria-multiline': 'true', 'aria-labelledby': 'note-body-label' },
+    transformPastedHTML(html) {
+      const fragment = document.createElement('template')
+      fragment.innerHTML = html
+      for (const image of fragment.content.querySelectorAll('img')) {
+        if (!inlineImages.has(image.getAttribute('src'))) image.remove()
+      }
+      return fragment.innerHTML
+    },
+    handlePaste(_view, event) {
+      const files = [...(event.clipboardData?.files || [])].filter(file => imageAccept.split(',').includes(file.type))
+      files.forEach(addInlineImage)
+      return files.length > 0
+    },
+  },
+})
 const inlinePicker = ref()
 const cover = ref()
 const coverUrl = ref('')
@@ -167,7 +185,6 @@ const selectedId = ref('')
 const detail = ref()
 const inlineImages = new Map()
 let inlineId = 0
-let selection
 let timer
 let refreshing = false
 let disposed = false
@@ -183,11 +200,14 @@ const fieldLabels = {
   page: '公共主页', qr_timeout: '扫码等待时间（秒）', upload_timeout: '上传超时（秒）',
 }
 const tools = [
-  { label: '段落', command: 'formatBlock', value: 'p' },
-  { label: '小标题', command: 'formatBlock', value: 'h2' },
-  { label: '粗体', command: 'bold' }, { label: '斜体', command: 'italic' },
-  { label: '列表', command: 'insertUnorderedList' }, { label: '编号', command: 'insertOrderedList' },
-  { label: '引用', command: 'formatBlock', value: 'blockquote' },
+  { label: '段落', active: 'paragraph', run: chain => chain.setParagraph() },
+  { label: '小标题', active: 'heading', attributes: { level: 2 }, run: chain => chain.toggleHeading({ level: 2 }) },
+  { label: '粗体', active: 'bold', run: chain => chain.toggleBold() },
+  { label: '斜体', active: 'italic', run: chain => chain.toggleItalic() },
+  { label: '列表', active: 'bulletList', run: chain => chain.toggleBulletList() },
+  { label: '编号', active: 'orderedList', run: chain => chain.toggleOrderedList() },
+  { label: '引用', active: 'blockquote', run: chain => chain.toggleBlockquote() },
+  { label: '代码', active: 'codeBlock', run: chain => chain.toggleCodeBlock() },
 ]
 const platformOptions = computed(() => catalog.value.filter(item => accounts.value.some(row => row.platform === item.key)))
 const groupOptions = computed(() => {
@@ -225,11 +245,6 @@ watch(selectedPlatforms, list => {
 watch(() => selected.value?.id, () => { refreshDetail().catch(() => {}) })
 
 function platformLabel(key) { return catalog.value.find(item => item.key === key)?.label || key }
-function format(command, value = null) {
-  editor.value.focus()
-  document.execCommand(command, false, value)
-}
-function pasteText(event) { format('insertText', event.clipboardData.getData('text/plain')) }
 function updateCover(event) {
   clearCover()
   cover.value = event.target.files[0]
@@ -241,37 +256,26 @@ function clearCover() {
   coverUrl.value = ''
   cover.value = undefined
 }
-function pickInlineImage() {
-  const current = window.getSelection()
-  selection = current.rangeCount && editor.value.contains(current.anchorNode) ? current.getRangeAt(0).cloneRange() : null
-  inlinePicker.value.click()
-}
+function pickInlineImage() { inlinePicker.value.click() }
 function insertInlineImage(event) {
   const file = event.target.files[0]
   event.target.value = ''
-  if (!file || !imageAccept.split(',').includes(file.type)) return
+  addInlineImage(file)
+}
+function addInlineImage(file) {
+  if (!file || !editor.value || !imageAccept.split(',').includes(file.type)) return
   const key = `image-${++inlineId}.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[file.type]}`
   const url = URL.createObjectURL(file)
-  inlineImages.set(key, { file, url })
-  const img = new Image()
-  img.src = url
-  img.alt = file.name
-  img.dataset.key = key
-  editor.value.focus()
-  const current = window.getSelection()
-  if (selection && editor.value.contains(selection.commonAncestorContainer)) {
-    current.removeAllRanges()
-    current.addRange(selection)
-  }
-  document.execCommand('insertHTML', false, img.outerHTML)
-  selection = null
+  inlineImages.set(url, { key, file, url })
+  editor.value.chain().focus().setImage({ src: url, alt: file.name }).run()
 }
 function documentContent() {
-  const clone = document.implementation.createHTMLDocument('').importNode(editor.value, true)
+  const clone = document.createElement('template')
+  clone.innerHTML = editor.value?.getHTML() || ''
   const files = new Map()
-  for (const element of clone.querySelectorAll('*')) {
-    const asset = element.tagName === 'IMG' ? inlineImages.get(element.dataset.key) : undefined
-    const key = element.dataset.key
+  for (const element of clone.content.querySelectorAll('*')) {
+    const asset = element.tagName === 'IMG' ? inlineImages.get(element.getAttribute('src')) : undefined
+    const key = asset?.key
     const alt = element.getAttribute('alt') || ''
     for (const attribute of [...element.attributes]) element.removeAttribute(attribute.name)
     if (asset) {
@@ -282,7 +286,7 @@ function documentContent() {
       element.remove()
     }
   }
-  return { html: clone.innerHTML, text: editor.value.innerText.trim(), files }
+  return { html: clone.innerHTML, text: editor.value?.getText().trim() || '', files }
 }
 async function exportHtml() {
   const { html, text, files } = documentContent()
@@ -309,9 +313,9 @@ async function exportHtml() {
   }
 }
 function copyRichText() {
-  if (!editor.value.innerText.trim()) return ElMessage.info('请先填写正文')
+  if (!editor.value?.getText().trim()) return ElMessage.info('请先填写正文')
   const range = document.createRange()
-  range.selectNodeContents(editor.value)
+  range.selectNodeContents(editor.value.view.dom)
   const current = window.getSelection()
   current.removeAllRanges()
   current.addRange(range)
@@ -441,33 +445,37 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.note-workspace { max-width: 1420px; margin: 0 auto; color: #182538; }
-.heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.note-workspace { max-width: 1580px; margin: 0 auto; color: #232a35; }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 h1, h2 { margin: 0; }
-h1 { font-size: clamp(25px, 3vw, 32px); }
-h2 { font-size: 17px; }
-a, .cover-actions label { color: #245c9f; text-decoration: none; }
-form { display: grid; gap: 16px; }
-.surface { background: #fff; border: 1px solid #dfe7f0; border-radius: 15px; padding: clamp(16px, 2.5vw, 25px); min-width: 0; }
-.scope, .compose { display: grid; gap: 16px; }
-.scope { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+h1 { font-size: 19px; }
+h2 { font-size: 15px; }
+a, .cover-actions label { color: #236555; text-decoration: none; }
+.compose { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 22px; align-items: start; }
+.publish-sidebar { display: grid; gap: 12px; min-width: 0; }
+.publish-sidebar > .heading { padding: 2px 0; }
+.publish-sidebar > .heading a { font-size: 13px; }
+.surface { background: #fff; border: 1px solid #e2e8e6; border-radius: 9px; padding: 15px; min-width: 0; }
+.scope { display: grid; gap: 12px; }
 .scope label, .advanced-fields label { display: grid; gap: 8px; min-width: 0; font-size: 14px; font-weight: 650; }
-.scope-status { grid-column: 1 / -1; margin: 0; color: #526477; font-size: 13px; }
-.compose { grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr); align-items: start; }
-.writing { display: grid; gap: 12px; }
-.writing > label { font-size: 15px; font-weight: 650; }
-.editor-frame { overflow: hidden; border: 1px solid #d7e1ed; border-radius: 10px; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 10px; background: #f3f7fb; border-bottom: 1px solid #d7e1ed; }
-.toolbar button { padding: 6px 9px; border: 0; border-radius: 6px; background: transparent; color: #213d5b; cursor: pointer; }
-.toolbar button:hover, .toolbar button:focus-visible { background: #e2ecf8; }
-.editor { min-height: 290px; padding: 16px 18px; overflow-wrap: anywhere; line-height: 1.75; }
-.editor:focus { outline: 2px solid #6499d2; outline-offset: -2px; }
-.editor:empty::before { content: attr(data-placeholder); color: #64788e; pointer-events: none; }
-.editor :deep(img) { max-width: 100%; height: auto; }
-.editor :deep(blockquote) { margin-inline: 0; padding-inline-start: 13px; border-inline-start: 3px solid #8caed5; color: #405a76; }
+.scope-status { margin: 0; color: #526477; font-size: 13px; }
+.writing { min-width: 0; min-height: calc(100dvh - 110px); padding: clamp(22px, 5vw, 68px); background: #fff; border: 1px solid #edf0ed; border-radius: 10px; }
+.document-title { width: 100%; margin-bottom: 20px; padding: 0; border: 0; background: none; outline: none; color: #202721; font-family: inherit; font-weight: 700; font-size: clamp(27px, 4vw, 40px); line-height: 1.3; }
+.document-title::placeholder { color: #858e89; }
+.document-title:focus-visible { box-shadow: 0 1px #76aa95; }
+.editor-frame { min-width: 0; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 0; border-block: 1px solid #edf0ee; }
+.toolbar button { padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: #45514b; cursor: pointer; }
+.toolbar button:hover, .toolbar button:focus-visible, .toolbar button[aria-pressed="true"] { background: #eaf4ef; color: #235e4a; }
+.document-body { position: relative; }
+.document-body :deep(.editor) { min-height: 360px; padding: 22px 0; overflow-wrap: anywhere; line-height: 1.85; }
+.document-body :deep(.editor:focus) { outline: none; }
+.document-body.is-empty::before { content: '在这里撰写正文…'; position: absolute; top: 22px; color: #717c76; pointer-events: none; }
+.document-body :deep(img) { max-width: 100%; height: auto; }
+.document-body :deep(blockquote) { margin-inline: 0; padding-inline-start: 13px; border-inline-start: 3px solid #84b5a5; color: #40554d; }
 .editor-actions, .cover-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .artwork { display: grid; gap: 13px; }
-.cover-picker, .cover-preview { display: grid; place-content: center; justify-items: center; gap: 9px; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #f3f7fb; }
+.cover-picker, .cover-preview { display: grid; place-content: center; justify-items: center; gap: 9px; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #f3f7fb; }
 .cover-picker { border: 1px dashed #93acc7; color: #2e577f; text-align: center; cursor: pointer; }
 .cover-picker:hover { background: #eaf2fc; }
 .cover-picker .el-icon { font-size: 30px; }
@@ -486,13 +494,13 @@ legend { padding: 0 8px; font-weight: 650; }
 input[type="file"], input[type="datetime-local"] { max-width: 100%; }
 .publish-bar { display: grid; justify-items: end; gap: 10px; }
 .publish-bar .el-alert { width: 100%; }
-.history { margin-top: 20px; }
+.history .heading { margin-bottom: 10px; }
 .history-row, .target-results li { display: flex; align-items: center; gap: 10px; }
 .history-row > button:first-child { flex: 1; display: flex; justify-content: space-between; gap: 8px; padding: 10px; text-align: left; background: #f7f9fc; border: 0; border-radius: 7px; cursor: pointer; margin-bottom: 5px; }
 .history-row > button[aria-pressed="true"] { background: #e6f0fc; }
 .target-results { list-style: none; padding: 0; }
 .target-results li { justify-content: space-between; margin-block: 5px; }
 .job-log { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; border-radius: 8px; background: #122438; color: #e7f0fc; }
-@media (max-width: 760px) { .compose { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .compose { grid-template-columns: 1fr; } .writing { min-height: 0; } }
 @media (max-width: 520px) { .scope, fieldset { grid-template-columns: 1fr; } }
 </style>
