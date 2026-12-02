@@ -222,6 +222,77 @@ def add_account_group():
         return jsonify(error="分组名已存在"), 409
 
 
+def uploaded_session_json(field):
+    upload = request.files.get(field)
+    if not upload or not upload.filename.lower().endswith(".json"):
+        raise ValueError("请选择 JSON 会话文件")
+    return json.loads(upload.read().decode("utf-8-sig"))
+
+
+@web.post("/account-maintenance/session")
+def upload_account_session():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    request.max_content_length = 12 * 1024 ** 2
+    platform = request.form.get("platform")
+    alias = request.form.get("alias")
+    group_id = request.form.get("group_id", type=int)
+    replace = request.form.get("replace") == "1"
+    if platform not in command_catalog()[1] or platform in {"article", "bilibili"} or not account_name(alias) or group_id is None:
+        return jsonify(error="请选择平台和分组，并填写有效的账号别名"), 400
+    try:
+        state = uploaded_session_json("cookie")
+        if not isinstance(state, dict) or not all(isinstance(state.get(key), list) for key in ("cookies", "origins")):
+            raise ValueError()
+        identity = uploaded_session_json("identity") if request.files.get("identity") else None
+        if identity is not None and (not isinstance(identity, dict) or not identity):
+            raise ValueError()
+        if platform in {"dayu", "wechat", "xueqiu", "zhihu"} and identity is None:
+            return jsonify(error="此平台需要同时上传相邻的 .identity.json 账号绑定文件"), 400
+    except (ValueError, UnicodeError):
+        return jsonify(error="会话 JSON 格式无效，请选择 CLI 生成的会话文件"), 400
+
+    with jobs_lock:
+        if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
+            return jsonify(error="请等待当前任务完成后再上传会话"), 409
+        exists = alias in account_aliases(platform)
+        if exists != replace or (exists and account_group_id(BASE_DIR, platform, alias) != group_id):
+            return jsonify(error="账号或分组已变化，请刷新后从对应账号行上传"), 409
+        try:
+            target = (resolve_cookie_path(BASE_DIR, platform, alias) if exists
+                      else grouped_cookie_path(BASE_DIR, platform, alias, group_id))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            files = [(target, state)]
+            if identity is not None:
+                files.append((target.with_suffix(".identity.json"), identity))
+            with TemporaryDirectory(prefix=".session-", dir=target.parent) as staging:
+                staging = Path(staging)
+                updated = []
+                try:
+                    for destination, value in files:
+                        new = staging / destination.name
+                        backup = staging / (destination.name + ".bak")
+                        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as output:
+                            json.dump(value, output, ensure_ascii=False)
+                        if destination.exists():
+                            os.link(destination, backup)
+                        new.replace(destination)
+                        updated.append((destination, backup))
+                    record_login(BASE_DIR, platform, alias, group_id)
+                except (OSError, ValueError, sqlite3.Error):
+                    for destination, backup in reversed(updated):
+                        if backup.exists():
+                            backup.replace(destination)
+                        else:
+                            destination.unlink(missing_ok=True)
+                    raise
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except (OSError, sqlite3.Error):
+            return jsonify(error="保存会话失败"), 500
+    return jsonify(alias=alias, group_id=group_id, state="pending"), 200 if replace else 201
+
+
 @web.put("/account-maintenance/membership")
 def move_account():
     if request.headers.get("X-SAU-Web") != "1":

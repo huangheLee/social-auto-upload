@@ -18,6 +18,7 @@
         <el-input v-model.trim="newGroupName" placeholder="新分组名称" aria-label="新分组名称" @keyup.enter="createGroup" />
         <el-button :disabled="savingGroup || !newGroupName" @click="createGroup">新建分组</el-button>
         <el-button type="primary" :disabled="loading || running || submitting" @click="addAccount">添加账号</el-button>
+        <el-button :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
       </div>
       <details class="terminal-login">
         <summary>视频号终端登录</summary>
@@ -42,13 +43,46 @@
         <el-table-column label="最近检测" min-width="155">
           <template #default="{ row }">{{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '—' }}</template>
         </el-table-column>
-        <el-table-column label="操作" min-width="155">
+        <el-table-column label="操作" min-width="215">
           <template #default="{ row }">
             <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">更新会话</el-button>
+            <el-button v-if="row.platform !== 'bilibili'" text size="small"
+              :disabled="running || maintenance.checking" @click="openSessionUpload(row)">上传会话</el-button>
             <el-button text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
           </template>
         </el-table-column>
       </el-table>
+      <el-dialog v-model="sessionUploadOpen" :title="sessionUpload.replace ? '替换账号会话' : '上传本地会话'"
+        width="min(510px, 94vw)" :close-on-click-modal="!uploadingSession" append-to-body>
+        <el-form label-position="top" @submit.prevent="uploadSession">
+          <el-form-item label="平台">
+            <el-select v-model="sessionUpload.platform" :disabled="sessionUpload.replace" aria-label="会话平台">
+              <el-option v-for="item in sessionPlatforms" :key="item.key" :label="item.label" :value="item.key" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="分组">
+            <el-select v-model="sessionUpload.group_id" :disabled="sessionUpload.replace" aria-label="会话分组">
+              <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="账号别名">
+            <el-input v-model.trim="sessionUpload.alias" :disabled="sessionUpload.replace" aria-label="会话账号别名" />
+          </el-form-item>
+          <el-form-item label="Cookie 会话文件" for="local-cookie">
+            <input :key="sessionUploadKey" id="local-cookie" type="file" accept=".json,application/json"
+              @change="sessionUpload.cookie = $event.target.files[0]">
+          </el-form-item>
+          <el-form-item v-if="requiresIdentity" label="账号绑定文件（.identity.json）" for="local-identity">
+            <input :key="sessionUploadKey" id="local-identity" type="file" accept=".json,application/json"
+              @change="sessionUpload.identity = $event.target.files[0]">
+          </el-form-item>
+          <el-alert v-if="sessionUploadError" :title="sessionUploadError" type="error" show-icon :closable="false" />
+          <el-button type="primary" native-type="submit" :loading="uploadingSession"
+            :disabled="!sessionUpload.platform || !sessionUpload.alias || !sessionUpload.cookie || (requiresIdentity && !sessionUpload.identity)">
+            {{ sessionUpload.replace ? '替换并检查' : '上传并检查' }}
+          </el-button>
+        </el-form>
+      </el-dialog>
     </section>
     <div v-loading="loading" class="workspace-grid" :class="{ 'account-history': mode === 'accounts' }">
       <component :is="mode === 'accounts' ? ElDialog : 'section'" v-bind="formContainer">
@@ -182,7 +216,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ElDialog, ElMessageBox } from 'element-plus'
+import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 
 const { mode } = defineProps({ mode: { type: String, required: true } })
@@ -210,6 +244,14 @@ const statusLabels = { unchecked: '待检查', pending: '登录后待复查', va
 const tableAccounts = computed(() => maintenance.value.accounts.filter(row => tableGroup.value == null || row.group_id === tableGroup.value))
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const catalog = ref([])
+const sessionUploadOpen = ref(false)
+const sessionUpload = ref({})
+const sessionUploadKey = ref(0)
+const sessionUploadError = ref('')
+const uploadingSession = ref(false)
+const sessionPlatforms = computed(() => catalog.value.filter(item =>
+  item.key !== 'bilibili' && item.actions.some(action => action.key === 'login')))
+const requiresIdentity = computed(() => ['dayu', 'wechat', 'xueqiu', 'zhihu'].includes(sessionUpload.value.platform))
 const accounts = computed(() => maintenance.value.accounts
   .filter(row => row.platform === platform.value && row.group_id === accountGroup.value)
   .map(row => row.alias))
@@ -388,6 +430,41 @@ function accountStatus(row) {
   const active = jobs.value.find(job => job.state === 'running' && job.platform === row.platform && job.account === row.alias)
   if (active) return active.action === 'login' ? '正在更新会话' : '检查中'
   return statusLabels[row.state] || statusLabels.unchecked
+}
+
+function openSessionUpload(row) {
+  sessionUpload.value = {
+    platform: row?.platform || 'tencent', alias: row?.alias || '',
+    group_id: row?.group_id ?? tableGroup.value ?? 0, replace: !!row,
+  }
+  sessionUploadKey.value++
+  sessionUploadError.value = ''
+  sessionUploadOpen.value = true
+}
+
+async function uploadSession() {
+  if (uploadingSession.value) return
+  uploadingSession.value = true
+  sessionUploadError.value = ''
+  const { platform, alias, group_id, replace, cookie, identity } = sessionUpload.value
+  const body = new FormData()
+  body.append('platform', platform)
+  body.append('alias', alias)
+  body.append('group_id', group_id)
+  body.append('replace', replace ? '1' : '0')
+  body.append('cookie', cookie)
+  if (requiresIdentity.value && identity) body.append('identity', identity)
+  try {
+    await request('/account-maintenance/session', { method: 'POST', headers: { 'X-SAU-Web': '1' }, body })
+    sessionUploadOpen.value = false
+    sessionUpload.value = {}
+    ElMessage.success('会话已上传，等待自动检查')
+    await refreshMaintenance(true)
+  } catch (error) {
+    sessionUploadError.value = error.message
+  } finally {
+    uploadingSession.value = false
+  }
 }
 
 function addAccount() {
