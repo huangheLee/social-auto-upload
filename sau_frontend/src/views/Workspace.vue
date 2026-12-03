@@ -10,7 +10,6 @@
         <h2>账号与分组</h2>
         <div class="group-actions">
           <span class="hint">{{ maintenance.checking ? '正在自动检查账号' : '每 30 分钟自动检查登录状态' }}</span>
-          <el-button type="primary" :disabled="loading || running || submitting" @click="addAccount">添加账号</el-button>
           <el-button v-show="false" :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
         </div>
       </div>
@@ -34,9 +33,22 @@
         <button v-else type="button" class="group-add" aria-label="新建分组" title="新建分组"
           :disabled="loading || savingGroup" @click="startGroup">+</button>
       </div>
-      <el-table :data="tableAccounts" empty-text="当前分组还没有账号">
+      <el-table :data="accountTableRows" :span-method="accountCellSpan">
         <el-table-column label="平台" min-width="120">
-          <template #default="{ row }">{{ platformLabel(row.platform) }}</template>
+          <template #default="{ row }">
+            <div v-if="row.addAccount" class="add-account-row">
+              <el-select v-if="addingAccount" ref="addAccountSelect" :model-value="inlineLoginPlatform"
+                class="add-account-platform" aria-label="新账号平台" placeholder="选择平台" filterable
+                :disabled="submitting || running || maintenance.checking" @change="loginNewAccount"
+                @keydown.esc="cancelAddAccount">
+                <el-option v-for="item in loginPlatforms" :key="item.key" :label="item.label" :value="item.key" />
+              </el-select>
+              <el-button v-else type="primary" plain :disabled="loading || running || submitting || maintenance.checking || !loginPlatforms.length"
+                @click="addAccount">添加账号</el-button>
+              <small v-if="inlineLoginStatus" class="hint" role="status">{{ inlineLoginStatus }}</small>
+            </div>
+            <template v-else>{{ platformLabel(row.platform) }}</template>
+          </template>
         </el-table-column>
         <el-table-column prop="alias" label="账号" min-width="120" />
         <el-table-column label="分组" min-width="140">
@@ -256,8 +268,14 @@ const groupInput = ref(null)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
 const tableAccounts = computed(() => maintenance.value.accounts.filter(row => tableGroup.value === 'all' || row.group_id === tableGroup.value))
+const accountTableRows = computed(() => [...tableAccounts.value, { addAccount: true }])
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const catalog = ref([])
+const addingAccount = ref(false)
+const addAccountSelect = ref(null)
+const inlineLoginPlatform = ref('')
+const inlineLoginStatus = ref('')
+const loginPlatforms = computed(() => catalog.value.filter(item => item.actions.some(action => action.key === 'login')))
 const sessionUploadOpen = ref(false)
 const sessionUpload = ref({})
 const sessionUploadKey = ref(0)
@@ -555,11 +573,72 @@ async function uploadSession() {
   }
 }
 
-function addAccount() {
-  editingAccount.value = null
-  accountGroup.value = tableGroup.value === 'all' ? selectedGroupId.value ?? 0 : tableGroup.value
-  submitError.value = ''
-  accountDialog.value = true
+function accountCellSpan({ row, columnIndex }) {
+  if (row.addAccount) return columnIndex === 0 ? [1, 6] : [0, 0]
+}
+
+async function addAccount() {
+  addingAccount.value = true
+  maintenanceError.value = ''
+  await nextTick()
+  addAccountSelect.value?.focus()
+}
+
+function cancelAddAccount() {
+  addingAccount.value = false
+  inlineLoginPlatform.value = ''
+  inlineLoginStatus.value = ''
+}
+
+watch(tableGroup, cancelAddAccount)
+
+function newAccountAlias(platform, groupId) {
+  const name = groups.value.find(group => group.id === groupId)?.name || '未分组'
+  const base = (platformLabel(platform) + name).replace(/[\\\/<>:"|?*\x00-\x1f]|\.+$/g, '_')
+  const aliases = new Set(maintenance.value.accounts.filter(row => row.platform === platform).map(row => row.alias))
+  let alias = Array.from(base).slice(0, 80).join('').replace(/\.+$/, '_')
+  for (let index = 2; aliases.has(alias); index++) {
+    const suffix = `_${index}`
+    alias = Array.from(base).slice(0, 80 - suffix.length).join('') + suffix
+  }
+  return alias
+}
+
+async function loginNewAccount(key) {
+  if (submitting.value || running.value || maintenance.value.checking) return
+  const login = loginPlatforms.value.find(item => item.key === key)?.actions.find(action => action.key === 'login')
+  if (!login) return
+  inlineLoginPlatform.value = key
+  inlineLoginStatus.value = ''
+  maintenanceError.value = ''
+  const groupId = tableGroup.value === 'all' ? 0 : tableGroup.value
+  const alias = newAccountAlias(key, groupId)
+  if (login.terminalOnly) {
+    const quotedAlias = "'" + alias.replaceAll("'", "'\\''") + "'"
+    inlineLoginStatus.value = `请在本机终端运行 sau bilibili login --account ${quotedAlias}`
+    return
+  }
+  const data = new FormData()
+  data.append('platform', key)
+  data.append('action', 'login')
+  data.append('account', alias)
+  data.append('account_group', groupId)
+  if (login.fields.some(field => field.kind === 'browser')) data.append('headless', loginBrowserMode(login))
+  submitting.value = true
+  inlineLoginStatus.value = '正在启动登录…'
+  try {
+    const job = await request('/jobs', { method: 'POST', body: data, headers: { 'X-SAU-Web': '1' } })
+    trackJob(job)
+    cancelAddAccount()
+    await nextTick()
+    document.querySelector('#history-heading')?.scrollIntoView({ block: 'nearest' })
+  } catch (error) {
+    inlineLoginPlatform.value = ''
+    inlineLoginStatus.value = ''
+    maintenanceError.value = error.message
+  } finally {
+    submitting.value = false
+  }
 }
 
 function updateSession(row) {
@@ -597,10 +676,14 @@ async function checkAccount(row) {
   }
 }
 
+function loginBrowserMode(action) {
+  return action.webBrowserLogin || action.webQrLogin ? 'headless' : 'headed'
+}
+
 watch(command, next => {
   values.value = Object.fromEntries(next?.fields.map(field => [
     field.key, field.kind === 'browser'
-      ? (operation.value === 'login' ? ((next.webBrowserLogin || next.webQrLogin) ? 'headless' : 'headed') : (field.default === false ? 'headed' : 'headless'))
+      ? (operation.value === 'login' ? loginBrowserMode(next) : (field.default === false ? 'headed' : 'headless'))
       : field.default ?? '',
   ]) || [])
   files.value = {}
@@ -789,6 +872,8 @@ header p, .hint { color: #5d697a; }
 .group-heading h2 { margin-bottom: 0; }
 .group-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .group-actions .hint { margin-top: 0; }
+.add-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.add-account-row .add-account-platform { width: min(240px, 100%); }
 .group-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .group-item { position: relative; max-width: 100%; }
 .group-choice, .group-add, .group-input { min-height: 32px; border: 1px solid #dcdfe6; border-radius: 6px; background: #fff; color: inherit; font: inherit; }

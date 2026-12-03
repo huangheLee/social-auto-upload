@@ -7,17 +7,16 @@
     </el-tabs>
 
     <section class="collection-panel" v-loading="loading">
-      <div class="collection-actions">
-        <el-button type="primary" :disabled="unavailable || addingRow" @click="addRow">添加合集</el-button>
-        <el-button :disabled="unavailable || addingColumn || !availablePlatforms.length" @click="addColumn">关联平台</el-button>
-      </div>
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-      <el-table :data="tableRows" row-key="id" empty-text="暂无本地合集">
+      <el-table :data="tableRows" row-key="id" :span-method="collectionCellSpan">
         <el-table-column label="本地合集" min-width="160">
           <template #default="{ row }">
-            <el-input v-if="row.id === 'new'" ref="newRowInput" v-model="newRow.name" maxlength="80"
-              aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
-              @keydown.enter="submitRow" @keydown.esc="cancelRow" />
+            <div v-if="row.id === 'new'" class="add-collection-row">
+              <el-input v-if="addingRow" ref="newRowInput" v-model="newRow.name" maxlength="80"
+                aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
+                @keydown.enter="submitRow" @keydown.esc="cancelRow" />
+              <el-button v-else type="primary" plain :disabled="unavailable" @click="addRow">添加合集</el-button>
+            </div>
             <span v-else>{{ row.name }}</span>
           </template>
         </el-table-column>
@@ -42,26 +41,20 @@
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column v-if="addingColumn" key="new-platform" :min-width="220">
+        <el-table-column v-if="showAddColumn" key="new-platform" :width="addingColumn ? 210 : 116">
           <template #header>
-            <div class="platform-heading">
-              <el-select ref="newColumnSelect" :model-value="newColumn.platform" filterable
-                aria-label="新平台列" placeholder="选择平台" :disabled="saving"
-                @change="saveColumn" @keydown.esc="cancelColumn">
-                <el-option v-for="platform in availablePlatforms" :key="platform.key"
-                  :label="platform.label" :value="platform.key" />
-              </el-select>
-              <el-button link :disabled="saving" @click="cancelColumn">取消</el-button>
-            </div>
+            <el-select v-if="addingColumn" ref="newColumnSelect" filterable
+              aria-label="新平台列" placeholder="选择平台" :disabled="saving"
+              @change="saveColumn" @keydown.esc="cancelColumn">
+              <el-option v-for="platform in availablePlatforms" :key="platform.key"
+                :label="platform.label" :value="platform.key" />
+            </el-select>
+            <el-button v-else plain size="small" :disabled="unavailable" @click="addColumn">关联平台</el-button>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="122">
           <template #default="{ row }">
-            <template v-if="row.id === 'new'">
-              <el-button link type="primary" :disabled="saving" @click="submitRow">保存</el-button>
-              <el-button link :disabled="saving" @click="cancelRow">取消</el-button>
-            </template>
-            <template v-else>
+            <template v-if="row.id !== 'new'">
               <el-button link type="primary" :disabled="unavailable" @click="editName(row)">改名</el-button>
               <el-button link type="danger" :disabled="unavailable" @click="remove(row)">删除</el-button>
             </template>
@@ -136,8 +129,7 @@ const unavailable = computed(() => loading.value || saving.value || !!loadError.
 const visibleCollections = computed(() => collections.value.filter(row => row.kind === kind.value))
 const addingRow = computed(() => newRow.value?.kind === kind.value)
 const addingColumn = computed(() => newColumn.value?.kind === kind.value)
-const tableRows = computed(() => addingRow.value
-  ? [...visibleCollections.value, newRow.value] : visibleCollections.value)
+const tableRows = computed(() => [...visibleCollections.value, { id: 'new' }])
 const visibleOptions = computed(() => platformOptions.value.filter(row => row.kind === kind.value))
 const eligiblePlatforms = computed(() => catalog.value.filter(platform => platform.actions.some(action =>
   kind.value === 'video'
@@ -149,6 +141,11 @@ const columns = computed(() => [...new Set([
   ...visibleCollections.value.flatMap(row => Object.keys(row.mappings)),
 ])])
 const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !columns.value.includes(platform.key)))
+const showAddColumn = computed(() => addingColumn.value || availablePlatforms.value.length)
+
+function collectionCellSpan({ row, columnIndex }) {
+  if (row.id === 'new') return columnIndex === 0 ? [1, columns.value.length + (showAddColumn.value ? 3 : 2)] : [0, 0]
+}
 
 function platformLabel(key) {
   return catalog.value.find(platform => platform.key === key)?.label || key
@@ -207,7 +204,7 @@ async function submitRow(event) {
 }
 
 async function addColumn() {
-  newColumn.value = { kind: kind.value, platform: '' }
+  newColumn.value = { kind: kind.value }
   await nextTick()
   newColumnSelect.value?.focus()
 }
@@ -337,7 +334,8 @@ onMounted(async () => {
 .collection-workspace { max-width: 1540px; margin: 0 auto; color: #182433; }
 h1 { margin: 0 0 12px; font-size: clamp(28px, 3vw, 42px); }
 .collection-panel { padding: 16px; border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
-.collection-actions, .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; margin-bottom: 12px; }
+.add-collection-row .el-input { width: min(240px, 100%); }
+.dialog-actions { display: flex; justify-content: flex-end; }
 .platform-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .empty-options { padding: 10px; text-align: center; }
 .dialog-actions { margin: 16px 0 0; }
