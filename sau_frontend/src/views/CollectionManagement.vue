@@ -45,7 +45,7 @@
             </div>
           </template>
           <template #default="{ row }">
-            <el-select v-if="row.id !== 'new'" :model-value="row.mappings[platform]" filterable clearable
+            <el-select automatic-dropdown v-if="row.id !== 'new'" :model-value="row.mappings[platform]" filterable clearable
               :aria-label="`${row.name}的${platformLabel(platform)}合集`"
               :disabled="unavailable" :placeholder="knownNames(platform).length ? '选择合集' : '请先维护选项'"
               @change="linkCollection(row, platform, $event)">
@@ -77,7 +77,7 @@
       width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
       <el-form label-position="top" :disabled="saving" @submit.prevent="savePlatform">
         <el-form-item label="平台">
-          <el-select v-model="platformDraft.platform" disabled>
+          <el-select automatic-dropdown v-model="platformDraft.platform" disabled>
             <el-option v-for="platform in eligiblePlatforms"
               :key="platform.key" :label="platform.label" :value="platform.key" />
           </el-select>

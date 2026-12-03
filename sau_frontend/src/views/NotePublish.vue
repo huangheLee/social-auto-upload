@@ -32,14 +32,14 @@
         <section class="surface scope" aria-label="发布范围">
           <div class="scope-field">
             <label for="note-platforms">平台</label>
-            <el-select id="note-platforms" v-model="platforms" multiple filterable clearable placeholder="选择发布平台"
+            <el-select automatic-dropdown id="note-platforms" v-model="platforms" multiple filterable clearable placeholder="选择发布平台"
               :disabled="!catalog.length">
               <el-option v-for="item in catalog" :key="item.key" :label="item.label" :value="item.key" />
             </el-select>
           </div>
           <div class="scope-field">
             <label for="note-groups">分组</label>
-            <el-select id="note-groups" v-model="groupIds" multiple filterable clearable placeholder="选择账号分组"
+            <el-select automatic-dropdown id="note-groups" v-model="groupIds" multiple filterable clearable placeholder="选择账号分组"
               :disabled="!groups.length">
               <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
             </el-select>
@@ -87,7 +87,7 @@
                 {{ fieldLabels[field.key] || field.flag }}
                 <span v-if="field.required" class="required">必填</span>
                 <el-checkbox v-if="field.kind === 'checkbox'" v-model="settings[item.key][field.key]" />
-                <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'"
+                <el-select automatic-dropdown v-else-if="field.kind === 'select' || field.kind === 'browser'"
                   v-model="settings[item.key][field.key]" :aria-label="fieldLabels[field.key] || field.flag" :clearable="!field.required">
                   <template v-if="field.kind === 'browser'">
                     <el-option label="无头浏览器" value="headless" /><el-option label="显示浏览器" value="headed" />

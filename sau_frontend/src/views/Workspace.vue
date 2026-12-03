@@ -45,7 +45,7 @@
         <el-table-column label="平台" min-width="120">
           <template #default="{ row }">
             <div v-if="row.addAccount" class="add-account-row">
-              <el-select v-if="addingAccount" ref="addAccountSelect" :model-value="inlineLoginPlatform"
+              <el-select automatic-dropdown v-if="addingAccount" ref="addAccountSelect" :model-value="inlineLoginPlatform"
                 class="add-account-platform" aria-label="新账号平台" placeholder="选择平台" filterable
                 :disabled="submitting || running || maintenance.checking" @change="loginNewAccount"
                 @keydown.esc="cancelAddAccount">
@@ -68,7 +68,7 @@
         </el-table-column>
         <el-table-column label="分组" min-width="140">
           <template #default="{ row }">
-            <el-select :model-value="row.group_id" aria-label="调整账号分组" :disabled="!!row.loginState" @change="moveAccount(row, $event)">
+            <el-select automatic-dropdown :model-value="row.group_id" aria-label="调整账号分组" :disabled="!!row.loginState" @change="moveAccount(row, $event)">
               <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
             </el-select>
           </template>
@@ -92,12 +92,12 @@
         width="min(510px, 94vw)" :close-on-click-modal="!uploadingSession" append-to-body>
         <el-form label-position="top" @submit.prevent="uploadSession">
           <el-form-item label="平台">
-            <el-select v-model="sessionUpload.platform" :disabled="sessionUpload.replace" aria-label="会话平台">
+            <el-select automatic-dropdown v-model="sessionUpload.platform" :disabled="sessionUpload.replace" aria-label="会话平台">
               <el-option v-for="item in sessionPlatforms" :key="item.key" :label="item.label" :value="item.key" />
             </el-select>
           </el-form-item>
           <el-form-item label="分组">
-            <el-select v-model="sessionUpload.group_id" :disabled="sessionUpload.replace" aria-label="会话分组">
+            <el-select automatic-dropdown v-model="sessionUpload.group_id" :disabled="sessionUpload.replace" aria-label="会话分组">
               <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
             </el-select>
           </el-form-item>
@@ -130,12 +130,12 @@
         <el-form v-if="operations.length" label-position="top" @submit.prevent="submit">
           <div class="selectors">
             <el-form-item label="平台">
-              <el-select v-model="platform" filterable aria-label="平台" :disabled="!!editingAccount || submitting">
+              <el-select automatic-dropdown v-model="platform" filterable aria-label="平台" :disabled="!!editingAccount || submitting">
                 <el-option v-for="item in eligiblePlatforms" :key="item.key" :value="item.key" :label="item.label" />
               </el-select>
             </el-form-item>
             <el-form-item v-if="mode === 'accounts'" label="分组">
-              <el-select v-model="accountGroup" filterable allow-create default-first-option
+              <el-select automatic-dropdown v-model="accountGroup" filterable allow-create default-first-option
                 aria-label="账号分组" placeholder="选择分组或输入新分组名" :disabled="!!editingAccount || submitting">
                 <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
               </el-select>
@@ -156,13 +156,13 @@
             <template v-for="field in visibleFields" :key="field.key">
               <el-form-item :label="fieldLabel(field)" :required="field.required && (field.key !== 'account' || mode !== 'accounts')" :for="'field-' + field.key">
                 <template v-if="field.key === 'account'">
-                  <el-select v-if="mode === 'note'" v-model="accountGroup" id="field-account" aria-label="账号分组">
+                  <el-select automatic-dropdown v-if="mode === 'note'" v-model="accountGroup" id="field-account" aria-label="账号分组">
                     <el-option v-for="group in formGroups" :key="group.id" :value="group.id" :label="group.name" />
                   </el-select>
                   <output v-else id="field-account">{{ accountAlias }}</output>
                   <p v-if="mode === 'note' && accounts.length" class="hint">发布至 {{ accounts.length }} 个账号</p>
                   <div v-if="oldAccounts.length && !editingAccount" class="legacy-controls">
-                    <el-select v-model="legacyAccount" placeholder="选择旧版账号" aria-label="旧版账号" clearable>
+                    <el-select automatic-dropdown v-model="legacyAccount" placeholder="选择旧版账号" aria-label="旧版账号" clearable>
                       <el-option v-for="item in oldAccounts" :key="item.id" :label="item.name" :value="item.id" />
                     </el-select>
                     <el-button native-type="button" :disabled="!legacyAccount || !accountAlias || running" :loading="importing"
@@ -171,7 +171,7 @@
                 </template>
                 <el-checkbox v-else-if="field.kind === 'checkbox'" v-model="values[field.key]"
                   :id="'field-' + field.key">{{ fieldLabel(field) }}</el-checkbox>
-                <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'"
+                <el-select automatic-dropdown v-else-if="field.kind === 'select' || field.kind === 'browser'"
                   v-model="values[field.key]" :id="'field-' + field.key" :clearable="!field.required">
                   <template v-if="field.kind === 'browser'">
                     <el-option label="显示浏览器窗口" value="headed" />
@@ -180,7 +180,7 @@
                   <el-option v-for="choice in field.choices" :key="choice" :label="String(choice)" :value="choice" />
                 </el-select>
                 <template v-else-if="field.key === 'file' && oldMaterials.length">
-                  <el-select v-model="legacyMaterial" placeholder="选择旧版素材，或在下方上传" filterable clearable>
+                  <el-select automatic-dropdown v-model="legacyMaterial" placeholder="选择旧版素材，或在下方上传" filterable clearable>
                     <el-option v-for="item in oldMaterials" :key="item.id" :label="item.name" :value="item.id" />
                   </el-select>
                   <input v-if="!legacyMaterial" type="file" id="field-file" :accept="fileAccept('file')" required

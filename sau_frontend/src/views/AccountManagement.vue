@@ -369,7 +369,7 @@
     >
       <el-form :model="accountForm" label-width="80px" :rules="rules" ref="accountFormRef">
         <el-form-item label="平台" prop="platform">
-          <el-select 
+          <el-select automatic-dropdown
             v-model="accountForm.platform" 
             placeholder="请选择平台" 
             style="width: 100%"

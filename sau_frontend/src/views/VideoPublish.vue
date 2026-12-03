@@ -1,11 +1,7 @@
 <template>
   <main class="video-workspace" :class="{ 'portrait-preview': previewOrientation === 'portrait' }">
     <header class="page-heading">
-      <div>
-        <h1>发布视频</h1>
-        <p>选择账号分组后，可一次提交多条视频，按顺序发布。</p>
-      </div>
-      <router-link class="account-link" to="/accounts">管理账号分组 <el-icon><ArrowRight /></el-icon></router-link>
+      <h1>发布视频</h1>
     </header>
 
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
@@ -14,8 +10,14 @@
         <div class="publish-column">
           <section class="surface publish-accounts" aria-labelledby="video-accounts-heading">
             <div class="section-heading">
-              <h2 id="video-accounts-heading">发布账号</h2>
-              <span v-if="targets.length" class="account-count">{{ targets.length }} 个账号</span>
+              <div class="publish-account-heading">
+                <h2 id="video-accounts-heading">发布账号</h2>
+                <span v-if="targets.length" class="account-count">{{ targets.length }} 个账号</span>
+              </div>
+              <el-button class="batch-submit" type="primary" size="large" native-type="submit"
+                :loading="submitting" :disabled="!canSubmit">
+                {{ busy ? '加入队列' : '批量发布' }}
+              </el-button>
             </div>
             <div v-if="targets.length" class="target-groups">
               <div v-for="group in targetGroups" :key="group.id" class="target-group">
@@ -36,6 +38,11 @@
             <p v-else-if="missingPlatforms.length" class="account-note missing">
               所选分组没有{{ missingPlatforms.map(platformLabel).join('、') }}账号。
             </p>
+            <div v-if="error || progress || busy" class="publish-feedback">
+              <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+              <span v-if="progress" role="status">{{ progress }}</span>
+              <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
+            </div>
           </section>
           <section class="surface video-rows" aria-labelledby="description-heading">
             <div class="section-heading video-list-heading">
@@ -134,14 +141,14 @@
             <div class="target-fields">
               <label class="field" for="video-platforms">
                 <span>发布平台</span>
-                <el-select id="video-platforms" v-model="platforms" multiple filterable clearable
+                <el-select automatic-dropdown id="video-platforms" v-model="platforms" multiple filterable clearable
                   :disabled="!availablePlatforms.length" placeholder="选择一个或多个平台">
                   <el-option v-for="item in availablePlatforms" :key="item.key" :label="item.label" :value="item.key" />
                 </el-select>
               </label>
               <label class="field" for="video-groups">
                 <span>账号分组</span>
-                <el-select id="video-groups" v-model="groupIds" multiple filterable clearable
+                <el-select automatic-dropdown id="video-groups" v-model="groupIds" multiple filterable clearable
                   :disabled="!availableGroups.length" placeholder="选择一个或多个分组">
                   <el-option v-for="group in availableGroups" :key="group.id" :label="group.name" :value="group.id" />
                 </el-select>
@@ -153,7 +160,7 @@
               </label>
               <label class="field" for="video-collection">
                 <span>合集</span>
-                <el-select id="video-collection" v-model="collectionId" filterable clearable
+                <el-select automatic-dropdown id="video-collection" v-model="collectionId" filterable clearable
                   :disabled="submitting" placeholder="选择本地视频合集">
                   <el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" />
                 </el-select>
@@ -171,7 +178,7 @@
                 <label v-for="field in item.fields" :key="field.key" class="field" :for="`${item.key}-${field.key}`">
                   <span>{{ fieldLabels[field.key] || field.flag }} <b v-if="field.required">*</b></span>
                   <el-checkbox v-if="field.kind === 'checkbox'" :id="`${item.key}-${field.key}`" v-model="settings[item.key][field.key]" />
-                  <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'" :id="`${item.key}-${field.key}`"
+                  <el-select automatic-dropdown v-else-if="field.kind === 'select' || field.kind === 'browser'" :id="`${item.key}-${field.key}`"
                     v-model="settings[item.key][field.key]" clearable>
                     <template v-if="field.kind === 'browser'">
                       <el-option label="后台运行" value="headless" />
@@ -192,15 +199,6 @@
         </div>
       </div>
 
-      <div class="publish-bar">
-        <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
-        <span v-if="progress" role="status">{{ progress }}</span>
-        <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
-        <span v-else>{{ targets.length ? `将处理 ${targets.length} 个账号` : '请先选择平台和账号分组' }}</span>
-        <el-button type="primary" size="large" native-type="submit" :loading="submitting" :disabled="submitting || !availablePlatforms.length">
-          {{ busy ? '加入队列' : '批量发布' }}
-        </el-button>
-      </div>
     </form>
 
     <section v-if="history.length" class="surface history" aria-labelledby="video-jobs-heading">
@@ -243,7 +241,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
-import { ArrowRight, UploadFilled } from '@element-plus/icons-vue'
+import { UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -313,6 +311,8 @@ const targetGroups = computed(() => groupIds.value.map(id => ({
   accounts: targets.value.filter(account => account.group_id === id),
 })).filter(group => group.accounts.length))
 const missingPlatforms = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
+const canSubmit = computed(() => !loading.value && !submitting.value && targets.value.length > 0
+  && !missingPlatforms.value.length && rows.value.length > 0 && rows.value.every(hasVideoSource))
 const selectedCollection = computed(() => collections.value.find(item => item.id === collectionId.value))
 const mappedPlatforms = computed(() => platforms.value.filter(key => selectedCollection.value?.mappings[key]))
 const collectionSummary = computed(() => platforms.value.map(key => {
@@ -410,6 +410,10 @@ function previewUrl(value) {
   return /^https?:\/\//i.test(url) ? url : ''
 }
 
+function hasVideoSource(row) {
+  return row.source === 'url' ? Boolean(row.url.trim()) : Boolean(row.file)
+}
+
 function formatDuration(seconds) {
   if (!seconds) return '时长未知'
   const total = Math.floor(seconds)
@@ -493,7 +497,7 @@ async function submit() {
   }
   for (const [index, row] of rows.value.entries()) {
     const prefix = `第 ${index + 1} 行：`
-    if (!row.title.trim() || !(row.source === 'url' ? row.url.trim() : row.file)) {
+    if (!row.title.trim() || !hasVideoSource(row)) {
       error.value = prefix + '请选择视频并填写标题'
       return
     }
@@ -600,9 +604,8 @@ onUnmounted(() => {
 .video-workspace { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
 .video-workspace { --preview-ratio: 16 / 9; --preview-width: 320px; }
 .portrait-preview { --preview-ratio: 9 / 16; --preview-width: 180px; }
-.page-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin: 2px 0 24px; }
+.page-heading { margin: 2px 0 24px; }
 h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 720; letter-spacing: -.045em; margin: 0 0 6px; }
-.page-heading p { color: var(--muted); font-size: 13px; }
 .account-link { color: var(--accent); text-decoration: none; cursor: pointer; font-size: 13px; }
 .account-link { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 .surface { background: white; border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.5vw, 28px); box-shadow: 0 4px 16px #15294208; }
@@ -656,9 +659,10 @@ h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .platform-settings { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 11px; }
 h3 { font-size: 14px; margin: 0 0 10px; }
 .datetime, .setting-file { width: 100%; min-height: 30px; font: inherit; }
-.publish-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; margin: 18px 0 22px; color: var(--muted); font-size: 13px; }
-.publish-bar :deep(.el-alert) { flex-basis: 100%; }
-.publish-bar :deep(.el-button--primary) { --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
+.publish-account-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.batch-submit { margin-inline-start: auto; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
+.publish-feedback { display: grid; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; }
+.history { margin-top: 18px; }
 .history-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .history-item { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .history-item button { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; text-align: left; min-width: 0; }
@@ -671,7 +675,6 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .batch-results { font-size: 13px; }
 .job-log { margin-bottom: 0; max-height: 340px; overflow: auto; padding: 14px; border-radius: 8px; background: #182433; color: #f2f7fa; white-space: pre-wrap; }
 @media (max-width: 535px) {
-  .page-heading { align-items: start; flex-direction: column; gap: 8px; }
   .target-group { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
