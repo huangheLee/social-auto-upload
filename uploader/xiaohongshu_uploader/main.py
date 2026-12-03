@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -29,6 +30,19 @@ XHS_LOGIN_BOX_SELECTOR = "div[class*='login-box']"
 XHS_LOGIN_SWITCH_SELECTOR = "img.css-wemwzq"
 XIAOHONGSHU_PUBLISH_STRATEGY_IMMEDIATE = "immediate"
 XIAOHONGSHU_PUBLISH_STRATEGY_SCHEDULED = "scheduled"
+
+
+class XiaohongshuLoginNetworkRestriction(RuntimeError):
+    pass
+
+
+async def _check_xhs_login_network(page: Page):
+    restriction = page.get_by_text(re.compile(r"IP\s+at\s+risk|^\s*300012\s*$", re.IGNORECASE))
+    if await restriction.filter(visible=True).count():
+        raise XiaohongshuLoginNetworkRestriction(
+            "小红书安全限制（300012）：平台提示当前浏览器的网络存在风险。"
+            "请按小红书页面提示检查网络后重试。"
+        )
 
 
 def _build_xhs_creator_url(path: str) -> str:
@@ -264,11 +278,17 @@ async def xiaohongshu_cookie_gen(
             page = await context.new_page()
             start_login_view(page, "xiaohongshu")
             await page.goto(_build_xhs_creator_url("/login"), wait_until="domcontentloaded", timeout=45000)
-            qrcode_info = await _save_xhs_qrcode(page, account_file, qrcode_callback=qrcode_callback)
+            await _check_xhs_login_network(page)
+            try:
+                qrcode_info = await _save_xhs_qrcode(page, account_file, qrcode_callback=qrcode_callback)
+            except Exception:
+                await _check_xhs_login_network(page)
+                raise
             qrcode_path = Path(qrcode_info["image_path"])
             xiaohongshu_logger.info(_msg("🧍", "请扫码，正在等待登录完成"))
 
             for _ in range(max_checks):
+                await _check_xhs_login_network(page)
                 if await _is_xhs_login_completed(page):
                     await asyncio.sleep(2)
                     await context.storage_state(path=account_file)
@@ -296,6 +316,8 @@ async def xiaohongshu_cookie_gen(
                 qrcode_info,
                 page.url,
             )
+        except XiaohongshuLoginNetworkRestriction as exc:
+            result = _build_login_result(False, "network_restricted", str(exc), account_file, qrcode_info, page.url)
         except Exception as exc:
             result = _build_login_result(False, "failed", str(exc), account_file, current_url=page.url if "page" in locals() else "")
         finally:

@@ -2,8 +2,9 @@ import asyncio
 import os
 import tempfile
 import unittest
+from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import uploader.xiaohongshu_uploader.main as xhs_main
 
@@ -90,6 +91,28 @@ class RecordingPage:
 
 
 class XiaohongshuUploaderTests(unittest.TestCase):
+    def test_login_reports_network_restriction_shown_while_waiting_for_qrcode(self):
+        page = Mock(url=xhs_main._build_xhs_creator_url("/login"), goto=AsyncMock())
+        page.get_by_text.return_value.filter.return_value.count = AsyncMock(side_effect=[0, 1])
+        context = Mock(new_page=AsyncMock(return_value=page), close=AsyncMock())
+        browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
+
+        @asynccontextmanager
+        async def playwright():
+            yield Mock(chromium=Mock(launch=AsyncMock(return_value=browser)))
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            xhs_main, "async_playwright", playwright,
+        ), patch.object(xhs_main, "set_init_script", AsyncMock(return_value=context)), patch.object(
+            xhs_main, "_save_xhs_qrcode", AsyncMock(side_effect=TimeoutError("二维码等待超时")),
+        ):
+            result = asyncio.run(xhs_main.xiaohongshu_cookie_gen(Path(directory) / "account.json"))
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["status"], "network_restricted")
+        self.assertIn("300012", result["message"])
+        browser.close.assert_awaited_once()
+
     def test_creator_urls_keep_xiaohongshu_domain_by_default(self):
         with patch.dict(os.environ, {"SAU_XHS_CREATOR_BASE_URL": ""}):
             self.assertEqual(
