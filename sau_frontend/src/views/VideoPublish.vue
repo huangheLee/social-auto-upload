@@ -1,5 +1,5 @@
 <template>
-  <main class="video-workspace">
+  <main class="video-workspace" :class="{ 'portrait-preview': previewOrientation === 'portrait' }">
     <header class="page-heading">
       <div>
         <h1>发布视频</h1>
@@ -38,9 +38,15 @@
             </p>
           </section>
           <section class="surface video-rows" aria-labelledby="description-heading">
-            <div class="section-heading">
+            <div class="section-heading video-list-heading">
               <h2 id="description-heading">视频列表</h2>
-              <el-button type="primary" plain :disabled="submitting || rows.length >= 12" @click="addRow">添加视频</el-button>
+              <div class="video-list-actions">
+                <el-radio-group v-model="previewOrientation" aria-label="预览方向">
+                  <el-radio-button value="landscape">横屏</el-radio-button>
+                  <el-radio-button value="portrait">竖屏</el-radio-button>
+                </el-radio-group>
+                <el-button type="primary" plain :disabled="submitting || rows.length >= 12" @click="addRow">添加视频</el-button>
+              </div>
             </div>
             <fieldset v-for="(row, index) in rows" :key="row.id" class="video-row" :disabled="submitting">
               <legend>视频 {{ index + 1 }}</legend>
@@ -70,6 +76,8 @@
                   <video v-if="row.source === 'upload' && row.preview && !row.previewError" class="row-preview"
                     :src="row.preview" controls preload="metadata" @loadedmetadata="readRowDuration(row, $event)"
                     @error="row.previewError = true" />
+                  <video v-else-if="row.source === 'url' && previewUrl(row.url)" class="row-preview"
+                    :src="previewUrl(row.url)" controls preload="none" />
                 </div>
                 <div class="field row-media">
                   <div class="media-heading">
@@ -83,7 +91,9 @@
                     type="file" accept="image/*" @change="selectRowCover(row, $event.target.files[0])" />
                   <el-input v-if="row.coverSource === 'url'" :id="`video-cover-${row.id}-url`" v-model="row.coverUrl"
                     class="media-url" placeholder="粘贴封面图片直链" />
-                  <template v-else-if="row.cover">
+                  <img v-if="row.coverSource === 'url' && previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
+                    alt="封面预览" class="row-preview" loading="lazy" />
+                  <template v-else-if="row.coverSource === 'upload' && row.cover">
                     <img :src="row.coverPreview" alt="封面预览" class="row-preview" />
                     <el-button size="small" text @click="clearRowCover(row)">移除封面</el-button>
                   </template>
@@ -215,6 +225,7 @@ const platforms = ref([])
 const groupIds = ref([])
 const declaration = ref('')
 const collection = ref('')
+const previewOrientation = ref('landscape')
 let nextRowId = 0
 function newRow() {
   return { id: nextRowId++, source: 'upload', url: '', title: '', description: '', file: null, cover: null,
@@ -342,6 +353,11 @@ function selectRowCover(row, file) {
 function readRowDuration(row, event) {
   const seconds = event.target.duration
   row.duration = Number.isFinite(seconds) && seconds > 0 ? seconds : null
+}
+
+function previewUrl(value) {
+  const url = value.trim()
+  return /^https?:\/\//i.test(url) ? url : ''
 }
 
 function formatDuration(seconds) {
@@ -521,6 +537,8 @@ onUnmounted(() => {
 
 <style scoped>
 .video-workspace { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
+.video-workspace { --preview-ratio: 16 / 9; --preview-width: 320px; }
+.portrait-preview { --preview-ratio: 9 / 16; --preview-width: 180px; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin: 2px 0 24px; }
 h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 720; letter-spacing: -.045em; margin: 0 0 6px; }
 .page-heading p { color: var(--muted); font-size: 13px; }
@@ -541,7 +559,7 @@ h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 720; letter-spacing: -.045e
 .media-file { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--muted); font: inherit; font-size: 13px; }
 .media-file::file-selector-button { height: 26px; margin-right: 6px; padding: 0 8px; border: 0; border-radius: 4px; background: #edf4f4; color: var(--accent); cursor: pointer; }
 .media-url :deep(.el-input__wrapper) { min-height: 40px; box-sizing: border-box; }
-.row-preview { display: block; width: 100%; height: clamp(100px, 12vw, 160px); border-radius: 6px; background: #eaf0f2; object-fit: contain; }
+.row-preview { display: block; width: min(100%, var(--preview-width)); aspect-ratio: var(--preview-ratio); justify-self: center; border-radius: 6px; background: #eaf0f2; object-fit: contain; }
 .row-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 @media (max-width: 520px) { .row-fields { grid-template-columns: minmax(0, 1fr); } }
 .targeting { background: #f2f8f8; }
@@ -560,6 +578,8 @@ h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 720; letter-spacing: -.045e
 .target-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .missing, b { color: #a03d35; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+.video-list-heading, .video-list-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.video-list-actions { margin-inline-start: auto; justify-content: flex-end; }
 h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .field { display: grid; gap: 7px; min-width: 0; }
 .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -576,7 +596,7 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .history-item button { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; text-align: left; min-width: 0; }
 .history-item small { color: var(--muted); }
 .task-media { display: flex; flex-wrap: wrap; align-items: start; gap: 14px; margin-top: 14px; }
-.task-media video { display: block; width: min(260px, 100%); aspect-ratio: 16 / 9; object-fit: contain; border-radius: 8px; background: #182433; }
+.task-media video { display: block; width: min(100%, 260px, var(--preview-width)); aspect-ratio: var(--preview-ratio); object-fit: contain; border-radius: 8px; background: #182433; }
 .task-media p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .history-list button { padding: 7px 10px; background: white; border: 1px solid var(--line); border-radius: 8px; color: inherit; cursor: pointer; }
 .history-list button[aria-pressed=true] { background: #edf7f7; border-color: var(--accent); }
