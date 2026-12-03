@@ -395,7 +395,7 @@ class WebWorkspaceTests(unittest.TestCase):
                 config = {
                     "platforms": [platform for platform, _ in targets], "groups": [0], "targets": targets,
                     "collection_id": selected_id, "shared": {"collection": "旧参数"},
-                    "rows": [{"title": "第一条"}, {"title": "第二条"}],
+                    "rows": [{"title": "第一条", "author": " 作者甲 "}, {"title": "第二条"}],
                 }
                 return self.client.post("/web/video-batches", headers=self.headers, data={
                     "config": json.dumps(config), "confirmed": "1",
@@ -408,6 +408,11 @@ class WebWorkspaceTests(unittest.TestCase):
                     self.assertEqual(submit(note_id).status_code, 400)
                     response = submit(collection_id)
                     self.assertEqual(response.status_code, 202, response.get_json())
+                    submitted = response.get_json()
+                    self.assertEqual(submitted[0]["author"], "作者甲")
+                    self.assertNotIn("author", submitted[1])
+                    detail = self.client.get("/web/jobs/" + submitted[0]["id"]).get_json()
+                    self.assertEqual(detail["author"], "作者甲")
                     for job in jobs.values():
                         commands = {platform: argv for platform, _, argv in job["commands"]}
                         self.assertIn("--collection=抖音更新", commands["douyin"])

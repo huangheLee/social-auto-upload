@@ -905,6 +905,8 @@ def snapshot(job_id, job, include_log=True):
         response["duration"] = job["duration"]
         response["video_name"] = job["video_path"].name
         response["has_video"] = job["state"] in {"queued", "running"}
+        if job.get("author"):
+            response["author"] = job["author"]
     if include_log:
         response["log"] = "".join(job["log"])
         qr_path = login_qrcode_path(job)
@@ -1330,7 +1332,7 @@ def submit_video_batch():
         rows = config.get("rows")
         if rows is not None and (
             not isinstance(rows, list) or not 1 <= len(rows) <= JOB_HISTORY_LIMIT
-            or any(not isinstance(row, dict) or set(row) - {"title", "desc", "video_url", "cover_url", "duration"} for row in rows)
+            or any(not isinstance(row, dict) or set(row) - {"title", "author", "desc", "video_url", "cover_url", "duration"} for row in rows)
         ):
             raise ValueError(f"请提交 1–{JOB_HISTORY_LIMIT} 条视频")
         shared = config.get("shared", {})
@@ -1340,6 +1342,9 @@ def submit_video_batch():
         parser, commands = command_catalog()
         for index, row in enumerate(rows if rows is not None else [{}]):
             row_number = index + 1 if rows is not None else None
+            author = row.get("author", "")
+            if not isinstance(author, str):
+                raise ValueError("作者须为文本")
             video_config = {
                 **config,
                 "shared": {**shared, **{key: row[key] for key in ("title", "desc") if key in row}},
@@ -1357,7 +1362,8 @@ def submit_video_batch():
             temp.link_other_groups()
             prepared.append({
                 "platform": "batch", "action": "upload-video", "state": "queued", "code": None,
-                "title": video_config["shared"]["title"], "duration": duration, "video_path": video_path,
+                "title": video_config["shared"]["title"], "author": author.strip(),
+                "duration": duration, "video_path": video_path,
                 "commands": selected,
                 "targets": [{"platform": platform, "alias": alias, "state": "queued"}
                             for platform, alias, _ in selected],

@@ -51,11 +51,17 @@
             <fieldset v-for="(row, index) in rows" :key="row.id" class="video-row" :disabled="submitting">
               <legend>视频 {{ index + 1 }}</legend>
               <div class="row-fields">
-                <label class="field row-copy" :for="`video-title-${row.id}`">
-                  <span>标题 <b>*</b></span>
-                  <el-input :id="`video-title-${row.id}`" v-model="row.title" placeholder="填写作品标题" />
-                </label>
-                <label class="field row-copy" :for="`video-description-${row.id}`">
+                <div class="row-copy">
+                  <label class="field" :for="`video-title-${row.id}`">
+                    <span>标题 <b>*</b></span>
+                    <el-input :id="`video-title-${row.id}`" v-model="row.title" placeholder="填写作品标题" />
+                  </label>
+                  <label class="field" :for="`video-author-${row.id}`">
+                    <span>作者</span>
+                    <el-input :id="`video-author-${row.id}`" v-model="row.author" placeholder="填写作者（选填）" />
+                  </label>
+                </div>
+                <label class="field row-description" :for="`video-description-${row.id}`">
                   <span>介绍 <b v-if="platforms.includes('bilibili')">*</b></span>
                   <el-input :id="`video-description-${row.id}`" v-model="row.description" type="textarea" :rows="3"
                     placeholder="填写视频介绍" />
@@ -201,6 +207,7 @@
           :aria-label="`${selected.title}的视频预览`" />
         <div>
           <h3>{{ selected.title }}</h3>
+          <p v-if="selected.author">作者 · {{ selected.author }}</p>
           <p>{{ selected.video_name }} · {{ formatDuration(selected.duration) }}</p>
         </div>
       </div>
@@ -236,7 +243,7 @@ const collectionError = ref('')
 const previewOrientation = ref('landscape')
 let nextRowId = 0
 function newRow() {
-  return { id: nextRowId++, source: 'upload', url: '', title: '', description: '', file: null, cover: null,
+  return { id: nextRowId++, source: 'upload', url: '', title: '', author: '', description: '', file: null, cover: null,
     preview: '', coverSource: 'upload', coverUrl: '', coverPreview: '', previewError: false, duration: null }
 }
 const rows = ref([newRow()])
@@ -492,7 +499,7 @@ async function submit() {
     collection_id: collectionId.value || null,
     shared: { declaration: declaration.value.trim() },
     rows: rows.value.map(row => ({
-      title: row.title.trim(), desc: row.description,
+      title: row.title.trim(), author: row.author.trim(), desc: row.description,
       video_url: row.source === 'url' ? row.url.trim() : '',
       cover_url: row.coverSource === 'url' ? row.coverUrl.trim() : '',
       duration: row.source === 'upload' ? row.duration : null,
@@ -577,9 +584,10 @@ h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 720; letter-spacing: -.045e
 .video-row { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
 .video-row legend { padding: 0 6px; font-size: 13px; font-weight: 650; }
 .row-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
-.row-copy { align-content: start; }
-.row-copy :deep(.el-input__wrapper), .row-copy :deep(.el-textarea__inner) { min-height: 42px; box-sizing: border-box; }
-.row-copy :deep(.el-textarea__inner) { padding-block: 10px; resize: vertical; }
+.row-copy { display: grid; gap: 7px; align-content: start; min-width: 0; }
+.row-copy :deep(.el-input__wrapper) { min-height: 42px; box-sizing: border-box; }
+.row-description { grid-template-rows: auto 1fr; }
+.row-description :deep(.el-textarea__inner) { height: 100%; box-sizing: border-box; padding-block: 10px; resize: none; }
 .row-media { align-content: start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafb; }
 .media-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; min-height: 28px; font-size: 13px; font-weight: 650; }
 .media-file { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--muted); font: inherit; font-size: 13px; }
