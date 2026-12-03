@@ -48,11 +48,21 @@
                   <el-radio-button value="landscape">横屏</el-radio-button>
                   <el-radio-button value="portrait">竖屏</el-radio-button>
                 </el-radio-group>
-                <el-button type="primary" plain :disabled="submitting || rows.length >= 12" @click="addRow">添加视频</el-button>
+                <span v-if="selectedRows.size" class="selected-video-count" role="status">已选 {{ selectedRows.size }} 条</span>
               </div>
             </div>
-            <fieldset v-for="(row, index) in rows" :key="row.id" class="video-row" :disabled="submitting">
-              <legend>视频 {{ index + 1 }}</legend>
+            <fieldset v-for="(row, index) in rows" :key="row.id" class="video-row"
+              :class="{ 'video-row-selected': selectedRows.has(row.id) }" :disabled="submitting">
+              <legend class="video-row-heading">
+                <template v-if="rows.length > 1">
+                  <input class="video-row-checkbox" type="checkbox" :checked="selectedRows.has(row.id)"
+                    :aria-label="`选中视频 ${index + 1}`" @change="selectRow(row.id, $event.target.checked)" />
+                  <OrderHandle v-if="!submitting" :data-order-key="row.id" :label="`拖动排序视频 ${index + 1}`"
+                    @dragstart="videoOrder.start($event, row.id, 'video')" @dragend="videoOrder.end"
+                    @keydown="reorderWithKeyboard($event, row.id)" />
+                </template>
+                <span>视频 {{ index + 1 }}</span>
+              </legend>
               <div class="row-fields">
                 <div class="row-copy">
                   <label class="field" :for="`video-title-${row.id}`">
@@ -128,6 +138,10 @@
                 <el-button text type="danger" @click="removeRow(index)">移除视频</el-button>
               </div>
             </fieldset>
+            <el-button class="add-video" type="primary" plain :disabled="submitting || rows.length >= 12"
+              aria-label="添加视频" title="添加视频" @click="addRow">
+              <el-icon><Plus /></el-icon>
+            </el-button>
           </section>
         </div>
 
@@ -237,9 +251,11 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
-import { UploadFilled } from '@element-plus/icons-vue'
+import { Plus, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { globalGroupId, usePageGroupIds } from '../stores/globalGroup'
+import OrderHandle from '../components/OrderHandle.vue'
+import { useDragOrder } from '../utils/listOrder'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const options = ref([])
@@ -257,6 +273,8 @@ function newRow() {
     preview: '', coverSource: 'upload', coverUrl: '', coverPreview: '', previewError: false, duration: null }
 }
 const rows = ref([newRow()])
+const selectedRows = ref(new Set())
+const videoOrder = useDragOrder(rows, row => row.id, reorderRows, movingRowIds)
 const settings = reactive({})
 const extraFiles = reactive({})
 const jobs = ref([])
@@ -344,6 +362,36 @@ function addRow() {
   rows.value.push(newRow())
 }
 
+function selectRow(id, selected) {
+  if (selected) selectedRows.value.add(id)
+  else selectedRows.value.delete(id)
+}
+
+function movingRowIds(id) {
+  return selectedRows.value.has(id) ? selectedRows.value : [id]
+}
+
+function reorderRows(id, destination, after, moving = new Set(movingRowIds(id))) {
+  if (submitting.value || moving.has(destination)) return
+  const remaining = rows.value.filter(row => !moving.has(row.id))
+  const index = remaining.findIndex(row => row.id === destination)
+  if (index < 0) return
+  remaining.splice(index + Number(after), 0, ...rows.value.filter(row => moving.has(row.id)))
+  rows.value = remaining
+}
+
+function reorderWithKeyboard(event, id) {
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+  event.preventDefault()
+  const forward = event.key === 'ArrowDown'
+  const direction = forward ? 1 : -1
+  const moving = new Set(movingRowIds(id))
+  let index = rows.value.findIndex(row => row.id === id) + direction
+  while (rows.value[index] && moving.has(rows.value[index].id)) index += direction
+  const destination = rows.value[index]
+  if (destination) reorderRows(id, destination.id, forward, moving)
+}
+
 function releaseRow(row) {
   if (row.preview) URL.revokeObjectURL(row.preview)
   if (row.coverPreview) URL.revokeObjectURL(row.coverPreview)
@@ -351,6 +399,8 @@ function releaseRow(row) {
 
 function removeRow(index) {
   const [row] = rows.value.splice(index, 1)
+  selectedRows.value.delete(row.id)
+  if (rows.value.length === 1) selectedRows.value.clear()
   releaseRow(row)
 }
 
@@ -603,6 +653,12 @@ onUnmounted(() => {
 .publish-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); gap: 16px; align-items: start; }
 .publish-column { display: grid; gap: 16px; min-width: 0; }
 @media (max-width: 900px) { .publish-layout { grid-template-columns: minmax(0, 1fr); } }
+.selected-video-count { color: var(--accent); font-size: 13px; }
+.video-row-heading { display: flex; align-items: center; gap: 8px; padding-inline: 6px; }
+.video-row-checkbox { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.video-row.video-row-selected { border-color: var(--accent); background: #f4fafa; }
+.add-video { width: 100%; font-size: 18px; }
+.video-order-preview .video-row { margin: 0; box-sizing: border-box; }
 .video-row { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
 .video-row legend { padding: 0 6px; font-size: 13px; font-weight: 650; }
 .row-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }

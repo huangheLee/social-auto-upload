@@ -12,7 +12,6 @@ function readPreferences() {
 }
 
 export function useListOrder(scope, source, identify = value => value) {
-  let cleanup
   const items = computed(() => {
     const saved = preferences.value[toValue(scope)]
     if (!Array.isArray(saved)) return source.value
@@ -34,6 +33,23 @@ export function useListOrder(scope, source, identify = value => value) {
     }
   }
 
+  function keyboard(event, id, horizontal = false, visible = items.value) {
+    const previous = horizontal ? 'ArrowLeft' : 'ArrowUp'
+    const next = horizontal ? 'ArrowRight' : 'ArrowDown'
+    if (event.key !== previous && event.key !== next) return
+    event.preventDefault()
+    const forward = event.key === next
+    const index = visible.findIndex(item => identify(item) === id)
+    const destination = visible[index + (forward ? 1 : -1)]
+    if (destination !== undefined) move(id, identify(destination), forward)
+  }
+
+  return { items, ...useDragOrder(items, identify, move), keyboard }
+}
+
+export function useDragOrder(items, identify, move, movingIds = id => [id]) {
+  let cleanup
+
   function end() {
     cleanup?.()
     cleanup = undefined
@@ -44,19 +60,31 @@ export function useListOrder(scope, source, identify = value => value) {
     const handle = event.currentTarget
     const isGroup = mode === 'group'
     const isColumn = mode === 'column'
+    const isVideo = mode === 'video'
+    const moving = new Set(movingIds(id))
+    const selector = isGroup ? '.group-item' : isColumn ? 'td, th' : isVideo ? '.video-row' : 'tr'
     const horizontal = isGroup || isColumn
-    const root = handle.closest(isGroup ? '.group-list' : '.el-table')
-    const sourceElement = handle.closest(isGroup ? '.group-item' : isColumn ? 'th' : 'tr')
+    const root = handle.closest(isGroup ? '.group-list' : isVideo ? '.video-rows' : '.el-table')
+    const sourceElement = handle.closest(selector)
     const columnClass = element => [...element.classList].find(name => name.startsWith('order-column-'))
     const columnCells = name => [...root.getElementsByClassName(name)]
       .filter(cell => !cell.closest('.order-preview'))
     const elementsFor = element => {
-      if (isGroup) return [element]
+      if (isGroup || isVideo) return [element]
       if (isColumn) return columnCells(columnClass(element))
       return [...element.cells]
     }
     const sourceElements = elementsFor(sourceElement)
+    const movingElements = isVideo
+      ? [...root.querySelectorAll(selector)].filter(element => {
+        const key = element.querySelector('[data-order-key]')?.dataset.orderKey
+        return [...moving].some(id => String(id) === key)
+      })
+      : sourceElements
     const preview = createDragPreview(sourceElements, mode)
+    if (isVideo && moving.size > 1) {
+      preview.querySelector('legend').textContent += ` · 共 ${moving.size} 条`
+    }
     const bounds = sourceElements[0].getBoundingClientRect()
     for (const element of preview.querySelectorAll('[id]')) element.removeAttribute('id')
     root.append(preview)
@@ -71,15 +99,15 @@ export function useListOrder(scope, source, identify = value => value) {
     }
 
     function destination(event) {
-      let element = event.target.closest(isGroup ? '.group-item' : isColumn ? 'td, th' : 'tr')
+      let element = event.target.closest(selector)
       if (isColumn && element) {
         const name = columnClass(element)
         element = name && columnCells(name).find(cell => cell.tagName === 'TH')
       }
       const key = element?.querySelector('[data-order-key]')?.dataset.orderKey
-      if (key === undefined || key === String(id)) return
+      if (key === undefined) return
       const item = items.value.find(item => String(identify(item)) === key)
-      if (item === undefined) return
+      if (item === undefined || moving.has(identify(item))) return
       const bounds = element.getBoundingClientRect()
       const after = horizontal
         ? event.clientX > bounds.left + bounds.width / 2
@@ -106,7 +134,7 @@ export function useListOrder(scope, source, identify = value => value) {
       const target = destination(event)
       if (target) {
         event.preventDefault()
-        move(id, target.id, target.after)
+        move(id, target.id, target.after, moving)
       }
       end()
     }
@@ -120,29 +148,18 @@ export function useListOrder(scope, source, identify = value => value) {
       root.removeEventListener('drop', drop)
       clearTarget()
       preview.remove()
-      for (const element of sourceElements) element.removeAttribute('data-order-source')
+      for (const element of movingElements) element.removeAttribute('data-order-source')
     }
     // Let the browser capture the preview before styling the original cells.
     requestAnimationFrame(() => {
       if (!preview.isConnected) return
-      for (const element of sourceElements) element.dataset.orderSource = ''
+      for (const element of movingElements) element.dataset.orderSource = ''
     })
   }
 
   onBeforeUnmount(end)
 
-  function keyboard(event, id, horizontal = false, visible = items.value) {
-    const previous = horizontal ? 'ArrowLeft' : 'ArrowUp'
-    const next = horizontal ? 'ArrowRight' : 'ArrowDown'
-    if (event.key !== previous && event.key !== next) return
-    event.preventDefault()
-    const forward = event.key === next
-    const index = visible.findIndex(item => identify(item) === id)
-    const destination = visible[index + (forward ? 1 : -1)]
-    if (destination !== undefined) move(id, identify(destination), forward)
-  }
-
-  return { items, start, end, keyboard }
+  return { start, end }
 }
 
 function createDragPreview(elements, mode) {
@@ -150,8 +167,13 @@ function createDragPreview(elements, mode) {
   preview.className = 'order-preview'
   preview.setAttribute('aria-hidden', 'true')
   preview.inert = true
-  if (mode === 'group') {
-    preview.append(elements[0].cloneNode(true))
+  if (mode === 'group' || mode === 'video') {
+    const element = elements[0]
+    if (mode === 'video') {
+      preview.style.width = `${element.getBoundingClientRect().width}px`
+      preview.classList.add('video-order-preview')
+    }
+    preview.append(element.cloneNode(true))
     return preview
   }
 
