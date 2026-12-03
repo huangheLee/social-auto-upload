@@ -241,12 +241,15 @@
       <article v-for="job in orderedHistory" :key="job.id" class="published-video-row video-columns"
         :aria-label="job.title || '视频任务'">
         <section class="video-info" aria-label="视频基本信息">
-          <h3>{{ job.title || '视频发布' }}</h3>
-          <p v-if="job.author">作者 · {{ job.author }}</p>
-          <p v-if="job.description" class="published-video-description">{{ job.description }}</p>
-          <p v-if="job.video_name">{{ job.video_name }} · {{ formatDuration(job.duration) }}</p>
-          <video v-if="job.has_video" class="row-preview" :src="`${api}/video-batches/${job.id}/video`"
-            controls preload="none" :aria-label="`${job.title || '任务'}的视频预览`" />
+          <p><strong>标题：</strong>{{ job.title || '未填写' }}</p>
+          <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
+          <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
+          <p v-if="job.video_name"><strong>文件：</strong>{{ job.video_name }}</p>
+          <p v-if="job.duration"><strong>时长：</strong>{{ formatDuration(job.duration) }}</p>
+          <p v-if="job.has_video">
+            <strong>视频链接：</strong><a :href="`${api}/video-batches/${job.id}/video`"
+              target="_blank" rel="noopener noreferrer">打开视频</a>
+          </p>
         </section>
         <section class="video-job-log" aria-label="发布日志">
           <h3>发布日志</h3>
@@ -799,7 +802,7 @@ onUnmounted(() => {
 .field-note, .account-count, .account-note, .account-platform { color: var(--muted); font-size: 13px; }
 .targeting .advanced { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .account-note { margin: 8px 0 0; }
-.selected-accounts { display: flex; align-items: center; gap: 6px; min-width: 100px; }
+.selected-accounts { display: flex; align-items: center; gap: 8px; min-width: 100px; padding-inline-end: 10px; border-inline-end: 1px solid var(--line); }
 .selected-accounts .account-count { white-space: nowrap; }
 .target-list { min-width: 0; list-style: none; margin: 0; padding: 2px; display: flex; gap: 6px; overflow-x: auto; }
 .target-list li { display: flex; flex: none; align-items: baseline; gap: 4px; padding: 4px 7px; border-radius: 7px; background: #edf4f4; font-size: 13px; white-space: nowrap; }
@@ -807,7 +810,7 @@ onUnmounted(() => {
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
 .video-list-heading, .video-list-actions { display: flex; align-items: center; gap: 8px; }
 .video-list-heading { flex-wrap: wrap; }
-.video-list-actions { min-width: 0; max-width: 100%; margin-inline-start: auto; overflow-x: auto; }
+.video-list-actions { min-width: 0; max-width: 100%; margin-inline-start: auto; gap: clamp(14px, 1.5vw, 22px); overflow-x: auto; }
 .video-list-actions :deep(.el-radio-group), .video-list-actions .selected-video-count { flex: none; }
 h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .field { display: grid; gap: 7px; min-width: 0; }
@@ -827,6 +830,8 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .video-columns > * { min-width: 0; }
 .published-video-row { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
 .video-info p, .video-job-targets small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.video-info p { margin: 0 0 6px; }
+.video-info a { color: var(--accent); }
 .published-video-description { white-space: pre-wrap; }
 .video-job-targets { display: grid; gap: 6px; list-style: none; margin: 0 0 8px; padding: 0; }
 .video-job-targets li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; font-size: 13px; }

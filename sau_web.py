@@ -830,7 +830,11 @@ def retain_artifacts(job, code):
                     archive.write(article_dir / file, file)
         else:
             output.rename(directory / output.name)
+    video = job.get("video_path")
+    video_directory = video.parent if video and job["action"] == "upload-video" else None
     for entry in directory.iterdir():
+        if entry == video_directory:
+            continue  # The queue's video link remains usable until the task leaves history.
         if entry.is_dir():
             rmtree(entry)
 
@@ -978,7 +982,7 @@ def snapshot(job_id, job, include_log=True):
     if "video_path" in job:
         response["duration"] = job["duration"]
         response["video_name"] = job["video_path"].name
-        response["has_video"] = job["state"] in {"queued", "running"}
+        response["has_video"] = job["state"] != "cancelled" and job["video_path"].is_file()
         if job.get("author"):
             response["author"] = job["author"]
         if job.get("description"):
@@ -1540,7 +1544,7 @@ def cancel_publish_batch(job_id, action):
 def preview_batch_video(job_id):
     with jobs_lock:
         job = jobs.get(job_id)
-        if not job or job["state"] not in {"queued", "running"} or "video_path" not in job:
+        if not job or job["state"] == "cancelled" or "video_path" not in job:
             abort(404)
         path = job["video_path"]
         mimetype = guess_type(path.name)[0] or "video/mp4"

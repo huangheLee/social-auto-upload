@@ -602,6 +602,10 @@ class WebWorkspaceTests(unittest.TestCase):
                         break
                     time.sleep(0.01)
                 self.assertEqual(last["state"], "finished")
+                self.assertTrue(last["has_video"])
+                with self.client.get(f"/web/video-batches/{third['id']}/video") as media:
+                    self.assertEqual(media.status_code, 200)
+                    self.assertEqual(media.data, b"preview-data")
                 self.assertEqual(worker.call_count, 2)
                 self.assertIn("--title=下一条", worker.call_args.args[1])
 
