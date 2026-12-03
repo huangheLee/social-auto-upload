@@ -5,11 +5,17 @@
         <input id="note-title" v-model="title" class="document-title" aria-label="标题" placeholder="输入标题">
         <span id="note-body-label" class="visually-hidden">正文</span>
         <div class="editor-frame">
-          <div class="toolbar" role="group" aria-label="正文格式">
-            <button v-for="tool in tools" :key="tool.label" type="button" @mousedown.prevent
-              :aria-pressed="editor?.isActive(tool.active, tool.attributes)"
-              @click="tool.run(editor.chain().focus()).run()">{{ tool.label }}</button>
-            <button type="button" @mousedown.prevent @click="pickInlineImage">插图</button>
+          <div class="toolbar">
+            <div class="format-actions" role="group" aria-label="正文格式">
+              <button v-for="tool in tools" :key="tool.label" type="button" @mousedown.prevent
+                :aria-pressed="editor?.isActive(tool.active, tool.attributes)"
+                @click="tool.run(editor.chain().focus()).run()">{{ tool.label }}</button>
+              <button type="button" @mousedown.prevent @click="pickInlineImage">插图</button>
+            </div>
+            <div class="editor-actions">
+              <el-button text native-type="button" @click="copyRichText">复制富文本</el-button>
+              <el-button text native-type="button" @click="exportHtml">导出 HTML</el-button>
+            </div>
           </div>
           <EditorContent :editor="editor" class="document-body" :class="{ 'is-empty': editor?.isEmpty }" />
         </div>
@@ -106,10 +112,6 @@
           <el-button type="primary" native-type="submit" size="large" :loading="submitting" :disabled="!targets.length || !!missing.length">
             {{ busy ? '加入队列' : '提交图文' }}
           </el-button>
-        </div>
-        <div class="editor-actions">
-          <el-button text native-type="button" @click="copyRichText">复制富文本</el-button>
-          <el-button text native-type="button" @click="exportHtml">导出 HTML</el-button>
         </div>
         <section v-if="history.length" class="surface history" aria-labelledby="note-jobs">
           <div class="heading"><h2 id="note-jobs">图文任务</h2><el-button text @click="refresh">刷新</el-button></div>
@@ -458,9 +460,10 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .document-title::placeholder { color: #858e89; }
 .document-title:focus-visible { box-shadow: 0 1px #76aa95; }
 .editor-frame { min-width: 0; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 0; border-block: 1px solid #edf0ee; }
-.toolbar button { padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: #45514b; cursor: pointer; }
-.toolbar button:hover, .toolbar button:focus-visible, .toolbar button[aria-pressed="true"] { background: #eaf4ef; color: #235e4a; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 0; border-block: 1px solid #edf0ee; }
+.format-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.format-actions button { padding: 6px 8px; border: 0; border-radius: 5px; background: transparent; color: #45514b; cursor: pointer; }
+.format-actions button:hover, .format-actions button:focus-visible, .format-actions button[aria-pressed="true"] { background: #eaf4ef; color: #235e4a; }
 .document-body { position: relative; }
 .document-body :deep(.editor) { min-height: 360px; padding: 22px 0; overflow-wrap: anywhere; line-height: 1.85; }
 .document-body :deep(.editor:focus) { outline: none; }
@@ -468,6 +471,8 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .document-body :deep(img) { max-width: 100%; height: auto; }
 .document-body :deep(blockquote) { margin-inline: 0; padding-inline-start: 13px; border-inline-start: 3px solid #84b5a5; color: #40554d; }
 .editor-actions, .cover-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.editor-actions { margin-inline-start: auto; justify-content: flex-end; }
+.editor-actions .el-button + .el-button { margin-inline-start: 0; }
 .artwork { display: grid; gap: 13px; }
 .cover-picker, .cover-preview { display: grid; place-content: center; justify-items: center; gap: 9px; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: #f3f7fb; }
 .cover-picker { border: 1px dashed #93acc7; color: #2e577f; text-align: center; cursor: pointer; }
