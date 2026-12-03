@@ -11,6 +11,10 @@
                 <el-radio-button value="landscape">横屏</el-radio-button>
                 <el-radio-button value="portrait">竖屏</el-radio-button>
               </el-radio-group>
+              <el-button class="batch-submit" type="primary" size="large" native-type="submit"
+                :loading="submitting" :disabled="!canSubmit">
+                {{ busy ? '加入队列' : '批量发布' }}
+              </el-button>
               <span v-if="selectedRows.size" class="selected-video-count" role="status">已选 {{ selectedRows.size }} 条</span>
             </div>
           </div>
@@ -119,12 +123,8 @@
           </el-button>
         </section>
         <section class="surface targeting" aria-labelledby="video-settings-heading">
-          <div class="section-heading video-settings-heading">
+          <div class="section-heading">
             <h2 id="video-settings-heading">发布设置</h2>
-            <el-button class="batch-submit" type="primary" size="large" native-type="submit"
-              :loading="submitting" :disabled="!canSubmit">
-              {{ busy ? '加入队列' : '批量发布' }}
-            </el-button>
           </div>
           <div class="target-fields">
             <label class="field" for="video-platforms">
@@ -717,8 +717,6 @@ onUnmounted(() => {
 .target-group { display: grid; grid-template-columns: minmax(80px, 120px) minmax(0, 1fr); align-items: baseline; gap: 8px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
 .target-group h3 { margin: 0; overflow-wrap: anywhere; }
 .target-group .target-list { margin: 0; }
-.video-settings-heading { gap: 8px; }
-.video-settings-heading h2 { white-space: nowrap; }
 .settings-accounts, .targeting .advanced { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .settings-accounts-heading { margin: 0 0 8px; }
 .account-note { margin: 8px 0 0; }
@@ -738,12 +736,12 @@ h2 { margin: 0; font-size: 18px; font-weight: 700; }
 h3 { font-size: 14px; margin: 0 0 10px; }
 .datetime, .setting-file { width: 100%; min-height: 30px; font: inherit; }
 .publish-account-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
-.batch-submit { flex: none; margin-inline-start: auto; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
+.batch-submit { flex: none; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
 .publish-feedback { display: grid; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; }
 .video-queue { margin-top: 16px; }
 .video-queue { container-type: inline-size; }
 .queue-empty { margin: 0; color: var(--muted); font-size: 13px; }
-.video-columns { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .5fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
+.video-columns { display: grid; grid-template-columns: minmax(0, .5fr) minmax(0, 1.4fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
 .video-columns > * { min-width: 0; }
 .published-video-row { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
 .video-info p, .video-job-targets small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
