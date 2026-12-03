@@ -916,24 +916,58 @@ class TencentBaseUploader(BaseVideoUploader):
         except Exception as exc:
             tencent_logger.warning(_msg("😵", f"设置视频标注「{label_text}」失败，跳过继续发布：{exc}"))
 
+    @staticmethod
+    async def _read_video_upload_status(page: Page) -> str:
+        selector = (
+            '.media-status-content, .status-msg, progress, [role="progressbar"], '
+            '.weui-desktop-progress, .weui-desktop-progress__inner-bar'
+        )
+
+        async def read_frames():
+            statuses = []
+            for frame in page.frames:
+                try:
+                    statuses.extend(await frame.locator(selector).filter(visible=True).evaluate_all(r"""elements => {
+                        const statuses = [];
+                        for (const el of elements) {
+                            const text = el.innerText || '';
+                            statuses.push(...(text.match(
+                                /\b(?:100|[1-9]?\d)(?:\.\d+)?\s*[%％]|(?:视频)?上传(?:成功|完成|失败|超时|中)|正在(?:上传|转码|处理)|转码(?:中|失败)|处理中|已上传/g
+                            ) || []));
+                            let percent = null;
+                            if (el.matches('progress') && el.hasAttribute('value')) {
+                                percent = el.value / el.max * 100;
+                            } else if (el.hasAttribute('aria-valuenow')) {
+                                const min = Number(el.getAttribute('aria-valuemin') || 0);
+                                const max = Number(el.getAttribute('aria-valuemax') || 100);
+                                percent = (Number(el.getAttribute('aria-valuenow')) - min) / (max - min) * 100;
+                            } else if (el.matches('.weui-desktop-progress__inner-bar') && el.style.width.endsWith('%')) {
+                                percent = Number.parseFloat(el.style.width);
+                            }
+                            if (percent !== null && Number.isFinite(percent) && percent >= 0 && percent <= 100) {
+                                statuses.push(Math.round(percent * 10) / 10 + '%');
+                            }
+                        }
+                        return statuses;
+                    }"""))
+                except Exception:
+                    # The editor iframe can be replaced while the page transitions between stages.
+                    continue
+            return '、'.join(dict.fromkeys(status.replace('％', '%').replace(' ', '') for status in statuses))
+
+        try:
+            return await asyncio.wait_for(read_frames(), timeout=3) or "页面暂未显示可读取的上传进度"
+        except asyncio.TimeoutError:
+            return "浏览器未及时返回上传进度"
+
     async def wait_for_upload_complete(
         self, page: Page, timeout_seconds: int = 3600, max_retries: int = 3
     ) -> None:
-        """等上传完成。
-
-        **必须有个头，而且重试必须有上限。** 原来是没有出口的 while True：上传出错就
-        删掉重传，失败再删再传，永远循环；中间每 2 秒打一行「正在上传视频中...」——
-        这条日志和真的在传一模一样，从外面完全分不出。
-
-        实测（2026-08-11，172MB / 上行 ~0.5Mbps）：每次传到 4 分钟左右报错，然后重来，
-        整整循环了近 2 小时也不会停，进程也不会退。用户看到的只有「正在上传视频中」，
-        真相是同一段视频被反复上传了 20 多次。
-
-        默认 1 小时 / 3 次重试：慢网络上大文件确实会传很久，上限要给够；
-        但到点、或者重试用完，就带现场截图明确报错，不要静默地转下去。
-        """
-        deadline = time.monotonic() + timeout_seconds
-        last_report = 0.0
+        """等待发表按钮可用，并持续报告平台显示的上传状态。"""
+        started = time.monotonic()
+        deadline = started + timeout_seconds
+        last_report_at = float("-inf")
+        last_status = "尚未读取到平台上传状态"
         retries = 0
         while True:
             if time.monotonic() > deadline:
@@ -944,7 +978,7 @@ class TencentBaseUploader(BaseVideoUploader):
                 except Exception:
                     pass
                 raise RuntimeError(
-                    f"视频号上传超过 {timeout_seconds} 秒仍未完成（「发表」按钮一直不可用）"
+                    f"等待视频号发表按钮可用超过 {timeout_seconds} 秒。最后一次读取：{last_status}。未点击发表"
                 )
             try:
                 publish_button = page.locator('div.form-btns button:has-text("发表"):visible').first
@@ -957,13 +991,14 @@ class TencentBaseUploader(BaseVideoUploader):
                         tencent_logger.info(_msg("🥳", "视频上传完毕"))
                         break
 
-                # 每 2 秒刷一行同样的话没有信息量，只是把日志冲爆（实测 50 分钟刷了 1600 行）。
-                # 30 秒一行，并且带上已等多久——「还要多久」是这里唯一有用的信息。
+                status = await self._read_video_upload_status(page)
                 now = time.monotonic()
-                if now - last_report >= 30:
-                    waited = int(timeout_seconds - (deadline - now))
-                    tencent_logger.info(_msg("🏃", f"正在上传视频中...（已等 {waited} 秒）"))
-                    last_report = now
+                elapsed_since_report = now - last_report_at
+                if elapsed_since_report >= 20 or (status != last_status and elapsed_since_report >= 5):
+                    waited = int(now - started)
+                    tencent_logger.info(_msg("⏳", f"视频号上传状态：{status}（已等 {waited} 秒）"))
+                    last_status = status
+                    last_report_at = now
                 await asyncio.sleep(2)
 
                 upload_failed = await page.locator("div.status-msg.error").count()
@@ -1222,12 +1257,15 @@ class TencentVideo(TencentBaseUploader):
 
         try:
             page = await context.new_page()
+            tencent_logger.info(_msg("🌐", "正在打开视频号发布页"))
             await self.open_upload_page(page)
-            tencent_logger.info(_msg("🏃", f"开始上传视频: {self.title}"))
+            size_mib = Path(self.file_path).stat().st_size / (1024 * 1024)
+            tencent_logger.info(_msg("🏃", f"开始上传视频: {self.title}（{size_mib:.1f} MiB）"))
 
             await self.upload_video_file(page, self.file_path)
             await self.prepare_video_for_publish(page)
             await self.wait_for_upload_complete(page)
+            tencent_logger.info(_msg("📝", "视频已就绪，正在设置合集和封面"))
             # 上传完成、表单稳定后再选合集（否则上传中选的会被重置）
             await self.apply_collection(page)
             await self.apply_original_statement(page)
