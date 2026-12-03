@@ -15,11 +15,20 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     PYTHONUNBUFFERED=1
 
 ARG PIP_INDEX_URL
-RUN python -m pip install --no-cache-dir 'setuptools==80.9.0' 'wheel==0.45.1'
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip install 'setuptools==80.9.0' 'wheel==0.45.1'
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
+
+# Install runtime dependencies from project metadata before copying app code.
+COPY pyproject.toml README.md /tmp/sau-package/
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip install --no-build-isolation '/tmp/sau-package[web]' 'gunicorn==23.0.0' \
+    && python -m pip uninstall -y social-auto-upload
+
+RUN patchright install --with-deps chromium
 
 COPY --from=builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=builder /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
@@ -29,9 +38,8 @@ COPY . .
 COPY --from=builder /frontend/dist /app/sau_frontend/dist
 
 RUN cp conf.example.py conf.py \
-    && python -m pip install --no-cache-dir --no-build-isolation '.[web]' 'gunicorn==23.0.0'
+    && python -m pip install --no-cache-dir --no-build-isolation --no-deps .
 
-RUN patchright install --with-deps chromium
 RUN python sau_cli.py article setup
 
 EXPOSE 5409

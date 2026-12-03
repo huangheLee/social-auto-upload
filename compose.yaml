@@ -1,6 +1,9 @@
 services:
   web:
-    build: .
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: "${SAU_BUILD_PIP_INDEX_URL:-https://pypi.org/simple/}"
     image: sau-web:local
     init: true
     restart: unless-stopped
