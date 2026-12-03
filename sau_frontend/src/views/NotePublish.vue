@@ -142,13 +142,14 @@ import axios from 'axios'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
+import { usePageGroupIds } from '../stores/globalGroup'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const catalog = ref([])
 const accounts = ref([])
 const groups = ref([])
 const platforms = ref([])
-const groupIds = ref([])
+const groupIds = usePageGroupIds(groups)
 const title = ref('')
 const editor = useEditor({
   extensions: [StarterKit.configure({ heading: { levels: [2, 3] }, link: false }), Image],
@@ -226,9 +227,6 @@ const history = computed(() => jobs.value.filter(job => ['publish-note', 'upload
 const selected = computed(() => history.value.find(job => job.id === selectedId.value) || history.value[0])
 const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
 
-watch(groups, list => {
-  groupIds.value = groupIds.value.filter(id => list.some(group => group.id === id))
-})
 watch(selectedPlatforms, list => {
   for (const item of list) {
     settings[item.key] ??= Object.fromEntries(item.action.fields.map(field => [

@@ -47,6 +47,11 @@
               <h1 v-if="route.meta.title" class="page-title">{{ route.meta.title }}</h1>
             </div>
             <div class="header-right">
+              <el-select v-model="globalGroupId" class="global-group-select" size="small" automatic-dropdown filterable clearable
+                aria-label="全局分组" placeholder="全局分组" :value-on-clear="null">
+                <el-option v-for="group in globalGroups" :key="group.id" :label="group.name" :value="group.id" />
+                <template #empty><div class="global-group-empty">暂无账号分组</div></template>
+              </el-select>
               <form v-if="hasSession" action="/sign-out" method="post">
                 <el-button native-type="submit" text>退出登录</el-button>
               </form>
@@ -65,6 +70,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { Collection, Connection, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
+import { globalGroupId, globalGroups, updateGlobalGroups } from './stores/globalGroup'
 
 const route = useRoute()
 const hasSession = ref(false)
@@ -78,6 +84,11 @@ onMounted(async () => {
       return
     }
     hasSession.value = response.headers.get('X-SAU-Session') === 'active'
+    const maintenance = await fetch(base + '/web/account-maintenance')
+    if (maintenance.ok) {
+      const { groups, accounts } = await maintenance.json()
+      updateGlobalGroups(groups, accounts)
+    }
   } catch {
     // The workspace still loads when the status request is interrupted.
   }
@@ -203,7 +214,14 @@ const toggleSidebar = () => {
     }
     
     .header-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
       flex: none;
+
+      .global-group-select {
+        width: clamp(90px, 15vw, 160px);
+      }
       .user-dropdown {
         display: flex;
         align-items: center;
@@ -222,6 +240,8 @@ const toggleSidebar = () => {
     }
   }
 }
+
+.global-group-empty { padding: 8px 12px; color: $text-secondary; font-size: 13px; }
 
 .el-main {
   background-color: $bg-color-page;

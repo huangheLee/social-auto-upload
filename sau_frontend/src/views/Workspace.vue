@@ -5,6 +5,10 @@
       <div class="section-heading group-heading">
         <h2>账号与分组</h2>
         <div class="group-actions">
+          <el-select v-model="accountPageGroupIds" class="account-group-filter" multiple collapse-tags clearable
+            filterable automatic-dropdown aria-label="查看账号分组" placeholder="查看多个分组">
+            <el-option v-for="group in accountFilters" :key="group.id" :label="group.name" :value="group.id" />
+          </el-select>
           <span class="hint">{{ maintenance.checking ? '正在自动检查账号' : '每 30 分钟自动检查登录状态' }}</span>
           <el-button v-show="false" :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
         </div>
@@ -18,7 +22,7 @@
       <div class="group-strip" role="group" aria-label="账号分组">
         <div class="group-list">
           <div v-for="group in maintenance.groups" :key="group.id" class="group-item">
-            <button type="button" class="group-choice" :aria-pressed="tableGroup === group.id"
+            <button type="button" class="group-choice" :aria-pressed="accountPageGroupIds.includes(group.id)"
               @click="tableGroup = group.id">{{ group.name }}</button>
             <button v-if="!occupiedGroups.has(group.id)" type="button" class="group-delete"
               :aria-label="`删除分组 ${group.name}`" :title="`删除分组 ${group.name}`"
@@ -31,7 +35,7 @@
             :disabled="loading || savingGroup" @click="startGroup">+</button>
         </div>
         <div class="group-list group-filters">
-          <button v-if="occupiedGroups.has(0)" type="button" class="group-choice" :aria-pressed="tableGroup === 0"
+          <button v-if="occupiedGroups.has(0)" type="button" class="group-choice" :aria-pressed="accountPageGroupIds.includes(0)"
             @click="tableGroup = 0">未分组</button>
           <button type="button" class="group-choice" :aria-pressed="tableGroup === 'all'"
             @click="tableGroup = 'all'">所有分组</button>
@@ -252,6 +256,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
+import { updateGlobalGroups, usePageGroupIds } from '../stores/globalGroup'
 
 const { mode } = defineProps({ mode: { type: String, required: true } })
 const actionsByMode = { accounts: ['login', 'check'], note: ['upload-note', 'upload-article'] }
@@ -259,8 +264,13 @@ const actionKeys = actionsByMode[mode]
 const maintenance = ref({ groups: [], accounts: [], checking: false })
 const groups = computed(() => [{ id: 0, name: '未分组' }, ...maintenance.value.groups])
 const accountGroup = ref(0)
-const tableGroup = ref('all')
 const occupiedGroups = computed(() => new Set(maintenance.value.accounts.map(row => row.group_id)))
+const accountFilters = computed(() => groups.value.filter(group => group.id !== 0 || occupiedGroups.value.has(0)))
+const accountPageGroupIds = usePageGroupIds(accountFilters)
+const tableGroup = computed({
+  get: () => accountPageGroupIds.value.length > 1 ? 'multiple' : accountPageGroupIds.value[0] ?? 'all',
+  set: groupId => { accountPageGroupIds.value = groupId === 'all' ? [] : [groupId] },
+})
 const accountDialog = ref(false)
 const editingAccount = ref(null)
 const formContainer = computed(() => mode === 'accounts' ? {
@@ -288,7 +298,7 @@ const tableAccounts = computed(() => {
     saved.add(key)
     rows.push(row)
   }
-  return rows.filter(row => tableGroup.value === 'all' || row.group_id === tableGroup.value)
+  return rows.filter(row => !accountPageGroupIds.value.length || accountPageGroupIds.value.includes(row.group_id))
 })
 const canAddAccount = computed(() => maintenance.value.groups.some(group => group.id === tableGroup.value))
 const accountTableRows = computed(() => canAddAccount.value
@@ -456,9 +466,7 @@ async function refreshMaintenance(reportError = false) {
     const updated = await request('/account-maintenance')
     if (revision !== maintenanceRevision) return
     maintenance.value = updated
-    if (tableGroup.value !== 'all' && !canAddAccount.value && !occupiedGroups.value.has(tableGroup.value)) {
-      tableGroup.value = 'all'
-    }
+    updateGlobalGroups(updated.groups, updated.accounts)
   } catch (error) {
     if (reportError) maintenanceError.value = error.message
   }
@@ -515,6 +523,7 @@ async function deleteGroup(group) {
       method: 'DELETE', headers: { 'X-SAU-Web': '1' },
     })
     maintenance.value.groups = maintenance.value.groups.filter(item => item.id !== group.id)
+    updateGlobalGroups(maintenance.value.groups, maintenance.value.accounts)
     if (tableGroup.value === group.id) tableGroup.value = 'all'
     if (accountGroup.value === group.id) accountGroup.value = 0
   } catch (error) {
@@ -531,6 +540,7 @@ async function saveAccountGroup(name) {
   })
   if (!maintenance.value.groups.some(item => item.id === group.id)) {
     maintenance.value.groups.push(group)
+    updateGlobalGroups(maintenance.value.groups, maintenance.value.accounts)
   }
   return group
 }
@@ -621,7 +631,7 @@ async function saveAccountRemark(row, event) {
 function openSessionUpload(row) {
   sessionUpload.value = {
     platform: row?.platform || 'tencent', alias: row?.alias || '',
-    group_id: row?.group_id ?? (tableGroup.value === 'all' ? 0 : tableGroup.value), replace: !!row,
+    group_id: row?.group_id ?? (canAddAccount.value ? tableGroup.value : 0), replace: !!row,
   }
   sessionUploadKey.value++
   sessionUploadError.value = ''
@@ -950,6 +960,7 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .group-heading h2 { margin-bottom: 0; }
 .group-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .group-actions .hint { margin-top: 0; }
+.group-actions .account-group-filter { width: min(190px, 100%); }
 .add-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .add-account-row .add-account-platform { width: min(240px, 100%); }
 .account-remark { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: inherit; font: inherit; }

@@ -239,13 +239,13 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { globalGroupId, usePageGroupIds } from '../stores/globalGroup'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const options = ref([])
 const accounts = ref([])
 const groups = ref([])
 const platforms = ref([])
-const groupIds = ref([])
 const declaration = ref('')
 const collectionId = ref()
 const collections = ref([])
@@ -290,15 +290,12 @@ const availablePlatforms = computed(() => options.value.filter(item => accounts.
 const availableGroups = computed(() => {
   const keys = platforms.value.length ? platforms.value : availablePlatforms.value.map(item => item.key)
   const occupied = new Set(accounts.value.filter(row => keys.includes(row.platform)).map(row => row.group_id))
-  return groups.value.filter(group => occupied.has(group.id))
+  return groups.value.filter(group => occupied.has(group.id) || group.id === globalGroupId.value)
 })
+const groupIds = usePageGroupIds(availableGroups)
 watch(availablePlatforms, available => {
   const selected = platforms.value.filter(key => available.some(item => item.key === key))
   if (selected.length !== platforms.value.length) platforms.value = selected
-})
-watch(availableGroups, available => {
-  const selected = groupIds.value.filter(id => available.some(group => group.id === id))
-  if (selected.length !== groupIds.value.length) groupIds.value = selected
 })
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const targetGroups = computed(() => groupIds.value.map(id => ({
