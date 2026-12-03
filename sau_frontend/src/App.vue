@@ -66,8 +66,17 @@
             </div>
           </div>
         </el-header>
+        <nav v-if="openTabs.length" class="workspace-tabs" aria-label="工作台标签页">
+          <router-link v-for="tab in openTabs" :key="tab.path" :to="tab.path" class="workspace-tab">
+            {{ tab.title }}
+          </router-link>
+        </nav>
         <el-main>
-          <router-view :key="route.path" />
+          <router-view v-slot="{ Component, route: currentRoute }">
+            <KeepAlive>
+              <component :is="Component" :key="currentRoute.path" />
+            </KeepAlive>
+          </router-view>
         </el-main>
       </el-container>
     </el-container>
@@ -75,12 +84,18 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowDown, Collection, Connection, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
 import { globalGroupId, globalGroups, updateGlobalGroups } from './stores/globalGroup'
 
 const route = useRoute()
+const openTabs = ref([])
+
+watch(() => route.path, path => {
+  const title = route.meta.title
+  if (title && !openTabs.value.some(tab => tab.path === path)) openTabs.value.push({ path, title })
+}, { immediate: true })
 const hasSession = ref(false)
 const globalGroupLabel = computed(() => globalGroups.value.find(group => group.id === globalGroupId.value)?.name)
 
@@ -267,6 +282,35 @@ const toggleSidebar = () => {
   }
 }
 
+
+.workspace-tabs {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 6px 16px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid #dfe7ed;
+  background: #fff;
+}
+
+.workspace-tab {
+  flex: none;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px 6px 0 0;
+  color: $text-regular;
+  font-size: 14px;
+  text-decoration: none;
+  white-space: nowrap;
+
+  &:hover { background: #f2f6fc; }
+  &[aria-current="page"] {
+    border-color: #dfe7ed;
+    background: $bg-color-page;
+    color: $primary-color;
+    font-weight: 600;
+  }
+}
 
 .el-main {
   background-color: $bg-color-page;

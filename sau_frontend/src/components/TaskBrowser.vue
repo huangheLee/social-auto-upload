@@ -15,12 +15,15 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { onActivated, onDeactivated, ref, watch } from 'vue'
 import { FullScreen } from '@element-plus/icons-vue'
 
 const props = defineProps({ endpoint: String, placeholder: { type: String, default: '暂无浏览器画面' } })
 const frame = ref('')
 const expanded = ref(false)
+const active = ref(true)
+onActivated(() => { active.value = true })
+onDeactivated(() => { active.value = false })
 const refreshIntervalMs = 500
 
 function setFrame(url = '') {
@@ -28,7 +31,7 @@ function setFrame(url = '') {
   frame.value = url
 }
 
-watch(() => props.endpoint, (endpoint, _, onCleanup) => {
+watch(() => active.value ? props.endpoint : undefined, (endpoint, _, onCleanup) => {
   setFrame()
   if (!endpoint) {
     expanded.value = false
