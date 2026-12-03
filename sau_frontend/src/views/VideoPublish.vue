@@ -67,7 +67,7 @@
                     placeholder="填写视频介绍" />
                 </label>
 
-                <div class="field row-media" @dragover.prevent @drop.prevent="dropRowVideo(row, $event)">
+                <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'video')">
                   <div class="media-heading">
                     <label :for="`video-file-${row.id}`">视频 <b>*</b></label>
                     <el-radio-group v-model="row.source" size="small" :aria-label="`视频 ${index + 1} 来源`">
@@ -75,8 +75,16 @@
                       <el-radio-button value="url">链接</el-radio-button>
                     </el-radio-group>
                   </div>
-                  <input v-if="row.source === 'upload'" :id="`video-file-${row.id}`" class="media-file"
-                    type="file" accept="video/*,.mov,.mkv" @change="selectRowVideo(row, $event.target.files[0])" />
+                  <label v-if="row.source === 'upload'" class="media-dropzone">
+                    <input :id="`video-file-${row.id}`" class="media-file" type="file"
+                      accept="video/*,.mp4,.mov,.mkv,.webm,.m4v,.avi,.mpeg,.mpg"
+                      :aria-label="`选择第 ${index + 1} 条视频文件`"
+                      @change="selectRowVideo(row, $event.target.files[0])" />
+                    <el-icon aria-hidden="true"><UploadFilled /></el-icon>
+                    <strong v-if="row.file" class="media-filename">{{ row.file.name }}</strong>
+                    <span>{{ row.file ? '拖入或点击更换视频' : '拖入视频文件，或点击选择' }}</span>
+                    <small>MP4、MOV、MKV、WebM 等视频格式</small>
+                  </label>
                   <el-input v-else :id="`video-file-${row.id}`" v-model="row.url" class="media-url"
                     placeholder="粘贴视频文件直链" />
                   <video v-if="row.source === 'upload' && row.preview && !row.previewError" class="row-preview"
@@ -85,7 +93,7 @@
                   <video v-else-if="row.source === 'url' && previewUrl(row.url)" class="row-preview"
                     :src="previewUrl(row.url)" controls preload="none" />
                 </div>
-                <div class="field row-media">
+                <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'cover')">
                   <div class="media-heading">
                     <label :for="`video-cover-${row.id}-${row.coverSource}`">封面 <b v-if="platforms.includes('dayu')">*</b></label>
                     <el-radio-group v-model="row.coverSource" size="small" :aria-label="`视频 ${index + 1} 封面来源`">
@@ -93,8 +101,16 @@
                       <el-radio-button value="url">链接</el-radio-button>
                     </el-radio-group>
                   </div>
-                  <input v-show="row.coverSource === 'upload'" :id="`video-cover-${row.id}-upload`" class="media-file"
-                    type="file" accept="image/*" @change="selectRowCover(row, $event.target.files[0])" />
+                  <label v-show="row.coverSource === 'upload'" class="media-dropzone">
+                    <input :id="`video-cover-${row.id}-upload`" class="media-file" type="file"
+                      accept="image/*,.jpg,.jpeg,.png,.webp,.gif"
+                      :aria-label="`选择第 ${index + 1} 条视频的封面文件`"
+                      @change="selectRowCover(row, $event.target.files[0])" />
+                    <el-icon aria-hidden="true"><UploadFilled /></el-icon>
+                    <strong v-if="row.cover" class="media-filename">{{ row.cover.name }}</strong>
+                    <span>{{ row.cover ? '拖入或点击更换封面' : '拖入封面图片，或点击选择' }}</span>
+                    <small>JPG、PNG、WebP、GIF 等图片格式</small>
+                  </label>
                   <el-input v-if="row.coverSource === 'url'" :id="`video-cover-${row.id}-url`" v-model="row.coverUrl"
                     class="media-url" placeholder="粘贴封面图片直链" />
                   <img v-if="row.coverSource === 'url' && previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
@@ -227,8 +243,8 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
-import { ArrowRight } from '@element-plus/icons-vue'
-import { ElMessageBox } from 'element-plus'
+import { ArrowRight, UploadFilled } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const options = ref([])
@@ -353,11 +369,23 @@ function selectRowVideo(row, file) {
   row.duration = null
 }
 
-function dropRowVideo(row, event) {
+function dropRowMedia(row, event, type) {
   const file = event.dataTransfer.files[0]
-  if (file) {
+  if (!file || submitting.value) return
+  if (type === 'video') {
+    if (!file.type.startsWith('video/') && !/\.(mp4|mov|mkv|webm|m4v|avi|mpeg|mpg)$/i.test(file.name)) {
+      ElMessage.warning('请拖入视频文件')
+      return
+    }
     row.source = 'upload'
     selectRowVideo(row, file)
+  } else {
+    if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif)$/i.test(file.name)) {
+      ElMessage.warning('请拖入封面图片')
+      return
+    }
+    row.coverSource = 'upload'
+    selectRowCover(row, file)
   }
 }
 
@@ -590,8 +618,14 @@ h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 720; letter-spacing: -.045e
 .row-description :deep(.el-textarea__inner) { height: 100%; box-sizing: border-box; padding-block: 10px; resize: none; }
 .row-media { align-content: start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafb; }
 .media-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; min-height: 28px; font-size: 13px; font-weight: 650; }
-.media-file { box-sizing: border-box; width: 100%; min-width: 0; height: 40px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--muted); font: inherit; font-size: 13px; }
-.media-file::file-selector-button { height: 26px; margin-right: 6px; padding: 0 8px; border: 0; border-radius: 4px; background: #edf4f4; color: var(--accent); cursor: pointer; }
+.media-dropzone { position: relative; box-sizing: border-box; display: grid; align-content: center; justify-items: center; gap: 6px; min-height: 132px; padding: 12px; border: 1px dashed #8eafb7; border-radius: 8px; background: #fff; color: var(--accent); text-align: center; cursor: pointer; }
+.media-dropzone:hover, .media-dropzone:focus-within { border-color: var(--accent); background: #edf7f7; }
+.media-dropzone:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.media-dropzone .el-icon { font-size: 24px; }
+.media-dropzone small { color: var(--muted); font-weight: normal; }
+.media-filename { max-width: 100%; overflow-wrap: anywhere; }
+.media-file { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.video-row:disabled .media-dropzone { cursor: not-allowed; }
 .media-url :deep(.el-input__wrapper) { min-height: 40px; box-sizing: border-box; }
 .row-preview { display: block; width: min(100%, var(--preview-width)); aspect-ratio: var(--preview-ratio); justify-self: center; border-radius: 6px; background: #eaf0f2; object-fit: contain; }
 .row-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
