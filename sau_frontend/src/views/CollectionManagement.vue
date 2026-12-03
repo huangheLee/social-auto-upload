@@ -8,23 +8,20 @@
     <section class="collection-panel" v-loading="loading">
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
       <el-table :key="`${kind}:${visibleCollections.map(item => item.id).join(',')}`"
-        :data="orderedAccounts" row-key="id" empty-text="暂无可关联的账号或平台">
+        :data="accountTableRows" row-key="id" empty-text="暂无可关联的账号或平台">
         <el-table-column label="账号" min-width="230" fixed="left">
-          <template #header>
-            <div class="collection-name">
-              <span>账号</span>
-              <el-select v-if="addingPlatform" ref="newPlatformSelect" filterable automatic-dropdown
+          <template #default="{ row: account }">
+            <div v-if="account.addPlatform" class="collection-name">
+              <el-select v-if="addingPlatform" :ref="element => { newPlatformSelect = element }" filterable automatic-dropdown
                 aria-label="关联平台" placeholder="选择平台" :disabled="saving"
                 @change="addPlatform" @keydown.esc="cancelPlatform">
                 <el-option v-for="platform in availablePlatforms" :key="platform.key"
                   :label="platform.label" :value="platform.key" />
               </el-select>
-              <button v-else-if="availablePlatforms.length" type="button" class="collection-icon collection-add"
+              <button v-else type="button" class="collection-icon collection-add"
                 aria-label="关联平台" title="关联平台" :disabled="unavailable" @click="showPlatformPicker">+</button>
             </div>
-          </template>
-          <template #default="{ row: account }">
-            <div class="collection-name">
+            <div v-else class="collection-name">
               <OrderHandle v-if="orderedAccounts.length > 1" :label="`拖动排序账号 ${account.label}`"
                 :data-order-key="account.id" @dragstart="accountOrder.start($event, account.id, 'row')"
                 @dragend="accountOrder.end" @keydown="accountOrder.keyboard($event, account.id)" />
@@ -64,7 +61,7 @@
             </div>
           </template>
           <template #default="{ row: account }">
-            <div class="collection-name">
+            <div v-if="!account.addPlatform" class="collection-name">
               <a v-if="collectionLinks[account.platform]" class="platform-collection-link"
                 :href="collectionLinks[account.platform].href" target="_blank" rel="noopener noreferrer"
                 :title="collectionLinkLabel(account.platform)"
@@ -201,6 +198,9 @@ const collectionLinks = computed(() => Object.fromEntries(
   platformOrder.items.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
 ))
 const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !platformOrder.items.value.includes(platform.key)))
+const accountTableRows = computed(() => availablePlatforms.value.length
+  ? [...orderedAccounts.value, { id: 'add-platform', addPlatform: true }]
+  : orderedAccounts.value)
 
 function platformLabel(key) {
   return catalog.value.find(platform => platform.key === key)?.label || key
