@@ -133,3 +133,48 @@ async def serve_login_view(page, directory, platform="tencent"):
             if page.is_closed():
                 return
         await asyncio.sleep(1.5)
+
+
+TASK_BROWSER_ENV = "SAU_TASK_BROWSER_DIR"
+TASK_BROWSER_FRAME = "task-browser.jpg"
+TASK_BROWSER_NEXT_FRAME = "task-browser-next.jpg"
+TASK_BROWSER_HEARTBEAT = "task-browser-viewing"
+
+
+def start_task_browser_view(page, platform):
+    directory = os.environ.get(TASK_BROWSER_ENV)
+    if directory:
+        task = asyncio.create_task(serve_task_browser_view(page, Path(directory), platform))
+        page.on("close", lambda *_: task.cancel())
+
+
+async def serve_task_browser_view(page, directory, platform):
+    frame = directory / TASK_BROWSER_FRAME
+    temporary = directory / TASK_BROWSER_NEXT_FRAME
+    heartbeat = directory / TASK_BROWSER_HEARTBEAT
+    domains = LOGIN_DOMAINS.get(platform, ())
+    try:
+        while not page.is_closed():
+            try:
+                if time() - heartbeat.stat().st_mtime < 8:
+                    before = page.url
+                    url = urlsplit(before)
+                    host = url.hostname or ""
+                    if url.scheme == "https" and any(host == domain or host.endswith("." + domain) for domain in domains):
+                        image = await asyncio.wait_for(
+                            page.screenshot(type="jpeg", quality=60, scale="css", timeout=2000), timeout=3,
+                        )
+                        if page.url == before:
+                            temporary.write_bytes(image)
+                            temporary.replace(frame)
+                    else:
+                        frame.unlink(missing_ok=True)
+            except (OSError, asyncio.TimeoutError):
+                pass
+            except Exception:
+                if page.is_closed():
+                    return
+            await asyncio.sleep(1.5)
+    finally:
+        temporary.unlink(missing_ok=True)
+        frame.unlink(missing_ok=True)

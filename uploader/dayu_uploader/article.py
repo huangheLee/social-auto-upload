@@ -14,6 +14,7 @@ from uuid import uuid4
 from patchright.async_api import Locator, Page, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
+from utils.login_browser_view import start_task_browser_view
 from uploader.dayu_uploader.article_content import load_dayu_article
 from uploader.dayu_uploader.article_style import render_dayu_compatible_html
 from uploader.dayu_uploader.constants import DAYU_SOURCE_REPRINT, DAYU_SOURCE_TYPES
@@ -266,6 +267,7 @@ class DayuArticle:
             try:
                 context = await browser.new_context(storage_state=str(self.account_file), timezone_id="Asia/Shanghai")
                 page = await context.new_page()
+                start_task_browser_view(page, "dayu")
                 await page.goto(DAYU_ARTICLE_URL, wait_until="domcontentloaded", timeout=45000)
                 identity = await read_dayu_identity(page)
                 if identity["wmid"] != expected["wmid"]:

@@ -253,12 +253,16 @@
           <p>{{ selected.video_name }} · {{ formatDuration(selected.duration) }}</p>
         </div>
       </div>
-      <pre v-if="detail?.log" class="job-log">{{ detail.log }}</pre>
+      <TaskLog :endpoint="selected?.state === 'running' ? `${api}/jobs/${selected.id}/task-browser` : undefined">
+        <pre v-if="detail?.id === selected?.id && detail?.log" class="job-log">{{ detail.log }}</pre>
+        <pre v-else-if="selected" class="job-log">正在读取任务日志…</pre>
+      </TaskLog>
     </section>
   </main>
 </template>
 
 <script setup>
+import TaskLog from '../components/TaskLog.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { Plus, UploadFilled } from '@element-plus/icons-vue'

@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from patchright.async_api import Locator, Page, Playwright, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 
 INSTAGRAM_HOME_URL = "https://www.instagram.com/"
 # 未配置环境变量或 --proxy 时使用系统直连。
@@ -327,6 +327,7 @@ class InstagramUploader:
         async with async_playwright() as p:
             browser, context, page = await _open_instagram_page(p, self.account_file, proxy=self.proxy, headless=self.headless)
             try:
+                start_task_browser_view(page, "instagram")
                 self.stage = 'identity'
                 identity = await instagram_identity(page, self.account_file)
                 self.stage = 'upload'

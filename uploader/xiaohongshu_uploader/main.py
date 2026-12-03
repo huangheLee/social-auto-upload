@@ -12,7 +12,7 @@ from patchright.async_api import Page
 from patchright.async_api import Playwright
 from patchright.async_api import async_playwright
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -735,6 +735,7 @@ class XiaoHongShuVideo(XiaoHongShuBaseUploader):
 
         try:
             page = await context.new_page()
+            start_task_browser_view(page, "xiaohongshu")
             await self.upload_video_content(page)
             await context.storage_state(path=self.account_file)
             xiaohongshu_logger.success(_msg("🥳", "cookie 更新完毕"))
@@ -858,6 +859,7 @@ class XiaoHongShuNote(XiaoHongShuBaseUploader):
 
         try:
             page = await context.new_page()
+            start_task_browser_view(page, "xiaohongshu")
             await self.upload_note_content(page)
             await context.storage_state(path=self.account_file)
             xiaohongshu_logger.success(_msg("🥳", "cookie 更新完毕"))

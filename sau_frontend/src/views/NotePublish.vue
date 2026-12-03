@@ -126,7 +126,10 @@
               <span>{{ platformLabel(target.platform) }} · {{ target.alias }}</span><small>{{ states[target.state] }}</small>
             </li>
           </ul>
-          <pre v-if="detail?.id === selected?.id && detail?.log" class="job-log">{{ detail.log }}</pre>
+          <TaskLog :endpoint="selected?.state === 'running' ? `${api}/jobs/${selected.id}/task-browser` : undefined">
+            <pre v-if="detail?.id === selected?.id && detail?.log" class="job-log">{{ detail.log }}</pre>
+            <pre v-else-if="selected" class="job-log">正在读取任务日志…</pre>
+          </TaskLog>
           <a v-for="name in selected?.artifacts || []" :key="name" :href="`${api}/jobs/${selected.id}/files/${name}`" download>下载任务结果</a>
         </section>
       </aside>
@@ -135,6 +138,7 @@
 </template>
 
 <script setup>
+import TaskLog from '../components/TaskLog.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { Picture } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'

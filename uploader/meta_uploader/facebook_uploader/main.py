@@ -13,7 +13,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, async_playwright, expect
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from utils.log import facebook_logger
 
 
@@ -249,6 +249,7 @@ class FacebookPost:
             playwright, self.account_file, proxy=self.proxy, headless=self.headless
         )
         try:
+            start_task_browser_view(page, "facebook")
             if await _is_logged_out(page):
                 raise RuntimeError("Facebook 登录态失效，请先执行 sau facebook login")
 

@@ -11,7 +11,7 @@ from patchright.async_api import Page
 from patchright.async_api import Playwright
 from patchright.async_api import async_playwright
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -659,6 +659,7 @@ class KSVideo(KSBaseUploader):
         upload_success = False
         try:
             page = await context.new_page()
+            start_task_browser_view(page, "kuaishou")
             await page.goto(KUAISHOU_UPLOAD_URL)
             kuaishou_logger.info(_msg("🏃", f"开始上传视频: {self.title}.mp4"))
             kuaishou_logger.info(_msg("🧭", "正在赶往快手上传主页"))
@@ -920,6 +921,7 @@ class KSNote(KSBaseUploader):
         upload_success = False
         try:
             page = await context.new_page()
+            start_task_browser_view(page, "kuaishou")
             await page.goto(KUAISHOU_UPLOAD_URL)
             kuaishou_logger.info(_msg("🧭", "正在赶往快手图文发布页"))
             await page.wait_for_url(KUAISHOU_UPLOAD_URL_PATTERN)

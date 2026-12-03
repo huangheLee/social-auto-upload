@@ -277,7 +277,9 @@
             <img :src="`${api}/jobs/${selected.id}/login-qrcode?v=${qrVersion}`" :alt="`${platformLabel(selected.platform)}登录二维码`" />
             <p>请使用{{ qrScanner(selected.platform) }}扫码。部分平台会自动刷新二维码；若二维码过期后没有更新，请重新发起登录。</p>
           </div>
-          <pre class="log" aria-label="任务日志">{{ cleanLog(currentLog) || '正在读取任务日志…' }}</pre>
+          <TaskLog :endpoint="selected.state === 'running' && selected.action.startsWith('upload-') ? `${api}/jobs/${selected.id}/task-browser` : undefined">
+            <pre class="log" aria-label="任务日志">{{ cleanLog(currentLog) || '正在读取任务日志…' }}</pre>
+          </TaskLog>
           <a v-for="name in selected.artifacts" :key="name" class="artifact"
             :href="api + '/jobs/' + selected.id + '/files/' + name" download>
             {{ name === 'sau-rendered.html' ? '下载渲染后的 HTML' : name === 'article.zip' ? '下载 HTML 和配图' : '下载结果 JSON' }}
@@ -289,6 +291,7 @@
 </template>
 
 <script setup>
+import TaskLog from '../components/TaskLog.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'

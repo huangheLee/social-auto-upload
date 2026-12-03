@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from patchright.async_api import Page, Playwright, async_playwright, expect, TimeoutError as BrowserTimeoutError
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from uploader.base_video import BaseVideoUploader
 
 
@@ -429,6 +429,7 @@ class MetaBusinessUploader(BaseVideoUploader):
                 playwright, self.account_file, proxy=self.proxy, headless=self.headless
             )
             try:
+                start_task_browser_view(page, "facebook-page")
                 if await _is_business_logged_out(page):
                     raise RuntimeError("Business Suite 登录态失效，请先执行对应平台 login")
                 await dismiss_guidance_cards(page)

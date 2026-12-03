@@ -14,6 +14,7 @@ import cv2
 from patchright.async_api import Page, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
+from utils.login_browser_view import start_task_browser_view
 from uploader.zhihu_uploader.constants import (
     ZHIHU_ORIGINALITY, ZHIHU_TIMEZONE, ZHIHU_VIDEO_DESCRIPTION_MAX, ZHIHU_VIDEO_EXTENSIONS,
     ZHIHU_VIDEO_MAX_BYTES, ZHIHU_VIDEO_MIN_BYTES, ZHIHU_VIDEO_MAX_SECONDS, ZHIHU_VIDEO_TITLE_MAX,
@@ -208,6 +209,7 @@ class ZhihuVideo:
                     storage_state=str(self.account_file), timezone_id="Asia/Shanghai",
                 )
                 page = await context.new_page()
+                start_task_browser_view(page, "zhihu")
                 response = await page.goto(ZHIHU_VIDEO_URL, wait_until="domcontentloaded", timeout=45000)
                 if response is not None and response.status >= 400:
                     raise RuntimeError(f"知乎视频上传页访问失败，HTTP {response.status}")

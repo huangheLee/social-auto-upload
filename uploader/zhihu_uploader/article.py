@@ -12,6 +12,7 @@ from uuid import uuid4
 from patchright.async_api import Page, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
+from utils.login_browser_view import start_task_browser_view
 from utils.article_render import load_article, ARTICLE_MARKDOWN_EXTENSIONS
 from uploader.zhihu_uploader.constants import (
     ZHIHU_ARTICLE_TITLE_MAX, ZHIHU_ARTICLE_URL, ZHIHU_IMAGE_EXTENSIONS, ZHIHU_TIMEZONE,
@@ -198,6 +199,7 @@ class ZhihuArticle:
                     storage_state=str(self.account_file), timezone_id="Asia/Shanghai",
                 )
                 page = await context.new_page()
+                start_task_browser_view(page, "zhihu")
                 response = await page.goto(ZHIHU_ARTICLE_URL, wait_until="domcontentloaded", timeout=45000)
                 if response is not None and response.status >= 400:
                     raise RuntimeError(f"知乎文章编辑器访问失败，HTTP {response.status}")

@@ -11,6 +11,7 @@ from uuid import uuid4
 from patchright.async_api import Page, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
+from utils.login_browser_view import start_task_browser_view
 from uploader.xueqiu_uploader.constants import (
     XUEQIU_ARTICLE_URL, XUEQIU_DECLARATIONS, XUEQIU_IMAGE_SUFFIXES, XUEQIU_VISIBILITY,
 )
@@ -209,6 +210,7 @@ class XueqiuArticle:
             try:
                 context = await browser.new_context(storage_state=str(self.account_file))
                 page = await context.new_page()
+                start_task_browser_view(page, "xueqiu")
                 response = await page.goto(XUEQIU_ARTICLE_URL, wait_until="domcontentloaded", timeout=45000)
                 if response is not None and response.status >= 400:
                     raise RuntimeError(f"雪球编辑器访问失败，HTTP {response.status}")

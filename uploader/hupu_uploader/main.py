@@ -24,7 +24,7 @@ from pathlib import Path
 
 from patchright.async_api import BrowserContext, Page, Playwright, async_playwright
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.log import hupu_logger
@@ -349,6 +349,7 @@ class HuPuVideo(BaseVideoUploader):
 
         try:
             page = await _new_stealth_page(context)
+            start_task_browser_view(page, "hupu")
             # 直接跳转到视频发布页（绕过首页点击）
             await page.goto(HUPU_PUBLISH_URL, timeout=60000, wait_until="load")
             await page.wait_for_timeout(5000)

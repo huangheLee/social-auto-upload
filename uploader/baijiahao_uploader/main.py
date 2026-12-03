@@ -18,7 +18,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, TimeoutError as PWTimeoutError, async_playwright
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.log import baijiahao_logger
@@ -275,6 +275,7 @@ class BaiJiaHaoVideo(BaseVideoUploader):
 
         try:
             page = await context.new_page()
+            start_task_browser_view(page, "baijiahao")
             await page.goto(BAIJIAHAO_PUBLISH_URL, timeout=120000, wait_until="domcontentloaded")
             baijiahao_logger.info(_msg("🏃", f"开始上传视频: {self.title}"))
 

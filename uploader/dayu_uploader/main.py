@@ -15,6 +15,7 @@ import cv2
 from patchright.async_api import Page, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
+from utils.login_browser_view import start_task_browser_view
 from uploader.base_video import BaseVideoUploader
 from uploader.dayu_uploader.publication import submit_dayu_publication
 from uploader.dayu_uploader.schedule import fill_dayu_schedule, validate_dayu_schedule
@@ -197,6 +198,7 @@ class DayuVideo(BaseVideoUploader):
             try:
                 context = await browser.new_context(storage_state=str(self.account_file), timezone_id="Asia/Shanghai")
                 page = await context.new_page()
+                start_task_browser_view(page, "dayu")
                 await page.goto(DAYU_VIDEO_URL, wait_until="domcontentloaded", timeout=45000)
                 identity = await read_dayu_identity(page)
                 if identity["wmid"] != expected["wmid"]:

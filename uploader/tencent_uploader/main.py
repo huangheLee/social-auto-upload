@@ -20,7 +20,7 @@ from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
 from utils.log import tencent_logger
-from utils.login_browser_view import LOGIN_BROWSER_ENV, serve_login_view
+from utils.login_browser_view import LOGIN_BROWSER_ENV, serve_login_view, start_task_browser_view
 
 TENCENT_LOGIN_URL = "https://channels.weixin.qq.com"
 TENCENT_HOME_URL = "https://channels.weixin.qq.com/platform"
@@ -1257,6 +1257,7 @@ class TencentVideo(TencentBaseUploader):
 
         try:
             page = await context.new_page()
+            start_task_browser_view(page, "tencent")
             tencent_logger.info(_msg("🌐", "正在打开视频号发布页"))
             await self.open_upload_page(page)
             size_mib = Path(self.file_path).stat().st_size / (1024 * 1024)
@@ -1367,6 +1368,7 @@ class TencentNote(TencentBaseUploader):
 
         try:
             page = await context.new_page()
+            start_task_browser_view(page, "tencent")
             await self.open_upload_page(page)
             tencent_logger.info(_msg("🏃", f"开始上传图文，共 {len(self.image_paths)} 张图片"))
 

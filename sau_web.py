@@ -35,7 +35,10 @@ from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 from utils.video_url import download_cover_url, download_video_url
-from utils.login_browser_view import LOGIN_BROWSER_ENV, LOGIN_DOMAINS, LOGIN_KEYS
+from utils.login_browser_view import (
+    LOGIN_BROWSER_ENV, LOGIN_DOMAINS, LOGIN_KEYS, TASK_BROWSER_ENV, TASK_BROWSER_FRAME,
+    TASK_BROWSER_HEARTBEAT, TASK_BROWSER_NEXT_FRAME,
+)
 
 web = Blueprint("sau_web", __name__, url_prefix="/web")
 ROOT = Path(__file__).resolve().parent
@@ -829,7 +832,16 @@ def login_qrcode_path(job):
     return Path(job["temp"].name) / "login-qrcode.png"
 
 
+def job_has_browser_preview(job):
+    return job["action"] == "publish-note" or job["action"].startswith("upload-")
+
+
 def execute_cli(job, argv, environment=None):
+    preview = job_has_browser_preview(job)
+    if preview:
+        environment = dict(os.environ if environment is None else environment)
+        environment.pop(LOGIN_BROWSER_ENV, None)
+        environment[TASK_BROWSER_ENV] = job["temp"].name
     try:
         with subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
@@ -846,6 +858,11 @@ def execute_cli(job, argv, environment=None):
         with jobs_lock:
             job["log"].append(str(exc))
         code = 1
+    finally:
+        if preview:
+            directory = Path(job["temp"].name)
+            for name in (TASK_BROWSER_FRAME, TASK_BROWSER_NEXT_FRAME):
+                (directory / name).unlink(missing_ok=True)
     return code
 
 
@@ -853,6 +870,7 @@ def run_job(job, argv):
     environment = os.environ.copy()
     environment.pop(WEB_LOGIN_QR_ENV, None)
     environment.pop(LOGIN_BROWSER_ENV, None)
+    environment.pop(TASK_BROWSER_ENV, None)
     qr_path = login_qrcode_path(job)
     if job["action"] == "login" and job["platform"] in QR_LOGIN_PLATFORMS:
         environment[WEB_LOGIN_QR_ENV] = str(qr_path)
@@ -1498,6 +1516,25 @@ def login_qrcode(job_id):
         with path.open("rb") as image:
             is_jpeg = image.read(3) == b"\xff\xd8\xff"
         return send_file(path, mimetype="image/jpeg" if is_jpeg else "image/png", conditional=False)
+
+
+@web.get("/jobs/<job_id>/task-browser")
+def task_browser(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job["state"] != "running" or not job_has_browser_preview(job):
+            abort(404)
+        directory = Path(job["temp"].name)
+        (directory / TASK_BROWSER_HEARTBEAT).touch()
+        frame = directory / TASK_BROWSER_FRAME
+        try:
+            if time() - frame.stat().st_mtime < 6:
+                response = send_file(frame, mimetype="image/jpeg", conditional=False)
+                response.headers["Cache-Control"] = "no-store"
+                return response
+        except FileNotFoundError:
+            pass
+        return "", 204, {"Cache-Control": "no-store"}
 
 
 @web.route("/jobs/<job_id>/login-browser", methods=["GET", "POST"])

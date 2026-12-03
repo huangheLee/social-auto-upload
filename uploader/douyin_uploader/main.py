@@ -18,7 +18,7 @@ from patchright.async_api import async_playwright
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
-from utils.login_browser_view import LOGIN_BROWSER_ENV, start_login_view, web_login_launch_options
+from utils.login_browser_view import LOGIN_BROWSER_ENV, start_login_view, web_login_launch_options, start_task_browser_view
 from utils.login_qrcode import WEB_LOGIN_QR_ENV, build_login_qrcode_path
 from utils.login_qrcode import decode_qrcode_from_path
 from utils.login_qrcode import print_terminal_qrcode
@@ -484,6 +484,7 @@ class DouYinBaseUploader(BaseVideoUploader):
 
     async def open_upload_page(self, context) -> Page:
         page = await context.new_page()
+        start_task_browser_view(page, "douyin")
         douyin_logger.info(_msg("🔍", "使用当前上传浏览器验证抖音会话"))
         try:
             logged_in = await _open_douyin_upload_page(page)

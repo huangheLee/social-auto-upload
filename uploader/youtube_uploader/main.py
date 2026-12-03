@@ -16,7 +16,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, async_playwright
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import DEBUG_MODE
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -209,6 +209,7 @@ class YouTubeVideo(BaseVideoUploader):
         context = await browser.new_context(storage_state=self.account_file)
         context = await set_init_script(context)
         page = await context.new_page()
+        start_task_browser_view(page, "youtube")
         page.set_default_timeout(60000)
 
         youtube_logger.info(_msg("🎬", f"开始上传: {Path(self.file_path).name}"))

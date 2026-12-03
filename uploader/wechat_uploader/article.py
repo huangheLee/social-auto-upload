@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from patchright.async_api import Page, async_playwright, expect
 
+from utils.login_browser_view import start_task_browser_view
 from utils.article_render import load_article
 from uploader.wechat_uploader.constants import (
     WECHAT_ARTICLE_PATH, WECHAT_ARTICLE_TITLE_MAX, WECHAT_AUTHOR_MAX,
@@ -238,6 +239,7 @@ class WechatArticle:
                 context = await browser.new_context(
                     storage_state=str(self.account_file), timezone_id="Asia/Shanghai")
                 page = await context.new_page()
+                start_task_browser_view(page, "wechat")
                 token = await read_wechat_token(page)
                 result["token_prefix"] = token[:4] + "***"
                 article_url = build_article_url(token)

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, TimeoutError as PWTimeoutError, async_playwright
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
+from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -683,6 +683,7 @@ class AlipayVideo(BaseVideoUploader):
 
         try:
             page = await context.new_page()
+            start_task_browser_view(page, "alipay")
             await self.open_upload_page(page)
             alipay_logger.info(_msg("🏃", f"开始上传视频: {self.title}"))
 
