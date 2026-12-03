@@ -9,7 +9,6 @@
             filterable automatic-dropdown aria-label="查看账号分组" placeholder="查看多个分组">
             <el-option v-for="group in accountFilters" :key="group.id" :label="group.name" :value="group.id" />
           </el-select>
-          <span class="hint">{{ maintenance.checking ? '正在自动检查账号' : '每 30 分钟自动检查登录状态' }}</span>
           <el-button v-show="false" :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
         </div>
       </div>
@@ -78,7 +77,11 @@
           <template #default="{ row }">{{ accountStatus(row) }}</template>
         </el-table-column>
         <el-table-column label="最近检测" min-width="155">
-          <template #default="{ row }">{{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '—' }}</template>
+          <template #default="{ row }">
+            <span class="account-check-time" :class="{ 'is-fresh': hasFreshCheck(row) }">
+              {{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '未检测' }}
+            </span>
+          </template>
         </el-table-column>
         <el-table-column label="操作" min-width="215">
           <template #default="{ row }">
@@ -89,6 +92,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <p class="hint account-check-note">{{ maintenance.checking ? '正在自动检查账号' : '每 30 分钟自动检查登录状态' }}</p>
       <el-dialog v-model="sessionUploadOpen" :title="sessionUpload.replace ? '替换账号会话' : '上传本地会话'"
         width="min(510px, 94vw)" :close-on-click-modal="!uploadingSession" append-to-body>
         <el-form label-position="top" @submit.prevent="uploadSession">
@@ -286,6 +290,8 @@ const newGroupName = ref('')
 const groupInput = ref(null)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
+const checkClock = ref(Date.now())
+const checkFreshness = 3 * 60 * 60 * 1000
 const tableAccounts = computed(() => {
   const rows = [...maintenance.value.accounts]
   const saved = new Set(rows.map(accountRowKey))
@@ -462,6 +468,7 @@ watch([platform, catalog], async ([key], _previous, onCleanup) => {
 
 async function refreshMaintenance(reportError = false) {
   const revision = maintenanceRevision
+  checkClock.value = Date.now()
   try {
     const updated = await request('/account-maintenance')
     if (revision !== maintenanceRevision) return
@@ -580,6 +587,11 @@ function accountStatus(row) {
   const active = jobs.value.find(job => job.state === 'running' && job.platform === row.platform && job.account === row.alias)
   if (active) return active.action === 'login' ? '正在更新会话' : '检查中'
   return statusLabels[row.state] || statusLabels.unchecked
+}
+
+function hasFreshCheck(row) {
+  const age = checkClock.value - row.checked_at * 1000
+  return row.state === 'valid' && !!row.checked_at && age >= 0 && age <= checkFreshness
 }
 
 function accountRowKey(row) {
@@ -959,7 +971,9 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .group-heading { flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .group-heading h2 { margin-bottom: 0; }
 .group-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.group-actions .hint { margin-top: 0; }
+.account-check-note { margin: 8px 0 0; text-align: end; }
+.account-check-time { color: #b42318; }
+.account-check-time.is-fresh { color: #207443; }
 .group-actions .account-group-filter { width: min(190px, 100%); }
 .add-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .add-account-row .add-account-platform { width: min(240px, 100%); }
