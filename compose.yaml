@@ -13,6 +13,7 @@ services:
     environment:
       SAU_WEB_USERNAME: "${SAU_WEB_USERNAME:?Set SAU_WEB_USERNAME in .env}"
       SAU_WEB_PASSWORD: "${SAU_WEB_PASSWORD:?Set SAU_WEB_PASSWORD in .env}"
+      SAU_WEB_PUBLIC_HOST: "${SAU_WEB_PUBLIC_HOST:-publish.zijing.org.cn}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - ./db:/app/db

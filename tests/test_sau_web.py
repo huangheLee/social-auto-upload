@@ -126,7 +126,7 @@ class WebWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.post("/web/jobs", data={"platform": "article", "action": "themes"}).status_code, 403)
 
     def test_local_reverse_proxy_can_forward_public_domain(self):
-        host = "video.zijing.org.cn"
+        host = "publish.zijing.org.cn"
         with patch.dict(os.environ, {"SAU_WEB_USERNAME": "", "SAU_WEB_PASSWORD": ""}):
             self.assertEqual(self.client.get("/", headers={"Host": host}).status_code, 503)
 
@@ -159,13 +159,19 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(self.client.get("/web/health").status_code, 204)
             self.assertEqual(self.client.get("/web/health", headers={"Host": host}).status_code, 401)
         self.assertEqual(self.client.get(
-            "/web/catalog", headers={"Host": "video.zijing.org.cn", "Origin": "https://example.com"},
+            "/web/catalog", headers={"Host": host, "Origin": "https://example.com"},
         ).status_code, 403)
 
         self.assertEqual(self.client.get(
-            "/web/catalog", headers={"Host": "video.zijing.org.cn"},
+            "/web/catalog", headers={"Host": host},
             environ_overrides={"REMOTE_ADDR": "203.0.113.5"},
         ).status_code, 403)
+        with patch.dict(os.environ, {"SAU_WEB_PUBLIC_HOST": "custom.example.com",
+                                     "SAU_WEB_USERNAME": "operator", "SAU_WEB_PASSWORD": "test-password"}):
+            allowed = self.client.get("/", headers={"Host": "custom.example.com"})
+            self.assertEqual((allowed.status_code, allowed.location), (302, "/sign-in"))
+            self.assertEqual(self.client.get("/", headers={"Host": host}).status_code, 403)
+            self.assertEqual(self.client.get("/web/catalog", headers={"Host": "custom.example.com"}).status_code, 401)
 
     def test_platform_login_publishes_and_refreshes_job_qr(self):
         async def simulate_login(platform, setup_name):

@@ -70,6 +70,8 @@ ssh -N -L 5173:127.0.0.1:5173 用户名@服务器
 
 ## 域名访问验证
 
+工作台默认使用 `publish.zijing.org.cn`。更换域名时，在 `.env` 中设置 `SAU_WEB_PUBLIC_HOST`，只填域名，并让 Nginx 的 `server_name` 使用同一个值。
+
 Linux 直接启动时也可将 `.env.example` 复制为项目根目录的 `.env`，填写 `SAU_WEB_USERNAME` 和 `SAU_WEB_PASSWORD`。已有 `.env` 可直接沿用。进程环境变量优先，其次是 `.env`，最后是 `conf.py`。修改后重启后端。
 域名入口通过 `/sign-in` 页面登录，支持 HTTP 和 HTTPS。登录会话有效期为 12 小时，重启后端后需重新登录。页面、API、视频预览和下载共用同一会话。
 配置 Nginx 反向代理时保留访问域名、协议和 Cookie：

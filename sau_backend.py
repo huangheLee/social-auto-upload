@@ -19,7 +19,7 @@ from sau_accounts import group_folder_names
 from sau_web import account_name, legacy_path, migrate_flat_cookies, start_account_scheduler, web
 
 app = Flask(__name__)
-PUBLIC_WEB_HOST = "video.zijing.org.cn"
+DEFAULT_PUBLIC_WEB_HOST = "publish.zijing.org.cn"
 WEB_SESSION_COOKIE = "sau_workspace_session"
 WEB_SESSION_SECONDS = 12 * 60 * 60
 web_session_key = token_bytes(32)
@@ -31,11 +31,12 @@ app.register_blueprint(web)
 app.config["MAX_CONTENT_LENGTH"] = 21 * 1024 ** 3
 
 
+def web_setting(key, default=""):
+    return os.environ.get(key, app.config.get(key, getattr(conf, key, default)))
+
+
 def web_credentials():
-    return tuple(
-        os.environ.get(key, app.config.get(key, getattr(conf, key, "")))
-        for key in ("SAU_WEB_USERNAME", "SAU_WEB_PASSWORD")
-    )
+    return web_setting("SAU_WEB_USERNAME"), web_setting("SAU_WEB_PASSWORD")
 
 
 def session_stamp(username, password):
@@ -52,25 +53,26 @@ def has_web_session(username, password):
 
 @app.before_request
 def protect_local_requests():
-    host = request.host.split(":")[0]
+    host = request.host.split(":")[0].lower()
+    public_host = web_setting("SAU_WEB_PUBLIC_HOST", DEFAULT_PUBLIC_WEB_HOST).strip().lower()
     origin = request.headers.get("Origin")
     allowed_origins = {
         f"http://{request.host}",
         f"https://{request.host}",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
-        f"http://{PUBLIC_WEB_HOST}",
-        f"https://{PUBLIC_WEB_HOST}",
+        f"http://{public_host}",
+        f"https://{public_host}",
     }
     peer = ipaddress.ip_address(request.remote_addr or "0.0.0.0")
     container_peer = os.getenv("SAU_WEB_CONTAINER") == "1" and peer.is_private
     if (not (peer.is_loopback or container_peer)
-            or host not in {"localhost", "127.0.0.1", PUBLIC_WEB_HOST}
+            or host not in {"localhost", "127.0.0.1", public_host}
             or request.headers.get("Sec-Fetch-Site") == "cross-site"
             or (origin and origin not in allowed_origins)):
         return jsonify(error="仅支持本机访问"), 403
     expected_user, expected_password = web_credentials()
-    if host == PUBLIC_WEB_HOST:
+    if host == public_host:
         if not expected_user or not expected_password:
             return jsonify(error="管理员尚未配置 Web 登录账号和密码"), 503
     if expected_user or expected_password:
@@ -874,7 +876,7 @@ def sse_stream(status_queue):
 
 def create_web_service():
     settings = dotenv_values(Path(BASE_DIR) / ".env", interpolate=False)
-    for key in ("SAU_WEB_USERNAME", "SAU_WEB_PASSWORD"):
+    for key in ("SAU_WEB_USERNAME", "SAU_WEB_PASSWORD", "SAU_WEB_PUBLIC_HOST"):
         if settings.get(key) is not None:
             app.config[key] = settings[key]
     initialize_legacy_database(Path(BASE_DIR) / "db" / "database.db")
