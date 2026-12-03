@@ -44,17 +44,14 @@
             </div>
           </template>
           <template #default="{ row }">
-            <el-select automatic-dropdown v-if="row.id !== 'new'" :model-value="row.mappings[platform]" filterable clearable
-              :aria-label="`${row.name}的${platformLabel(platform)}合集`"
-              :disabled="unavailable" :placeholder="knownNames(platform).length ? '选择合集' : '请先维护选项'"
-              @change="linkCollection(row, platform, $event)">
-              <el-option v-for="name in knownNames(platform)" :key="name" :label="name" :value="name" />
-              <template #empty>
-                <div class="empty-options">
-                  <el-button link type="primary" @click="editPlatform(platform)">录入平台合集名称</el-button>
-                </div>
-              </template>
-            </el-select>
+            <div v-if="row.id !== 'new'" class="collection-name">
+              <span :class="{ 'unlinked-collection': !row.mappings[platform] }">{{ row.mappings[platform] || '未关联' }}</span>
+              <button type="button" class="collection-icon collection-edit"
+                :aria-label="`修改${row.name}的${platformLabel(platform)}合集关联`"
+                title="修改合集关联" :disabled="unavailable" @click="editLink(row, platform)">
+                <el-icon><EditPen /></el-icon>
+              </button>
+            </div>
           </template>
         </el-table-column>
         <el-table-column v-if="showAddColumn" key="new-platform" :width="addingColumn ? 210 : 64">
@@ -71,6 +68,23 @@
         </el-table-column>
       </el-table>
     </section>
+
+    <el-dialog v-model="linkOpen" title="修改平台合集关联"
+      width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
+      <el-form label-position="top" :disabled="saving" @submit.prevent="saveLink">
+        <el-form-item :label="`${linkDraft.rowName} · ${platformLabel(linkDraft.platform)}`">
+          <el-select v-model="linkDraft.name" automatic-dropdown filterable clearable
+            aria-label="平台合集" placeholder="选择合集" no-data-text="请先在平台列头录入合集选项">
+            <el-option v-for="name in knownNames(linkDraft.platform)" :key="name" :label="name" :value="name" />
+          </el-select>
+        </el-form-item>
+        <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
+        <div class="dialog-actions">
+          <el-button :disabled="saving" @click="linkOpen = false">取消</el-button>
+          <el-button type="primary" native-type="submit" :loading="saving">保存</el-button>
+        </div>
+      </el-form>
+    </el-dialog>
 
     <el-dialog v-model="platformOpen" title="维护平台合集选项"
       width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
@@ -113,6 +127,8 @@ const saving = ref(false)
 const loadError = ref('')
 const actionError = ref('')
 const platformOpen = ref(false)
+const linkOpen = ref(false)
+const linkDraft = ref({})
 const nameDraft = ref(null)
 const nameInput = ref(null)
 const platformDraft = ref({})
@@ -288,16 +304,34 @@ async function savePlatformOptions(kind, platform, names) {
   else platformOptions.value[index] = data
 }
 
-async function linkCollection(row, platform, name) {
+function editLink(row, platform) {
+  linkDraft.value = { id: row.id, rowName: row.name, platform, name: row.mappings[platform] || '' }
+  actionError.value = ''
+  linkOpen.value = true
+}
+
+async function saveLink() {
   if (saving.value) return
+  const { id, platform, name } = linkDraft.value
+  const row = collections.value.find(item => item.id === id)
+  if (!row) {
+    actionError.value = '本地合集已不存在，请刷新页面'
+    return
+  }
+  if (name === (row.mappings[platform] || '')) {
+    linkOpen.value = false
+    return
+  }
   const mappings = { ...row.mappings }
   if (name) mappings[platform] = name
   else delete mappings[platform]
+  actionError.value = ''
   saving.value = true
   try {
     await saveRow({ ...row, mappings })
+    linkOpen.value = false
   } catch (cause) {
-    ElMessage.error(cause.response?.data?.error || '保存平台关联失败')
+    actionError.value = cause.response?.data?.error || '保存平台关联失败'
   } finally {
     saving.value = false
   }
@@ -378,6 +412,6 @@ onMounted(async () => {
 .collection-name:hover .collection-icon, .collection-name:focus-within .collection-icon { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .collection-name .collection-icon { opacity: 1; pointer-events: auto; } }
 .dialog-actions { display: flex; justify-content: flex-end; }
-.empty-options { padding: 10px; text-align: center; }
+.unlinked-collection { color: #66758a; }
 .dialog-actions { margin: 16px 0 0; }
 </style>
