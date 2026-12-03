@@ -7,76 +7,88 @@
 
     <section class="collection-panel" v-loading="loading">
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-      <el-table :key="`${kind}:${columns.join(',')}`" :data="tableRows" row-key="id" :span-method="collectionCellSpan">
-        <el-table-column label="本地合集" min-width="160">
-          <template #default="{ row }">
-            <div v-if="row.id === 'new'" class="add-collection-row">
-              <el-input v-if="addingRow" ref="newRowInput" v-model="newRow.name" maxlength="80"
-                aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
-                @keydown.enter="submitRow" @keydown.esc="cancelRow" />
-              <button v-else type="button" class="collection-icon collection-add" aria-label="添加合集"
-                title="添加合集" :disabled="unavailable" @click="addRow">+</button>
-            </div>
-            <el-input v-else-if="nameDraft?.id === row.id" ref="nameInput" v-model="nameDraft.name"
-              aria-label="修改本地合集名称" maxlength="80" :disabled="saving"
-              @keydown.enter="saveName(row, $event)" @keydown.esc="cancelNameEdit" />
-            <div v-else class="collection-name">
-              <OrderHandle v-if="visibleCollections.length > 1" :label="`拖动排序合集 ${row.name}`"
-                :data-order-key="row.id"
-              @dragstart="collectionOrder.start($event, row.id, 'row')" @dragend="collectionOrder.end"
-                @keydown="collectionOrder.keyboard($event, row.id)" />
-              <span>{{ row.name }}</span>
-              <button type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${row.name}`"
-                title="修改合集名称" :disabled="unavailable" @click="editName(row)">
-                <el-icon><EditPen /></el-icon>
-              </button>
-              <button type="button" class="collection-icon collection-remove" :aria-label="`删除合集 ${row.name}`"
-                title="删除合集" :disabled="unavailable" @click="remove(row)">×</button>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column v-for="platform in columns" :key="platform" :class-name="`order-column-${platform}`" :min-width="210">
+      <el-table :key="`${kind}:${visibleCollections.map(item => item.id).join(',')}`"
+        :data="orderedAccounts" row-key="id" empty-text="暂无可关联的账号或平台">
+        <el-table-column label="账号" min-width="230" fixed="left">
           <template #header>
             <div class="collection-name">
-              <OrderHandle v-if="columns.length > 1" :label="`拖动排序平台 ${platformLabel(platform)}`"
-                :data-order-key="platform"
-              @dragstart="platformOrder.start($event, platform, 'column')" @dragend="platformOrder.end"
-                @keydown="platformOrder.keyboard($event, platform, true)" />
-              <span>{{ platformLabel(platform) }}</span>
-              <button type="button" class="collection-icon collection-edit" :aria-label="`修改${platformLabel(platform)}合集选项`"
-                title="修改平台合集选项" :disabled="unavailable" @click="editPlatform(platform)">
-                <el-icon><EditPen /></el-icon>
-              </button>
-              <button type="button" class="collection-icon collection-remove" :aria-label="`删除${platformLabel(platform)}平台列`"
-                title="删除平台列" :disabled="unavailable" @click="removePlatform(platform)">×</button>
+              <span>账号</span>
+              <el-select v-if="addingPlatform" ref="newPlatformSelect" filterable automatic-dropdown
+                aria-label="关联平台" placeholder="选择平台" :disabled="saving"
+                @change="addPlatform" @keydown.esc="cancelPlatform">
+                <el-option v-for="platform in availablePlatforms" :key="platform.key"
+                  :label="platform.label" :value="platform.key" />
+              </el-select>
+              <button v-else-if="availablePlatforms.length" type="button" class="collection-icon collection-add"
+                aria-label="关联平台" title="关联平台" :disabled="unavailable" @click="showPlatformPicker">+</button>
             </div>
           </template>
-          <template #default="{ row }">
-            <div v-if="row.id !== 'new'" class="collection-name">
-              <a v-if="collectionLinks[platform]" class="platform-collection-link"
-                :href="collectionLinks[platform].href" target="_blank" rel="noopener noreferrer"
-                :title="collectionLinkLabel(platform)" :aria-label="`${row.mappings[platform] || '未关联'}，${collectionLinkLabel(platform)}`">
-                <span>{{ row.mappings[platform] || '未关联' }}</span><el-icon><Link /></el-icon>
-              </a>
-              <span v-else :class="{ 'unlinked-collection': !row.mappings[platform] }">{{ row.mappings[platform] || '未关联' }}</span>
+          <template #default="{ row: account }">
+            <div class="collection-name">
+              <OrderHandle v-if="orderedAccounts.length > 1" :label="`拖动排序账号 ${account.label}`"
+                :data-order-key="account.id" @dragstart="accountOrder.start($event, account.id, 'row')"
+                @dragend="accountOrder.end" @keydown="accountOrder.keyboard($event, account.id)" />
+              <div class="collection-account">
+                <span :title="account.alias">{{ account.label }}</span>
+                <small>{{ account.alias ? platformLabel(account.platform) : '暂无账号' }}</small>
+              </div>
               <button type="button" class="collection-icon collection-edit"
-                :aria-label="`修改${row.name}的${platformLabel(platform)}合集关联`"
-                title="修改合集关联" :disabled="unavailable" @click="editLink(row, platform)">
+                :aria-label="`修改${platformLabel(account.platform)}合集选项`"
+                title="修改平台共有的合集选项" :disabled="unavailable" @click="editPlatform(account.platform)">
+                <el-icon><EditPen /></el-icon>
+              </button>
+              <button v-if="configuredPlatforms.includes(account.platform)" type="button"
+                class="collection-icon collection-remove" :aria-label="`清除${platformLabel(account.platform)}合集配置`"
+                title="清除平台合集配置" :disabled="unavailable" @click="removePlatform(account.platform)">×</button>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column v-for="item in visibleCollections" :key="item.id"
+          :class-name="`order-column-${item.id}`" :min-width="210">
+          <template #header>
+            <el-input v-if="nameDraft?.id === item.id"
+              :ref="element => { nameInput = element }" v-model="nameDraft.name"
+              aria-label="修改本地合集名称" maxlength="80" :disabled="saving"
+              @keydown.enter="saveName(item, $event)" @keydown.esc="cancelNameEdit" />
+            <div v-else class="collection-name">
+              <OrderHandle v-if="visibleCollections.length > 1" :label="`拖动排序合集 ${item.name}`"
+                :data-order-key="item.id" @dragstart="collectionOrder.start($event, item.id, 'column')"
+                @dragend="collectionOrder.end" @keydown="collectionOrder.keyboard($event, item.id, true)" />
+              <span>{{ item.name }}</span>
+              <button type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${item.name}`"
+                title="修改合集名称" :disabled="unavailable" @click="editName(item)">
+                <el-icon><EditPen /></el-icon>
+              </button>
+              <button type="button" class="collection-icon collection-remove" :aria-label="`删除合集 ${item.name}`"
+                title="删除合集" :disabled="unavailable" @click="remove(item)">×</button>
+            </div>
+          </template>
+          <template #default="{ row: account }">
+            <div class="collection-name">
+              <a v-if="collectionLinks[account.platform]" class="platform-collection-link"
+                :href="collectionLinks[account.platform].href" target="_blank" rel="noopener noreferrer"
+                :title="collectionLinkLabel(account.platform)"
+                :aria-label="`${item.mappings[account.platform] || '未关联'}，${collectionLinkLabel(account.platform)}`">
+                <span>{{ item.mappings[account.platform] || '未关联' }}</span><el-icon><Link /></el-icon>
+              </a>
+              <span v-else :class="{ 'unlinked-collection': !item.mappings[account.platform] }">
+                {{ item.mappings[account.platform] || '未关联' }}
+              </span>
+              <button type="button" class="collection-icon collection-edit"
+                :aria-label="`修改${item.name}的${account.label}合集关联`"
+                title="修改平台共有的合集关联" :disabled="unavailable" @click="editLink(item, account.platform)">
                 <el-icon><EditPen /></el-icon>
               </button>
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="showAddColumn" key="new-platform" :width="addingColumn ? 210 : 64">
+        <el-table-column key="new-collection" :width="addingRow ? 210 : 64">
           <template #header>
-            <el-select v-if="addingColumn" ref="newColumnSelect" filterable automatic-dropdown
-              aria-label="新平台列" placeholder="选择平台" :disabled="saving"
-              @change="saveColumn" @keydown.esc="cancelColumn">
-              <el-option v-for="platform in availablePlatforms" :key="platform.key"
-                :label="platform.label" :value="platform.key" />
-            </el-select>
-            <button v-else type="button" class="collection-icon collection-add" aria-label="关联平台"
-              title="关联平台" :disabled="unavailable" @click="addColumn">+</button>
+            <el-input v-if="addingRow" ref="newRowInput" v-model="newRow.name" maxlength="80"
+              aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
+              @keydown.enter="submitRow" @keydown.esc="cancelRow" />
+            <button v-else type="button" class="collection-icon collection-add" aria-label="添加合集"
+              title="添加合集" :disabled="unavailable" @click="addRow">+</button>
           </template>
         </el-table-column>
       </el-table>
@@ -86,8 +98,9 @@
       width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
       <el-form label-position="top" :disabled="saving" @submit.prevent="saveLink">
         <el-form-item :label="`${linkDraft.rowName} · ${platformLabel(linkDraft.platform)}`">
+          <small>同平台账号共用此关联。</small>
           <el-select v-model="linkDraft.name" automatic-dropdown filterable clearable
-            aria-label="平台合集" placeholder="选择合集" no-data-text="请先在平台列头录入合集选项">
+            aria-label="平台合集" placeholder="选择合集" no-data-text="请先在账号行录入平台合集选项">
             <el-option v-for="name in knownNames(linkDraft.platform)" :key="name" :label="name" :value="name" />
           </el-select>
         </el-form-item>
@@ -138,6 +151,7 @@ const kind = ref('video')
 const collections = ref([])
 const platformOptions = ref([])
 const catalog = ref([])
+const accounts = ref([])
 const loading = ref(true)
 const saving = ref(false)
 const loadError = ref('')
@@ -149,37 +163,44 @@ const nameDraft = ref(null)
 const nameInput = ref(null)
 const platformDraft = ref({})
 const newRow = ref(null)
-const newColumn = ref(null)
+const platformPicker = ref(null)
 const newRowInput = ref(null)
-const newColumnSelect = ref(null)
+const newPlatformSelect = ref(null)
 
 const unavailable = computed(() => loading.value || saving.value || !!loadError.value)
 const collectionOrder = useListOrder(() => `collections:${kind.value}`,
   computed(() => collections.value.filter(row => row.kind === kind.value)), row => row.id)
 const visibleCollections = collectionOrder.items
 const addingRow = computed(() => newRow.value?.kind === kind.value)
-const addingColumn = computed(() => newColumn.value?.kind === kind.value)
-const tableRows = computed(() => [...visibleCollections.value, { id: 'new' }])
+const addingPlatform = computed(() => platformPicker.value?.kind === kind.value)
 const visibleOptions = computed(() => platformOptions.value.filter(row => row.kind === kind.value))
 const eligiblePlatforms = computed(() => catalog.value.filter(platform => platform.actions.some(action =>
   kind.value === 'video'
     ? action.key === 'upload-video' && action.fields.some(field => ['collection', 'playlist'].includes(field.key))
     : ['upload-note', 'upload-article'].includes(action.key),
 )))
-const platformOrder = useListOrder(() => `collection-platforms:${kind.value}`, computed(() => [...new Set([
+const configuredPlatforms = computed(() => [...new Set([
   ...visibleOptions.value.map(row => row.platform),
   ...visibleCollections.value.flatMap(row => Object.keys(row.mappings)),
+])])
+const platformOrder = useListOrder(() => `collection-platforms:${kind.value}`, computed(() => [...new Set([
+  ...configuredPlatforms.value,
+  ...eligiblePlatforms.value.filter(platform => accounts.value.some(account => account.platform === platform.key))
+    .map(platform => platform.key),
 ])]))
-const columns = platformOrder.items
+const accountRows = computed(() => platformOrder.items.value.flatMap(platform => {
+  const matches = accounts.value.filter(account => account.platform === platform)
+  if (!matches.length) return [{ id: platform, platform, label: platformLabel(platform) }]
+  return matches.map(account => ({
+    ...account, id: JSON.stringify([platform, account.alias]), label: account.remark || account.alias,
+  }))
+}))
+const accountOrder = useListOrder(() => `collection-accounts:${kind.value}`, accountRows, account => account.id)
+const orderedAccounts = accountOrder.items
 const collectionLinks = computed(() => Object.fromEntries(
-  columns.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
+  platformOrder.items.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
 ))
-const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !columns.value.includes(platform.key)))
-const showAddColumn = computed(() => addingColumn.value || availablePlatforms.value.length)
-
-function collectionCellSpan({ row, columnIndex }) {
-  if (row.id === 'new') return columnIndex === 0 ? [1, columns.value.length + (showAddColumn.value ? 2 : 1)] : [0, 0]
-}
+const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !platformOrder.items.value.includes(platform.key)))
 
 function platformLabel(key) {
   return catalog.value.find(platform => platform.key === key)?.label || key
@@ -247,24 +268,24 @@ async function submitRow(event) {
   }
 }
 
-async function addColumn() {
-  newColumn.value = { kind: kind.value }
+async function showPlatformPicker() {
+  platformPicker.value = { kind: kind.value }
   await nextTick()
-  newColumnSelect.value?.focus()
+  newPlatformSelect.value?.focus()
 }
 
-function cancelColumn() {
-  if (!saving.value) newColumn.value = null
+function cancelPlatform() {
+  if (!saving.value) platformPicker.value = null
 }
 
-async function saveColumn(platform) {
+async function addPlatform(platform) {
   if (saving.value || !platform) return
   saving.value = true
   try {
-    await savePlatformOptions(newColumn.value.kind, platform, [])
-    newColumn.value = null
+    await savePlatformOptions(platformPicker.value.kind, platform, [])
+    platformPicker.value = null
   } catch (cause) {
-    ElMessage.error(cause.response?.data?.error || '添加平台列失败')
+    ElMessage.error(cause.response?.data?.error || '关联平台失败')
   } finally {
     saving.value = false
   }
@@ -386,7 +407,7 @@ async function remove(row) {
 async function removePlatform(platform) {
   const selectedKind = kind.value
   try {
-    await ElMessageBox.confirm(`删除「${platformLabel(platform)}」平台列及该列的所有合集关联？`, '删除平台列', {
+    await ElMessageBox.confirm(`清除「${platformLabel(platform)}」的合集选项及所有合集关联？`, '清除平台合集配置', {
       type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
     })
   } catch {
@@ -400,7 +421,7 @@ async function removePlatform(platform) {
       if (row.kind === selectedKind) delete row.mappings[platform]
     }
   } catch (cause) {
-    ElMessage.error(cause.response?.data?.error || '删除平台列失败')
+    ElMessage.error(cause.response?.data?.error || '清除平台合集配置失败')
   } finally {
     saving.value = false
   }
@@ -408,9 +429,11 @@ async function removePlatform(platform) {
 
 onMounted(async () => {
   try {
-    const [platforms, saved, options] = await Promise.all([
+    const [platforms, saved, options, maintenance] = await Promise.all([
       axios.get(api + '/catalog'), axios.get(endpoint), axios.get(endpoint + '/platform-options'),
+      axios.get(api + '/account-maintenance'),
     ])
+    accounts.value = maintenance.data.accounts
     catalog.value = platforms.data
     collections.value = saved.data
     platformOptions.value = options.data
@@ -425,8 +448,9 @@ onMounted(async () => {
 <style scoped>
 .collection-workspace { max-width: 1540px; margin: 0 auto; color: #182433; }
 .collection-panel { padding: 16px; border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
-.add-collection-row .el-input { width: min(240px, 100%); }
-.collection-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.collection-account { display: grid; line-height: 1.4; }
+.collection-account small { color: var(--el-text-color-secondary); }
+.collection-name { display: flex; align-items: center; gap: 4px; max-width: 100%; }
 .collection-name span { overflow-wrap: anywhere; }
 .collection-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #337ecc; font: inherit; cursor: pointer; }
 .collection-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
@@ -435,9 +459,9 @@ onMounted(async () => {
 .collection-add:hover:not(:disabled), .collection-edit:hover:not(:disabled) { background: #d9ecff; }
 .collection-remove { color: #b23b3b; font-size: 17px; }
 .collection-remove:hover:not(:disabled) { background: #fef0f0; }
-.collection-name .collection-icon { width: 26px; height: 26px; opacity: 0; pointer-events: none; }
+.collection-name .collection-icon:not(.collection-add) { width: 26px; height: 26px; opacity: 0; pointer-events: none; }
 .collection-name:hover .collection-icon, .collection-name:focus-within .collection-icon { opacity: 1; pointer-events: auto; }
-@media (hover: none) { .collection-name .collection-icon { opacity: 1; pointer-events: auto; } }
+@media (hover: none) { .collection-name .collection-icon:not(.collection-add) { opacity: 1; pointer-events: auto; } }
 .dialog-actions { display: flex; justify-content: flex-end; }
 .platform-collection-link { display: inline-flex; align-items: center; gap: 4px; color: var(--el-color-primary-dark-2); }
 .platform-collection-link:hover { text-decoration: underline; }
