@@ -8,12 +8,19 @@
 
     <section class="collection-panel" v-loading="loading">
       <div class="collection-actions">
-        <el-button type="primary" :disabled="unavailable" @click="editName()">添加本地合集</el-button>
-        <el-button :disabled="unavailable || !availablePlatforms.length" @click="editPlatform()">添加平台列</el-button>
+        <el-button type="primary" :disabled="unavailable || addingRow" @click="addRow">添加合集</el-button>
+        <el-button :disabled="unavailable || addingColumn || !availablePlatforms.length" @click="addColumn">关联平台</el-button>
       </div>
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-      <el-table :data="visibleCollections" row-key="id" empty-text="暂无本地合集">
-        <el-table-column prop="name" label="本地合集" min-width="160" />
+      <el-table :data="tableRows" row-key="id" empty-text="暂无本地合集">
+        <el-table-column label="本地合集" min-width="160">
+          <template #default="{ row }">
+            <el-input v-if="row.id === 'new'" ref="newRowInput" v-model="newRow.name" maxlength="80"
+              aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
+              @keydown.enter="submitRow" @keydown.esc="cancelRow" />
+            <span v-else>{{ row.name }}</span>
+          </template>
+        </el-table-column>
         <el-table-column v-for="platform in columns" :key="platform" :min-width="210">
           <template #header>
             <div class="platform-heading">
@@ -22,7 +29,7 @@
             </div>
           </template>
           <template #default="{ row }">
-            <el-select :model-value="row.mappings[platform]" filterable clearable
+            <el-select v-if="row.id !== 'new'" :model-value="row.mappings[platform]" filterable clearable
               :aria-label="`${row.name}的${platformLabel(platform)}合集`"
               :disabled="unavailable" :placeholder="knownNames(platform).length ? '选择合集' : '请先维护选项'"
               @change="linkCollection(row, platform, $event)">
@@ -35,16 +42,35 @@
             </el-select>
           </template>
         </el-table-column>
+        <el-table-column v-if="addingColumn" key="new-platform" :min-width="220">
+          <template #header>
+            <div class="platform-heading">
+              <el-select ref="newColumnSelect" :model-value="newColumn.platform" filterable
+                aria-label="新平台列" placeholder="选择平台" :disabled="saving"
+                @change="saveColumn" @keydown.esc="cancelColumn">
+                <el-option v-for="platform in availablePlatforms" :key="platform.key"
+                  :label="platform.label" :value="platform.key" />
+              </el-select>
+              <el-button link :disabled="saving" @click="cancelColumn">取消</el-button>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="122">
           <template #default="{ row }">
-            <el-button link type="primary" :disabled="unavailable" @click="editName(row)">改名</el-button>
-            <el-button link type="danger" :disabled="unavailable" @click="remove(row)">删除</el-button>
+            <template v-if="row.id === 'new'">
+              <el-button link type="primary" :disabled="saving" @click="submitRow">保存</el-button>
+              <el-button link :disabled="saving" @click="cancelRow">取消</el-button>
+            </template>
+            <template v-else>
+              <el-button link type="primary" :disabled="unavailable" @click="editName(row)">改名</el-button>
+              <el-button link type="danger" :disabled="unavailable" @click="remove(row)">删除</el-button>
+            </template>
           </template>
         </el-table-column>
       </el-table>
     </section>
 
-    <el-dialog v-model="nameOpen" :title="nameDraft.id ? '修改本地合集名称' : '添加本地合集'"
+    <el-dialog v-model="nameOpen" title="修改本地合集名称"
       width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
       <el-form label-position="top" :disabled="saving" @submit.prevent="saveName">
         <el-form-item label="本地合集名称">
@@ -58,12 +84,12 @@
       </el-form>
     </el-dialog>
 
-    <el-dialog v-model="platformOpen" :title="platformDraft.existing ? '维护平台合集选项' : '添加平台列'"
+    <el-dialog v-model="platformOpen" title="维护平台合集选项"
       width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
       <el-form label-position="top" :disabled="saving" @submit.prevent="savePlatform">
         <el-form-item label="平台">
-          <el-select v-model="platformDraft.platform" :disabled="platformDraft.existing" placeholder="选择平台">
-            <el-option v-for="platform in platformDraft.existing ? eligiblePlatforms : availablePlatforms"
+          <el-select v-model="platformDraft.platform" disabled>
+            <el-option v-for="platform in eligiblePlatforms"
               :key="platform.key" :label="platform.label" :value="platform.key" />
           </el-select>
         </el-form-item>
@@ -82,7 +108,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 
@@ -101,9 +127,17 @@ const nameOpen = ref(false)
 const platformOpen = ref(false)
 const nameDraft = ref({})
 const platformDraft = ref({})
+const newRow = ref(null)
+const newColumn = ref(null)
+const newRowInput = ref(null)
+const newColumnSelect = ref(null)
 
 const unavailable = computed(() => loading.value || saving.value || !!loadError.value)
 const visibleCollections = computed(() => collections.value.filter(row => row.kind === kind.value))
+const addingRow = computed(() => newRow.value?.kind === kind.value)
+const addingColumn = computed(() => newColumn.value?.kind === kind.value)
+const tableRows = computed(() => addingRow.value
+  ? [...visibleCollections.value, newRow.value] : visibleCollections.value)
 const visibleOptions = computed(() => platformOptions.value.filter(row => row.kind === kind.value))
 const eligiblePlatforms = computed(() => catalog.value.filter(platform => platform.actions.some(action =>
   kind.value === 'video'
@@ -128,18 +162,71 @@ function knownNames(platform) {
 }
 
 function editName(row) {
-  nameDraft.value = row ? { ...row } : { kind: kind.value, name: '', mappings: {} }
+  nameDraft.value = { ...row }
   actionError.value = ''
   nameOpen.value = true
 }
 
 function editPlatform(platform) {
   platformDraft.value = {
-    kind: kind.value, platform, existing: !!platform,
-    names: platform ? knownNames(platform).join('\n') : '',
+    kind: kind.value, platform, names: knownNames(platform).join('\n'),
   }
   actionError.value = ''
   platformOpen.value = true
+}
+
+async function addRow() {
+  newRow.value = { id: 'new', kind: kind.value, name: '', mappings: {} }
+  await nextTick()
+  newRowInput.value?.focus()
+}
+
+function cancelRow() {
+  if (!saving.value) newRow.value = null
+}
+
+async function submitRow(event) {
+  if (saving.value || event?.isComposing || event?.keyCode === 229) return
+  const { kind, name, mappings } = newRow.value
+  if (!name.trim()) {
+    ElMessage.warning('请填写本地合集名称')
+    newRowInput.value?.focus()
+    return
+  }
+  saving.value = true
+  try {
+    await saveRow({ kind, name, mappings })
+    newRow.value = null
+  } catch (cause) {
+    ElMessage.error(cause.response?.data?.error || '保存合集失败')
+  } finally {
+    saving.value = false
+    await nextTick()
+    newRowInput.value?.focus()
+  }
+}
+
+async function addColumn() {
+  newColumn.value = { kind: kind.value, platform: '' }
+  await nextTick()
+  newColumnSelect.value?.focus()
+}
+
+function cancelColumn() {
+  if (!saving.value) newColumn.value = null
+}
+
+async function saveColumn(platform) {
+  if (saving.value || !platform) return
+  saving.value = true
+  try {
+    await savePlatformOptions(newColumn.value.kind, platform, [])
+    newColumn.value = null
+  } catch (cause) {
+    ElMessage.error(cause.response?.data?.error || '添加平台列失败')
+  } finally {
+    saving.value = false
+  }
 }
 
 function closeDialog(done) {
@@ -180,17 +267,20 @@ async function savePlatform() {
   }
   saving.value = true
   try {
-    const { data } = await axios.put(`${endpoint}/platform-options/${kind}/${platform}`,
-      { names: names.split(/\r?\n/).map(name => name.trim()).filter(Boolean) }, config)
-    const index = platformOptions.value.findIndex(row => row.kind === kind && row.platform === platform)
-    if (index < 0) platformOptions.value.push(data)
-    else platformOptions.value[index] = data
+    await savePlatformOptions(kind, platform, names.split(/\r?\n/).map(name => name.trim()).filter(Boolean))
     platformOpen.value = false
   } catch (cause) {
     actionError.value = cause.response?.data?.error || '保存平台合集选项失败'
   } finally {
     saving.value = false
   }
+}
+
+async function savePlatformOptions(kind, platform, names) {
+  const { data } = await axios.put(`${endpoint}/platform-options/${kind}/${platform}`, { names }, config)
+  const index = platformOptions.value.findIndex(row => row.kind === kind && row.platform === platform)
+  if (index < 0) platformOptions.value.push(data)
+  else platformOptions.value[index] = data
 }
 
 async function linkCollection(row, platform, name) {
