@@ -7,7 +7,7 @@
 
     <section class="collection-panel" v-loading="loading">
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-      <el-table :data="tableRows" row-key="id" :span-method="collectionCellSpan">
+      <el-table :key="`${kind}:${columns.join(',')}`" :data="tableRows" row-key="id" :span-method="collectionCellSpan">
         <el-table-column label="本地合集" min-width="160">
           <template #default="{ row }">
             <div v-if="row.id === 'new'" class="add-collection-row">
@@ -20,7 +20,11 @@
             <el-input v-else-if="nameDraft?.id === row.id" ref="nameInput" v-model="nameDraft.name"
               aria-label="修改本地合集名称" maxlength="80" :disabled="saving"
               @keydown.enter="saveName(row, $event)" @keydown.esc="cancelNameEdit" />
-            <div v-else class="collection-name">
+            <div v-else class="collection-name" :class="{ 'order-target': collectionOrder.isTarget(row.id) }"
+              @dragover="collectionOrder.over($event, row.id)" @drop="collectionOrder.drop($event, row.id)">
+              <OrderHandle v-if="visibleCollections.length > 1" :label="`拖动排序合集 ${row.name}`"
+                @dragstart="collectionOrder.start($event, row.id)" @dragend="collectionOrder.end"
+                @keydown="collectionOrder.keyboard($event, row.id)" />
               <span>{{ row.name }}</span>
               <button type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${row.name}`"
                 title="修改合集名称" :disabled="unavailable" @click="editName(row)">
@@ -33,7 +37,11 @@
         </el-table-column>
         <el-table-column v-for="platform in columns" :key="platform" :min-width="210">
           <template #header>
-            <div class="collection-name">
+            <div class="collection-name" :class="{ 'order-target': platformOrder.isTarget(platform) }"
+              @dragover="platformOrder.over($event, platform)" @drop="platformOrder.drop($event, platform, true)">
+              <OrderHandle v-if="columns.length > 1" :label="`拖动排序平台 ${platformLabel(platform)}`"
+                @dragstart="platformOrder.start($event, platform)" @dragend="platformOrder.end"
+                @keydown="platformOrder.keyboard($event, platform, true)" />
               <span>{{ platformLabel(platform) }}</span>
               <button type="button" class="collection-icon collection-edit" :aria-label="`修改${platformLabel(platform)}合集选项`"
                 title="修改平台合集选项" :disabled="unavailable" @click="editPlatform(platform)">
@@ -114,6 +122,8 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { EditPen } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
+import OrderHandle from '../components/OrderHandle.vue'
+import { useListOrder } from '../utils/listOrder'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/collections'
@@ -138,7 +148,9 @@ const newRowInput = ref(null)
 const newColumnSelect = ref(null)
 
 const unavailable = computed(() => loading.value || saving.value || !!loadError.value)
-const visibleCollections = computed(() => collections.value.filter(row => row.kind === kind.value))
+const collectionOrder = useListOrder(() => `collections:${kind.value}`,
+  computed(() => collections.value.filter(row => row.kind === kind.value)), row => row.id)
+const visibleCollections = collectionOrder.items
 const addingRow = computed(() => newRow.value?.kind === kind.value)
 const addingColumn = computed(() => newColumn.value?.kind === kind.value)
 const tableRows = computed(() => [...visibleCollections.value, { id: 'new' }])
@@ -148,10 +160,11 @@ const eligiblePlatforms = computed(() => catalog.value.filter(platform => platfo
     ? action.key === 'upload-video' && action.fields.some(field => ['collection', 'playlist'].includes(field.key))
     : ['upload-note', 'upload-article'].includes(action.key),
 )))
-const columns = computed(() => [...new Set([
+const platformOrder = useListOrder(() => `collection-platforms:${kind.value}`, computed(() => [...new Set([
   ...visibleOptions.value.map(row => row.platform),
   ...visibleCollections.value.flatMap(row => Object.keys(row.mappings)),
-])])
+])]))
+const columns = platformOrder.items
 const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !columns.value.includes(platform.key)))
 const showAddColumn = computed(() => addingColumn.value || availablePlatforms.value.length)
 
@@ -401,6 +414,7 @@ onMounted(async () => {
 .add-collection-row .el-input { width: min(240px, 100%); }
 .collection-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
 .collection-name span { overflow-wrap: anywhere; }
+.collection-name.order-target { background: var(--el-color-primary-light-8); border-radius: 4px; }
 .collection-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #337ecc; font: inherit; cursor: pointer; }
 .collection-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .collection-icon:disabled { cursor: not-allowed; opacity: .45; }

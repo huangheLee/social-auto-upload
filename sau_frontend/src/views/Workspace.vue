@@ -5,10 +5,6 @@
       <div class="section-heading group-heading">
         <h2>账号与分组</h2>
         <div class="group-actions">
-          <el-select v-model="accountPageGroupIds" class="account-group-filter" multiple collapse-tags clearable
-            filterable automatic-dropdown aria-label="查看账号分组" placeholder="查看多个分组">
-            <el-option v-for="group in accountFilters" :key="group.id" :label="group.name" :value="group.id" />
-          </el-select>
           <el-button v-show="false" :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
         </div>
       </div>
@@ -20,7 +16,12 @@
       </details>
       <div class="group-strip" role="group" aria-label="账号分组">
         <div class="group-list">
-          <div v-for="group in maintenance.groups" :key="group.id" class="group-item">
+          <div v-for="group in orderedGroups" :key="group.id" class="group-item"
+            :class="{ 'order-target': groupOrder.isTarget(group.id) }"
+            @dragover="groupOrder.over($event, group.id)" @drop="groupOrder.drop($event, group.id, true)">
+            <OrderHandle v-if="orderedGroups.length > 1" :label="`拖动排序分组 ${group.name}`"
+              @dragstart="groupOrder.start($event, group.id)" @dragend="groupOrder.end"
+              @keydown="groupOrder.keyboard($event, group.id, true)" />
             <button type="button" class="group-choice" :aria-pressed="accountPageGroupIds.includes(group.id)"
               @click="tableGroup = group.id">{{ group.name }}</button>
             <button v-if="!occupiedGroups.has(group.id)" type="button" class="group-delete"
@@ -55,7 +56,14 @@
                 @click="addAccount">添加账号</el-button>
               <small v-if="inlineLoginStatus" class="hint" role="status">{{ inlineLoginStatus }}</small>
             </div>
-            <template v-else>{{ platformLabel(row.platform) }}</template>
+            <div v-else class="account-order-cell" :class="{ 'order-target': accountOrder.isTarget(accountRowKey(row)) }"
+              @dragover="!row.loginState && accountOrder.over($event, accountRowKey(row))"
+              @drop="!row.loginState && accountOrder.drop($event, accountRowKey(row))">
+              <OrderHandle v-if="!row.loginState && sortableAccounts.length > 1" :label="`拖动排序账号 ${accountRemark(row)}`"
+                @dragstart="accountOrder.start($event, accountRowKey(row))" @dragend="accountOrder.end"
+                @keydown="accountOrder.keyboard($event, accountRowKey(row), false, sortableAccounts)" />
+              <span>{{ platformLabel(row.platform) }}</span>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="备注" min-width="170">
@@ -260,19 +268,23 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
+import OrderHandle from '../components/OrderHandle.vue'
 import { updateGlobalGroups, usePageGroupIds } from '../stores/globalGroup'
+import { useListOrder } from '../utils/listOrder'
 
 const { mode } = defineProps({ mode: { type: String, required: true } })
 const actionsByMode = { accounts: ['login', 'check'], note: ['upload-note', 'upload-article'] }
 const actionKeys = actionsByMode[mode]
 const maintenance = ref({ groups: [], accounts: [], checking: false })
-const groups = computed(() => [{ id: 0, name: '未分组' }, ...maintenance.value.groups])
+const groupOrder = useListOrder('account-groups', computed(() => maintenance.value.groups), group => group.id)
+const orderedGroups = groupOrder.items
+const groups = computed(() => [{ id: 0, name: '未分组' }, ...orderedGroups.value])
 const accountGroup = ref(0)
 const occupiedGroups = computed(() => new Set(maintenance.value.accounts.map(row => row.group_id)))
 const accountFilters = computed(() => groups.value.filter(group => group.id !== 0 || occupiedGroups.value.has(0)))
 const accountPageGroupIds = usePageGroupIds(accountFilters)
 const tableGroup = computed({
-  get: () => accountPageGroupIds.value.length > 1 ? 'multiple' : accountPageGroupIds.value[0] ?? 'all',
+  get: () => accountPageGroupIds.value[0] ?? 'all',
   set: groupId => { accountPageGroupIds.value = groupId === 'all' ? [] : [groupId] },
 })
 const accountDialog = ref(false)
@@ -292,8 +304,9 @@ const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
 const checkClock = ref(Date.now())
 const checkFreshness = 3 * 60 * 60 * 1000
+const accountOrder = useListOrder('accounts', computed(() => maintenance.value.accounts), accountRowKey)
 const tableAccounts = computed(() => {
-  const rows = [...maintenance.value.accounts]
+  const rows = [...accountOrder.items.value]
   const saved = new Set(rows.map(accountRowKey))
   for (const job of jobs.value) {
     if (job.action !== 'login' || !job.account || job.group_id == null) continue
@@ -306,6 +319,7 @@ const tableAccounts = computed(() => {
   }
   return rows.filter(row => !accountPageGroupIds.value.length || accountPageGroupIds.value.includes(row.group_id))
 })
+const sortableAccounts = computed(() => tableAccounts.value.filter(row => !row.loginState))
 const canAddAccount = computed(() => maintenance.value.groups.some(group => group.id === tableGroup.value))
 const accountTableRows = computed(() => canAddAccount.value
   ? [...tableAccounts.value, { addAccount: true }] : tableAccounts.value)
@@ -974,7 +988,6 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .account-check-note { margin: 8px 0 0; text-align: end; }
 .account-check-time { color: #b42318; }
 .account-check-time.is-fresh { color: #207443; }
-.group-actions .account-group-filter { width: min(190px, 100%); }
 .add-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .add-account-row .add-account-platform { width: min(240px, 100%); }
 .account-remark { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
@@ -982,7 +995,9 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .group-strip { display: flex; align-items: end; gap: 8px; margin: 12px 0 0; border-bottom: 1px solid var(--el-border-color-light); }
 .group-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .group-filters { flex: none; flex-wrap: nowrap; margin-inline-start: auto; }
-.group-item { position: relative; max-width: 100%; }
+.group-item { position: relative; display: flex; align-items: center; max-width: 100%; }
+.account-order-cell { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.order-target { background: var(--el-color-primary-light-8); border-radius: 4px; }
 .group-choice { min-height: 40px; max-width: 100%; padding: 6px 10px 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; color: var(--el-text-color-regular); font: inherit; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
 .group-choice:hover { color: var(--el-color-primary-dark-2); background: var(--el-color-primary-light-9); }
 .group-choice[aria-pressed="true"] { color: var(--el-color-primary-dark-2); border-bottom-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }

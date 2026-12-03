@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue'
+import { useListOrder } from '../utils/listOrder'
 
 const storageKey = 'sau.globalAccountGroup'
 
@@ -11,20 +12,35 @@ function storedGroupId() {
   }
 }
 
-export const globalGroupId = ref(storedGroupId())
-export const globalGroups = ref([])
+const preferredGroupId = ref(storedGroupId())
+const namedGroups = ref([])
+const hasUngroupedAccounts = ref(false)
+const ungrouped = { id: 0, name: '未分组' }
+const { items: orderedGroups } = useListOrder('account-groups', namedGroups, group => group.id)
+
+export const globalGroups = computed(() => hasUngroupedAccounts.value || !orderedGroups.value.length
+  ? [...orderedGroups.value, ungrouped] : orderedGroups.value)
+
+export const globalGroupId = computed({
+  get: () => {
+    const preferred = globalGroups.value.find(group => group.id === preferredGroupId.value)
+    const defaultGroup = orderedGroups.value.find(group => group.name === '紫荆') || globalGroups.value[0]
+    return (preferred || defaultGroup).id
+  },
+  set: id => {
+    if (globalGroups.value.some(group => group.id === id)) preferredGroupId.value = id
+  },
+})
 
 export function updateGlobalGroups(groups, accounts) {
-  globalGroups.value = [
-    ...(accounts.some(account => account.group_id === 0) ? [{ id: 0, name: '未分组' }] : []),
-    ...groups,
-  ]
-  if (globalGroupId.value !== null && !globalGroups.value.some(group => group.id === globalGroupId.value)) {
-    globalGroupId.value = null
+  namedGroups.value = groups
+  hasUngroupedAccounts.value = accounts.some(account => account.group_id === 0)
+  if (preferredGroupId.value !== null && !globalGroups.value.some(group => group.id === preferredGroupId.value)) {
+    preferredGroupId.value = null
   }
 }
 
-watch(globalGroupId, value => {
+watch(preferredGroupId, value => {
   try {
     localStorage.setItem(storageKey, JSON.stringify(value))
   } catch {
@@ -37,8 +53,7 @@ export function usePageGroupIds(availableGroups) {
   watch(globalGroupId, () => { customIds.value = null })
   return computed({
     get: () => {
-      const defaults = globalGroupId.value === null ? [] : [globalGroupId.value]
-      return (customIds.value ?? defaults).filter(id => availableGroups.value.some(group => group.id === id))
+      return (customIds.value ?? [globalGroupId.value]).filter(id => availableGroups.value.some(group => group.id === id))
     },
     set: ids => { customIds.value = ids },
   })

@@ -47,11 +47,19 @@
               <h1 v-if="route.meta.title" class="page-title">{{ route.meta.title }}</h1>
             </div>
             <div class="header-right">
-              <el-select v-model="globalGroupId" class="global-group-select" size="small" automatic-dropdown filterable clearable
-                aria-label="全局分组" placeholder="全局分组" :value-on-clear="null">
-                <el-option v-for="group in globalGroups" :key="group.id" :label="group.name" :value="group.id" />
-                <template #empty><div class="global-group-empty">暂无账号分组</div></template>
-              </el-select>
+              <el-dropdown trigger="click" @command="globalGroupId = $event">
+                <button type="button" class="global-group-button" :title="globalGroupLabel"
+                  :aria-label="`全局分组：${globalGroupLabel}`">
+                  <span>{{ globalGroupLabel }}</span>
+                  <el-icon><ArrowDown /></el-icon>
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-for="group in globalGroups" :key="group.id" :command="group.id"
+                      :disabled="globalGroupId === group.id">{{ group.name }}</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
               <form v-if="hasSession" action="/sign-out" method="post">
                 <el-button native-type="submit" text>退出登录</el-button>
               </form>
@@ -69,11 +77,12 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Collection, Connection, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowDown, Collection, Connection, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
 import { globalGroupId, globalGroups, updateGlobalGroups } from './stores/globalGroup'
 
 const route = useRoute()
 const hasSession = ref(false)
+const globalGroupLabel = computed(() => globalGroups.value.find(group => group.id === globalGroupId.value)?.name)
 
 onMounted(async () => {
   const base = import.meta.env.VITE_API_BASE_URL || ''
@@ -219,8 +228,25 @@ const toggleSidebar = () => {
       gap: 6px;
       flex: none;
 
-      .global-group-select {
-        width: clamp(90px, 15vw, 160px);
+      .global-group-button {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: clamp(92px, 20vw, 220px);
+        padding: 5px 6px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: $text-primary;
+        font: inherit;
+        font-size: 16px;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+
+        span { overflow: hidden; text-overflow: ellipsis; }
+        .el-icon { flex: none; font-size: 13px; }
+        &:hover { color: $primary-color; }
       }
       .user-dropdown {
         display: flex;
@@ -241,7 +267,6 @@ const toggleSidebar = () => {
   }
 }
 
-.global-group-empty { padding: 8px 12px; color: $text-secondary; font-size: 13px; }
 
 .el-main {
   background-color: $bg-color-page;
