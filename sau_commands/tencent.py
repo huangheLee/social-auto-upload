@@ -132,7 +132,7 @@ async def run(args):
             raise RuntimeError(result["message"])
         if not os.environ.get(WEB_LOGIN_QR_ENV):
             result["account_file"] = str(record_login_in_alias_group(Path(BASE_DIR), "tencent", args.account))
-        print(f"Tencent/WeChat Channels login flow completed: {result['account_file']}")
+            print(f"Tencent/WeChat Channels login flow completed: {result['account_file']}")
         return 0
 
     if args.action == "check":

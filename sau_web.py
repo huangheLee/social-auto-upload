@@ -27,7 +27,7 @@ from conf import BASE_DIR
 from sau_cli import build_parser
 from sau_accounts import (
     CHECK_INTERVAL, account_database, account_group_id, group_folder_names, grouped_cookie_path,
-    record_check, record_login, resolve_cookie_path, set_cookie_group,
+    record_check, record_login, record_login_in_alias_group, resolve_cookie_path, set_cookie_group,
 )
 from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
@@ -689,7 +689,16 @@ def run_job(job, argv):
             if job["action"] == "check":
                 record_check(BASE_DIR, job["platform"], job["account"], check_state(code, "".join(job["log"])))
             elif code == 0:
-                record_login(BASE_DIR, job["platform"], job["account"], job["group_id"])
+                platform, account, group_id = job["platform"], job["account"], job["group_id"]
+                if platform != "tencent" or group_id:
+                    record_login(BASE_DIR, platform, account, group_id)
+                if platform == "tencent":
+                    if group_id:
+                        account_file = resolve_cookie_path(BASE_DIR, platform, account)
+                    else:
+                        account_file = record_login_in_alias_group(BASE_DIR, platform, account)
+                    with jobs_lock:
+                        job["log"].append(f"视频号登录会话路径：{account_file}\n")
         except (OSError, ValueError, sqlite3.Error):
             with jobs_lock:
                 job["log"].append("会话操作已结束，保存账号维护记录失败。\n")

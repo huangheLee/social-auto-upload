@@ -14,7 +14,7 @@
 import { onUnmounted, ref, watch } from 'vue'
 
 const props = defineProps({ endpoint: { type: String, required: true } })
-const open = ref(false)
+const open = ref(true)
 const frame = ref('')
 const error = ref('')
 let route = ''
@@ -51,7 +51,7 @@ watch(open, viewing => {
   clearFrame()
   error.value = ''
   if (viewing) poll(generation)
-})
+}, { immediate: true })
 
 async function sendClick(event) {
   if (!route || /^\/platform\/?$/.test(route)) return
