@@ -107,15 +107,9 @@
             </el-form-item>
           </div>
 
-          <p v-if="command?.help && !isXiaohongshuLogin" class="hint">{{ command.help }}</p>
+          <p v-if="command?.help && operation !== 'login'" class="hint">{{ command.help }}</p>
           <el-alert v-if="command?.terminalOnly" type="info" :closable="false" show-icon
             title="哔哩哔哩登录需要本机终端。请运行 sau bilibili login --account 账号别名，完成后回到工作台。" />
-          <el-alert v-else-if="command?.webBrowserLogin && !isXiaohongshuLogin" type="info" :closable="false" show-icon
-            title="启动登录后，服务器浏览器会自动显示在任务记录中。" />
-          <el-alert v-else-if="command?.webQrLogin && !isXiaohongshuLogin" type="info" :closable="false" show-icon
-            :title="`启动登录后，在任务记录中使用${qrScanner(platform)}扫码。已有有效会话时会直接完成。`" />
-          <el-alert v-else-if="operation === 'login' && !isXiaohongshuLogin" type="info" :closable="false" show-icon
-            title="这个平台需要在后端电脑的图形浏览器里完成登录。无桌面的服务器可使用已有会话。" />
           <el-alert v-if="publishAction && ['douyin', 'kuaishou'].includes(platform)"
             type="warning" :closable="false" show-icon title="此操作会提交发布。填写定时时间时会提交定时发布。" />
 
@@ -166,7 +160,8 @@
                   :placeholder="field.multiple ? '用空格或逗号分隔' : undefined"
                   :show-password="field.key === 'proxy'" :disabled="field.key === 'proxy' && directConnection" />
                 <el-checkbox v-if="field.key === 'proxy'" v-model="directConnection">忽略环境代理，直接连接</el-checkbox>
-                <small v-if="field.help" class="hint">{{ field.help }}</small>
+                <small v-if="field.help && !(mode === 'accounts' && ['account', 'debug'].includes(field.key))"
+                  class="hint">{{ field.help }}</small>
               </el-form-item>
             </template>
 
@@ -269,7 +264,7 @@ const importing = ref(false)
 const directConnection = ref(false)
 const legacyPlatforms = ['xiaohongshu', 'tencent', 'douyin', 'kuaishou']
 const jobs = ref([])
-const platform = ref('douyin')
+const platform = ref('')
 const selectedId = ref('')
 const currentLog = ref('')
 const qrVersion = ref('')
@@ -323,7 +318,6 @@ const accountAlias = computed(() => {
   return (platformLabel(platform.value) + groupName).replace(/[\\\/<>:"|?*\x00-\x1f]|\.+$/g, '_')
 })
 const operation = computed(() => operations.value[0]?.key || '')
-const isXiaohongshuLogin = computed(() => platform.value === 'xiaohongshu' && operation.value === 'login')
 const visibleJobs = computed(() => jobs.value.filter(job => actionKeys.includes(job.action)))
 const command = computed(() => operations.value.find(item => item.key === operation.value))
 const visibleFields = computed(() => command.value?.fields.filter(field => field.kind !== 'output') || [])

@@ -33,6 +33,7 @@ class WebWorkspaceTests(unittest.TestCase):
     def test_catalog_uses_cli_commands(self):
         _, commands = command_catalog()
         catalog = self.client.get("/web/catalog").get_json()
+        self.assertEqual([item["key"] for item in catalog[:4]], ["tencent", "douyin", "xiaohongshu", "kuaishou"])
         self.assertEqual(
             {item["key"]: {action["key"] for action in item["actions"]} for item in catalog},
             {platform: set(actions.choices) for platform, actions in commands.items()},

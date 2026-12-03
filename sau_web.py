@@ -48,6 +48,7 @@ PLATFORM_NAMES = {
     "instagram": "Instagram", "youtube": "YouTube", "baijiahao": "百家号",
     "dayu": "大鱼号", "xueqiu": "雪球", "zhihu": "知乎", "wechat": "微信公众号",
 }
+PLATFORM_PRIORITY = {"tencent": 0, "douyin": 1, "xiaohongshu": 2, "kuaishou": 3}
 QR_LOGIN_PLATFORMS = {
     "douyin", "kuaishou", "tencent", "xiaohongshu", "alipay", "weibo", "hupu", "baijiahao",
 }
@@ -120,6 +121,9 @@ def no_cache(response):
 @web.get("/catalog")
 def catalog():
     _, platforms = command_catalog()
+    ordered_platforms = sorted(
+        platforms.items(), key=lambda item: PLATFORM_PRIORITY.get(item[0], len(PLATFORM_PRIORITY)),
+    )
     return jsonify([
         {
             "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
@@ -150,7 +154,7 @@ def catalog():
                 for key, command in commands.choices.items()
             ],
         }
-        for platform, commands in platforms.items()
+        for platform, commands in ordered_platforms
     ])
 
 
