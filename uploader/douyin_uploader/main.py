@@ -14,10 +14,10 @@ from patchright.async_api import Playwright
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from patchright.async_api import async_playwright
 
-from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
+from utils.login_browser_view import LOGIN_BROWSER_ENV, start_login_view, web_login_launch_options
 from utils.login_qrcode import WEB_LOGIN_QR_ENV, build_login_qrcode_path
 from utils.login_qrcode import decode_qrcode_from_path
 from utils.login_qrcode import print_terminal_qrcode
@@ -320,6 +320,7 @@ async def _wait_for_douyin_login(
     poll_interval: int = 3, max_checks: int = 100, *, headless: bool = False,
 ) -> dict:
     qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
+    web_browser = bool(os.environ.get(LOGIN_BROWSER_ENV))
     saw_2fa = False
     challenge_checks = 0
     saw_scan = False
@@ -334,8 +335,12 @@ async def _wait_for_douyin_login(
         if await _has_douyin_login_challenge(page):
             challenge_checks += 1
             if not saw_2fa:
-                douyin_logger.warning(_msg("⚠️", "检测到抖音短信或安全验证，请在浏览器中完成确认"))
+                browser_location = "工作台的登录浏览器画面" if web_browser else "浏览器"
+                douyin_logger.warning(_msg("⚠️", f"检测到抖音短信或安全验证，请在{browser_location}中完成确认"))
                 saw_2fa = True
+            if web_browser:
+                await asyncio.sleep(poll_interval)
+                continue
             if headless and challenge_checks >= 2:
                 return _build_login_result(
                     False, "manual_verification_required",
@@ -359,7 +364,7 @@ async def _wait_for_douyin_login(
                 saw_session = True
             # Some layouts update neither the QR screen nor the cookies visible on this URL.
             # Probe occasionally even without those signals, while leaving the QR tab open.
-            if has_session or saw_scan or attempt >= 7:
+            if has_session or saw_scan or (web_browser and saw_2fa) or attempt >= 7:
                 next_probe = attempt + 7
                 douyin_logger.info(_msg("🔍", "正在用当前会话验证抖音创作者中心"))
                 if await _verify_douyin_login_in_context(page):

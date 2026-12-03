@@ -4,7 +4,7 @@
     <div v-if="open">
       <p v-if="frame">请扫描画面里的二维码，或点击画面操作登录页面。</p>
       <p v-else role="status">正在等待服务器浏览器画面…</p>
-      <img v-if="frame" :src="frame" alt="当前视频号登录页面" @click="sendClick">
+      <img v-if="frame" :src="frame" alt="当前账号登录页面" @click="sendClick">
       <div v-if="frame && keyboard" class="login-input">
         <input v-model="text" type="password" autocomplete="off" aria-label="发送到浏览器的文字"
           placeholder="先点击页面输入框，再在这里输入" maxlength="512" @keydown.enter.prevent="sendText" />

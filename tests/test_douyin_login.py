@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from uploader.douyin_uploader import main as douyin
 
@@ -98,6 +98,23 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "manual_verification_required")
         self.assertIn("--headed", result["message"])
         page.context.new_page.assert_not_awaited()
+
+    async def test_web_login_waits_for_manual_verification_and_then_checks_session(self):
+        page = Mock(url="https://creator.douyin.com/")
+        page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
+        page.context.cookies = AsyncMock(return_value=[])
+        with patch.dict(douyin.os.environ, {douyin.LOGIN_BROWSER_ENV: "/browser"}), patch.object(
+            douyin, "_has_douyin_login_challenge", AsyncMock(side_effect=[True, True, False]),
+        ) as challenge, patch.object(
+            douyin, "_verify_douyin_login_in_context", AsyncMock(return_value=True),
+        ) as verify:
+            result = await douyin._wait_for_douyin_login(
+                page, "account.json", {}, poll_interval=0, max_checks=3, headless=True,
+            )
+        self.assertTrue(result["success"])
+        self.assertEqual(challenge.await_count, 3)
+        page.context.cookies.assert_awaited_once()
+        verify.assert_awaited_once_with(page)
 
 
 class DouyinCookieCheckTests(unittest.IsolatedAsyncioTestCase):
