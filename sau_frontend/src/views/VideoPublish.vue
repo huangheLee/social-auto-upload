@@ -131,8 +131,14 @@
               </label>
               <label class="field" for="video-collection">
                 <span>合集</span>
-                <el-input id="video-collection" v-model="collection" :disabled="!supports('collection')" placeholder="输入已有合集名称" />
+                <el-select id="video-collection" v-model="collectionId" filterable clearable
+                  :disabled="submitting" placeholder="选择本地视频合集">
+                  <el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" />
+                </el-select>
+                <small v-if="collectionError" class="field-note missing">{{ collectionError }}</small>
+                <small v-else-if="collectionId && platforms.length" class="field-note">{{ collectionSummary }}</small>
               </label>
+              <router-link class="account-link" to="/collections">管理合集</router-link>
             </div>
           </section>
           <details v-if="platformSettings.length" class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
@@ -224,7 +230,9 @@ const groups = ref([])
 const platforms = ref([])
 const groupIds = ref([])
 const declaration = ref('')
-const collection = ref('')
+const collectionId = ref()
+const collections = ref([])
+const collectionError = ref('')
 const previewOrientation = ref('landscape')
 let nextRowId = 0
 function newRow() {
@@ -282,8 +290,15 @@ const targetGroups = computed(() => groupIds.value.map(id => ({
   accounts: targets.value.filter(account => account.group_id === id),
 })).filter(group => group.accounts.length))
 const missingPlatforms = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
+const selectedCollection = computed(() => collections.value.find(item => item.id === collectionId.value))
+const mappedPlatforms = computed(() => platforms.value.filter(key => selectedCollection.value?.mappings[key]))
+const collectionSummary = computed(() => platforms.value.map(key => {
+  const name = selectedCollection.value?.mappings[key]
+  return `${platformLabel(key)}：${name || '未关联'}`
+}).join('；'))
 const platformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
-  ...item, fields: item.video.fields.filter(field => !common.has(field.key) && field.kind !== 'output'),
+  ...item, fields: item.video.fields.filter(field =>
+    !common.has(field.key) && field.kind !== 'output' && !(collectionId.value && field.key === 'playlist')),
 })).filter(item => item.fields.length))
 const hasRequiredSettings = computed(() => platformSettings.value.some(item => item.fields.some(field => field.required)))
 const history = computed(() => jobs.value.filter(job => job.action === 'upload-video'))
@@ -437,6 +452,10 @@ async function submit() {
     error.value = '请选择发布平台，以及每个平台都有账号的分组'
     return
   }
+  if (collectionId.value && !mappedPlatforms.value.length) {
+    error.value = '所选合集未关联任何当前发布平台'
+    return
+  }
   for (const [index, row] of rows.value.entries()) {
     const prefix = `第 ${index + 1} 行：`
     if (!row.title.trim() || !(row.source === 'url' ? row.url.trim() : row.file)) {
@@ -470,7 +489,8 @@ async function submit() {
     platforms: platforms.value,
     groups: groupIds.value,
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
-    shared: { declaration: declaration.value.trim(), collection: collection.value.trim() },
+    collection_id: collectionId.value || null,
+    shared: { declaration: declaration.value.trim() },
     rows: rows.value.map(row => ({
       title: row.title.trim(), desc: row.description,
       video_url: row.source === 'url' ? row.url.trim() : '',
@@ -489,7 +509,8 @@ async function submit() {
   submitting.value = true
   try {
     await ElMessageBox.confirm(
-      `将把 ${rows.value.length} 条视频分别提交到 ${targets.value.length} 个账号，共 ${rows.value.length * targets.value.length} 项发布。`,
+      `将把 ${rows.value.length} 条视频分别提交到 ${targets.value.length} 个账号，共 ${rows.value.length * targets.value.length} 项发布。`
+        + (collectionId.value ? ` 合集关联：${collectionSummary.value}。` : ''),
       '确认批量发布', { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' },
     )
     data.append('confirmed', '1')
@@ -514,6 +535,11 @@ async function submit() {
 }
 
 onMounted(async () => {
+  axios.get(api + '/collections').then(({ data }) => {
+    collections.value = data.filter(item => item.kind === 'video')
+  }).catch(cause => {
+    collectionError.value = cause.response?.data?.error || '加载本地合集失败'
+  })
   try {
     const { data } = await axios.get(api + '/catalog')
     options.value = data.flatMap(item => {

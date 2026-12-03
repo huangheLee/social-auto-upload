@@ -25,6 +25,7 @@ from flask import Blueprint, abort, jsonify, request, send_file
 
 from conf import BASE_DIR
 from sau_cli import build_parser
+from sau_collections import collection_database, collection_record
 from sau_accounts import (
     CHECK_INTERVAL, account_database, account_group_id, group_folder_names, grouped_cookie_path,
     record_check, record_login, record_login_in_alias_group, resolve_cookie_path, set_cookie_group,
@@ -105,6 +106,94 @@ def field_type(action):
     if action.type is int:
         return "number"
     return "text"
+
+
+def collection_platforms(kind):
+    _, commands = command_catalog()
+    if kind == "note":
+        return {key for key, group in commands.items() if {"upload-note", "upload-article"} & group.choices.keys()}
+    return {
+        key for key, group in commands.items()
+        if "upload-video" in group.choices
+        and any(field.dest in {"collection", "playlist"} for field in fields(group.choices["upload-video"]))
+    }
+
+
+@web.get("/collections")
+def list_collections():
+    with collection_database(BASE_DIR) as connection:
+        return jsonify([
+            collection_record(row)
+            for row in connection.execute("SELECT * FROM collections ORDER BY name, id")
+        ])
+
+
+@web.post("/collections")
+@web.put("/collections/<int:collection_id>")
+def save_collection(collection_id=None):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="合集信息无效"), 400
+    kind, name, mappings = body.get("kind"), body.get("name"), body.get("mappings")
+    if (kind not in ("video", "note") or not isinstance(name, str)
+            or not 1 <= len(name.strip()) <= 80 or "\x00" in name):
+        return jsonify(error="请输入有效的合集类型和名称（1–80 个字符）"), 400
+    allowed = collection_platforms(kind)
+    if not isinstance(mappings, dict) or any(
+        key not in allowed or not isinstance(value, str) or not 1 <= len(value.strip()) <= 200 or "\x00" in value
+        for key, value in mappings.items()
+    ):
+        return jsonify(error="请选择支持的平台并填写平台合集名称（1–200 个字符）"), 400
+    name = name.strip()
+    mappings = {key: value.strip() for key, value in mappings.items()}
+    encoded = json.dumps(mappings, ensure_ascii=False)
+    try:
+        with collection_database(BASE_DIR) as connection:
+            if collection_id is None:
+                cursor = connection.execute(
+                    "INSERT INTO collections (kind, name, mappings) VALUES (?, ?, ?)", (kind, name, encoded),
+                )
+                return jsonify(id=cursor.lastrowid, kind=kind, name=name, mappings=mappings), 201
+            cursor = connection.execute(
+                "UPDATE collections SET name = ?, mappings = ? WHERE id = ? AND kind = ?",
+                (name, encoded, collection_id, kind),
+            )
+            if cursor.rowcount == 0:
+                return jsonify(error="合集不存在"), 404
+            return jsonify(id=collection_id, kind=kind, name=name, mappings=mappings)
+    except sqlite3.IntegrityError:
+        return jsonify(error="同类型下已存在同名合集"), 409
+
+
+@web.delete("/collections/<int:collection_id>")
+def delete_collection(collection_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with collection_database(BASE_DIR) as connection:
+        if connection.execute("DELETE FROM collections WHERE id = ?", (collection_id,)).rowcount == 0:
+            return jsonify(error="合集不存在"), 404
+    return "", 204
+
+
+def video_collection_mappings(collection_id, platforms):
+    if collection_id is None:
+        return None
+    if type(collection_id) is not int:
+        raise ValueError("请选择有效的本地视频合集")
+    with collection_database(BASE_DIR) as connection:
+        row = connection.execute(
+            "SELECT * FROM collections WHERE id = ? AND kind = 'video'", (collection_id,),
+        ).fetchone()
+    if row is None:
+        raise ValueError("本地视频合集不存在，请刷新后重新选择")
+    mappings = collection_record(row)["mappings"]
+    if not isinstance(platforms, list) or not any(
+        isinstance(platform, str) and platform in mappings for platform in platforms
+    ):
+        raise ValueError("所选合集未关联任何当前发布平台")
+    return mappings
 
 
 def account_name(value):
@@ -882,7 +971,7 @@ def validate_group_publish(platform, group_id, aliases):
         raise ValueError("分组账号已变更，请刷新后重新确认发布范围")
 
 
-def video_batch_commands(parser, commands, config, directory, *, media_suffix=""):
+def video_batch_commands(parser, commands, config, directory, *, media_suffix="", collection_mappings=None):
     keys = config.get("platforms")
     groups = config.get("groups")
     advanced = config.get("advanced", {})
@@ -951,7 +1040,10 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
                 if settings.get(key) is True:
                     argv.append(flag)
             elif kind != "output":
-                value = shared.get(key) if key in VIDEO_SHARED_FIELDS else settings.get(key)
+                if collection_mappings is not None and key in {"collection", "playlist"}:
+                    value = collection_mappings.get(platform)
+                else:
+                    value = shared.get(key) if key in VIDEO_SHARED_FIELDS else settings.get(key)
                 if isinstance(value, (str, int)) and not isinstance(value, bool) and (value != "" or action.required):
                     argv.append(f"{flag}={value}")
         by_platform[platform] = argv
@@ -1193,6 +1285,7 @@ def submit_video_batch():
         shared = config.get("shared", {})
         if not isinstance(shared, dict):
             raise ValueError("作品信息无效")
+        collection_mappings = video_collection_mappings(config.get("collection_id"), config.get("platforms"))
         parser, commands = command_catalog()
         for index, row in enumerate(rows if rows is not None else [{}]):
             row_number = index + 1 if rows is not None else None
@@ -1207,6 +1300,7 @@ def submit_video_batch():
             selected, video_path = video_batch_commands(
                 parser, commands, video_config, Path(temp.name),
                 media_suffix=f".{index}" if rows is not None else "",
+                collection_mappings=collection_mappings,
             )
             duration = video_duration(row.get("duration", config.get("duration")), video_path)
             temp.link_other_groups()

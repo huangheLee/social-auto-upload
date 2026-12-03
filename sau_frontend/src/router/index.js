@@ -11,6 +11,7 @@ const routes = [
   { path: '/accounts', name: 'Accounts', component: Workspace, props: { mode: 'accounts' } },
   { path: '/publish-video', name: 'PublishVideo', component: VideoPublish },
   { path: '/publish-note', name: 'PublishNote', component: () => import('../views/NotePublish.vue') },
+  { path: '/collections', name: 'Collections', component: () => import('../views/CollectionManagement.vue') },
   { path: '/api-sync', name: 'ApiSync', component: () => import('../views/ApiSync.vue') },
   {
     path: '/account-management',

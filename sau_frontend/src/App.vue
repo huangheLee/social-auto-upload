@@ -28,6 +28,10 @@
               <el-icon><Picture /></el-icon>
               <span>发布图文</span>
             </el-menu-item>
+            <el-menu-item index="/collections">
+              <el-icon><Collection /></el-icon>
+              <span>合集管理</span>
+            </el-menu-item>
             <el-menu-item index="/api-sync">
               <el-icon><Connection /></el-icon>
               <span>接口同步</span>
@@ -59,7 +63,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Connection, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
+import { Collection, Connection, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const hasSession = ref(false)

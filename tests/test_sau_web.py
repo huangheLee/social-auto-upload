@@ -355,6 +355,55 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("分组已变化", response.get_json()["error"])
 
+    def test_local_collection_mapping_is_resolved_per_platform_before_queueing(self):
+        endpoint = "/web/collections"
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            targets = [["douyin", "alpha"], ["kuaishou", "beta"], ["youtube", "gamma"]]
+            for platform, alias in targets:
+                (cookies / f"{platform}_{alias}.json").touch()
+            video = {"kind": "video", "name": "专题", "mappings": {"douyin": "抖音专题"}}
+            note = {"kind": "note", "name": "专题", "mappings": {"xiaohongshu": "图文专题"}}
+            saved = self.client.post(endpoint, json=video, headers=self.headers)
+            self.assertEqual(saved.status_code, 201)
+            collection_id = saved.get_json()["id"]
+            note_id = self.client.post(endpoint, json=note, headers=self.headers).get_json()["id"]
+            self.assertEqual(self.client.post(endpoint, json=video, headers=self.headers).status_code, 409)
+            mappings = {"douyin": "抖音更新", "youtube": "YouTube 播放列表"}
+            update = self.client.put(f"{endpoint}/{collection_id}", json={**video, "mappings": mappings},
+                                     headers=self.headers)
+            self.assertEqual(update.status_code, 200)
+            self.assertEqual({row["kind"] for row in self.client.get(endpoint).get_json()}, {"video", "note"})
+
+            def submit(selected_id):
+                config = {
+                    "platforms": [platform for platform, _ in targets], "groups": [0], "targets": targets,
+                    "collection_id": selected_id, "shared": {"collection": "旧参数"},
+                    "rows": [{"title": "第一条"}, {"title": "第二条"}],
+                }
+                return self.client.post("/web/video-batches", headers=self.headers, data={
+                    "config": json.dumps(config), "confirmed": "1",
+                    "video.0": (io.BytesIO(b"video1"), "video1.mp4"),
+                    "video.1": (io.BytesIO(b"video2"), "video2.mp4"),
+                })
+
+            with patch.dict(jobs, clear=True), patch("sau_web.start_next_publish_batch"):
+                try:
+                    self.assertEqual(submit(note_id).status_code, 400)
+                    response = submit(collection_id)
+                    self.assertEqual(response.status_code, 202, response.get_json())
+                    for job in jobs.values():
+                        commands = {platform: argv for platform, _, argv in job["commands"]}
+                        self.assertIn("--collection=抖音更新", commands["douyin"])
+                        self.assertIn("--playlist=YouTube 播放列表", commands["youtube"])
+                        self.assertFalse(any(arg.startswith("--collection=") for arg in commands["kuaishou"]))
+                    self.assertEqual(self.client.delete(f"{endpoint}/{collection_id}", headers=self.headers).status_code, 204)
+                    self.assertEqual(submit(collection_id).status_code, 400)
+                finally:
+                    for job in jobs.values():
+                        job["temp"].cleanup()
+
     def test_video_queue_preview_and_cancel_do_not_interrupt_running_task(self):
         import json
         from threading import Event
