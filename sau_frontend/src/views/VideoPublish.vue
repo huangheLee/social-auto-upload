@@ -106,47 +106,17 @@
         </div>
       </div>
 
-      <section class="surface video-rows" aria-labelledby="description-heading">
+      <section class="surface video-rows" aria-labelledby="add-videos-heading">
         <div class="section-heading video-list-heading">
-          <h2 id="description-heading">视频列表</h2>
+          <h2 id="add-videos-heading">添加视频</h2>
           <div class="video-list-actions">
             <el-radio-group v-model="previewOrientation" aria-label="预览方向">
               <el-radio-button value="landscape">横屏</el-radio-button>
               <el-radio-button value="portrait">竖屏</el-radio-button>
             </el-radio-group>
-            <span v-if="taskCount" class="account-count">{{ taskCount }} 个任务</span>
-            <el-button v-if="taskCount" text native-type="button" @click="refresh">刷新</el-button>
             <span v-if="selectedRows.size" class="selected-video-count" role="status">已选 {{ selectedRows.size }} 条</span>
           </div>
         </div>
-        <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
-        <article v-for="job in orderedHistory" :key="job.id" class="published-video-row video-columns"
-          :aria-label="job.title || '视频任务'">
-          <section class="video-info" aria-label="视频基本信息">
-            <h3>{{ job.title || '视频发布' }}</h3>
-            <p v-if="job.author">作者 · {{ job.author }}</p>
-            <p v-if="job.description" class="published-video-description">{{ job.description }}</p>
-            <p v-if="job.video_name">{{ job.video_name }} · {{ formatDuration(job.duration) }}</p>
-            <video v-if="job.has_video" class="row-preview" :src="`${api}/video-batches/${job.id}/video`"
-              controls preload="none" :aria-label="`${job.title || '任务'}的视频预览`" />
-          </section>
-          <section class="video-job-log" aria-label="发布日志">
-            <h3>发布日志</h3>
-            <ul class="video-job-targets">
-              <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || ''}`">
-                <span>{{ platformLabel(target.platform) }}{{ target.alias ? ` · ${target.alias}` : '' }}</span>
-                <small>{{ states[target.state] }}</small>
-                <el-button v-if="target.state === 'queued' && target.alias" type="danger" text size="small"
-                  :loading="cancelling === cancelTargetKey(job, target)"
-                  :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
-                  @click="cancelTarget(job, target)">取消排队</el-button>
-              </li>
-            </ul>
-            <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
-          </section>
-          <TaskBrowser :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
-            :placeholder="job.state === 'queued' ? '排队中，开始后显示画面' : '任务已结束'" />
-        </article>
         <fieldset v-for="(row, index) in rows" :key="row.id" class="video-row"
           :class="{ 'video-row-selected': selectedRows.has(row.id) }" :disabled="submitting">
           <legend class="video-row-heading">
@@ -159,100 +129,91 @@
             </template>
             <span>视频 {{ index + 1 }}</span>
           </legend>
-          <div class="video-columns">
-            <section class="video-info" aria-label="视频基本信息">
-              <div class="row-fields">
-                <div class="row-copy">
-                  <label class="field" :for="`video-title-${row.id}`">
-                    <span>标题 <b>*</b></span>
-                    <el-input :id="`video-title-${row.id}`" v-model="row.title" placeholder="填写作品标题" />
-                  </label>
-                  <label class="field" :for="`video-author-${row.id}`">
-                    <span>作者</span>
-                    <el-input :id="`video-author-${row.id}`" v-model="row.author" placeholder="填写作者（选填）" />
-                  </label>
-                </div>
-                <label class="field row-description" :for="`video-description-${row.id}`">
-                  <span>介绍 <b v-if="platforms.includes('bilibili')">*</b></span>
-                  <el-input :id="`video-description-${row.id}`" v-model="row.description" type="textarea" :rows="3"
-                    placeholder="填写视频介绍" />
-                </label>
+          <div class="row-fields">
+            <div class="row-copy">
+              <label class="field" :for="`video-title-${row.id}`">
+                <span>标题 <b>*</b></span>
+                <el-input :id="`video-title-${row.id}`" v-model="row.title" placeholder="填写作品标题" />
+              </label>
+              <label class="field" :for="`video-author-${row.id}`">
+                <span>作者</span>
+                <el-input :id="`video-author-${row.id}`" v-model="row.author" placeholder="填写作者（选填）" />
+              </label>
+            </div>
+            <label class="field row-description" :for="`video-description-${row.id}`">
+              <span>介绍 <b v-if="platforms.includes('bilibili')">*</b></span>
+              <el-input :id="`video-description-${row.id}`" v-model="row.description" type="textarea" :rows="3"
+                placeholder="填写视频介绍" />
+            </label>
 
-                <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'video')">
-                  <div class="media-heading">
-                    <label :for="`video-file-${row.id}`">视频 <b>*</b></label>
-                    <el-radio-group v-model="row.source" size="small" :aria-label="`视频 ${index + 1} 来源`">
-                      <el-radio-button value="upload">上传</el-radio-button>
-                      <el-radio-button value="url">链接</el-radio-button>
-                    </el-radio-group>
-                  </div>
-                  <template v-if="row.source === 'upload'">
-                    <input :id="`video-file-${row.id}`" class="media-file" type="file"
-                      accept="video/*,.mp4,.mov,.mkv,.webm,.m4v,.avi,.mpeg,.mpg"
-                      :aria-label="`选择第 ${index + 1} 条视频文件`"
-                      @change="selectRowVideo(row, $event.target.files[0])" />
-                    <div v-if="row.preview && !row.previewError" class="media-preview">
-                      <video class="row-preview" :src="row.preview" controls preload="metadata"
-                        @loadedmetadata="readRowDuration(row, $event)" @error="row.previewError = true" />
-                      <small class="media-filename">{{ row.file?.name }}</small>
-                      <label class="media-replace" :for="`video-file-${row.id}`">更换视频</label>
-                    </div>
-                    <label v-else class="media-dropzone" :for="`video-file-${row.id}`">
-                      <el-icon aria-hidden="true"><UploadFilled /></el-icon>
-                      <strong v-if="row.file" class="media-filename">{{ row.file.name }}</strong>
-                      <span>{{ row.file ? '无法预览，拖入或点击更换视频' : '拖入视频文件，或点击选择' }}</span>
-                      <small>MP4、MOV、MKV、WebM 等视频格式</small>
-                    </label>
-                  </template>
-                  <template v-else>
-                    <el-input :id="`video-file-${row.id}`" v-model="row.url" class="media-url"
-                      placeholder="粘贴视频文件直链" />
-                    <video v-if="previewUrl(row.url)" class="row-preview" :src="previewUrl(row.url)" controls preload="none" />
-                  </template>
-                </div>
-                <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'cover')">
-                  <div class="media-heading">
-                    <label :for="`video-cover-${row.id}-${row.coverSource}`">封面 <b v-if="platforms.includes('dayu')">*</b></label>
-                    <el-radio-group v-model="row.coverSource" size="small" :aria-label="`视频 ${index + 1} 封面来源`">
-                      <el-radio-button value="upload">上传</el-radio-button>
-                      <el-radio-button value="url">链接</el-radio-button>
-                    </el-radio-group>
-                  </div>
-                  <template v-if="row.coverSource === 'upload'">
-                    <input :id="`video-cover-${row.id}-upload`" class="media-file" type="file"
-                      accept="image/*,.jpg,.jpeg,.png,.webp,.gif"
-                      :aria-label="`选择第 ${index + 1} 条视频的封面文件`"
-                      @change="selectRowCover(row, $event.target.files[0])" />
-                    <div v-if="row.cover" class="media-preview">
-                      <img :src="row.coverPreview" alt="封面预览" class="row-preview" />
-                      <div class="media-preview-actions">
-                        <label class="media-replace" :for="`video-cover-${row.id}-upload`">更换封面</label>
-                        <el-button size="small" text @click="clearRowCover(row)">移除封面</el-button>
-                      </div>
-                    </div>
-                    <label v-else class="media-dropzone" :for="`video-cover-${row.id}-upload`">
-                      <el-icon aria-hidden="true"><UploadFilled /></el-icon>
-                      <span>拖入封面图片，或点击选择</span>
-                      <small>JPG、PNG、WEBP、GIF 等图片格式</small>
-                    </label>
-                  </template>
-                  <template v-else>
-                    <el-input :id="`video-cover-${row.id}-url`" v-model="row.coverUrl" class="media-url"
-                      placeholder="粘贴封面图片直链" />
-                    <img v-if="previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
-                      alt="封面预览" class="row-preview" loading="lazy" />
-                  </template>
-                </div>
+            <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'video')">
+              <div class="media-heading">
+                <label :for="`video-file-${row.id}`">视频 <b>*</b></label>
+                <el-radio-group v-model="row.source" size="small" :aria-label="`视频 ${index + 1} 来源`">
+                  <el-radio-button value="upload">上传</el-radio-button>
+                  <el-radio-button value="url">链接</el-radio-button>
+                </el-radio-group>
               </div>
-              <div v-if="rows.length > 1" class="row-actions">
-                <el-button text type="danger" @click="removeRow(index)">移除视频</el-button>
+              <template v-if="row.source === 'upload'">
+                <input :id="`video-file-${row.id}`" class="media-file" type="file"
+                  accept="video/*,.mp4,.mov,.mkv,.webm,.m4v,.avi,.mpeg,.mpg"
+                  :aria-label="`选择第 ${index + 1} 条视频文件`"
+                  @change="selectRowVideo(row, $event.target.files[0])" />
+                <div v-if="row.preview && !row.previewError" class="media-preview">
+                  <video class="row-preview" :src="row.preview" controls preload="metadata"
+                    @loadedmetadata="readRowDuration(row, $event)" @error="row.previewError = true" />
+                  <small class="media-filename">{{ row.file?.name }}</small>
+                  <label class="media-replace" :for="`video-file-${row.id}`">更换视频</label>
+                </div>
+                <label v-else class="media-dropzone" :for="`video-file-${row.id}`">
+                  <el-icon aria-hidden="true"><UploadFilled /></el-icon>
+                  <strong v-if="row.file" class="media-filename">{{ row.file.name }}</strong>
+                  <span>{{ row.file ? '无法预览，拖入或点击更换视频' : '拖入视频文件，或点击选择' }}</span>
+                  <small>MP4、MOV、MKV、WebM 等视频格式</small>
+                </label>
+              </template>
+              <template v-else>
+                <el-input :id="`video-file-${row.id}`" v-model="row.url" class="media-url"
+                  placeholder="粘贴视频文件直链" />
+                <video v-if="previewUrl(row.url)" class="row-preview" :src="previewUrl(row.url)" controls preload="none" />
+              </template>
+            </div>
+            <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'cover')">
+              <div class="media-heading">
+                <label :for="`video-cover-${row.id}-${row.coverSource}`">封面 <b v-if="platforms.includes('dayu')">*</b></label>
+                <el-radio-group v-model="row.coverSource" size="small" :aria-label="`视频 ${index + 1} 封面来源`">
+                  <el-radio-button value="upload">上传</el-radio-button>
+                  <el-radio-button value="url">链接</el-radio-button>
+                </el-radio-group>
               </div>
-            </section>
-            <section class="video-job-log" aria-label="发布日志">
-              <h3>发布日志</h3>
-              <p class="draft-log">提交后显示发布日志</p>
-            </section>
-            <TaskBrowser placeholder="开始发布后显示画面" />
+              <template v-if="row.coverSource === 'upload'">
+                <input :id="`video-cover-${row.id}-upload`" class="media-file" type="file"
+                  accept="image/*,.jpg,.jpeg,.png,.webp,.gif"
+                  :aria-label="`选择第 ${index + 1} 条视频的封面文件`"
+                  @change="selectRowCover(row, $event.target.files[0])" />
+                <div v-if="row.cover" class="media-preview">
+                  <img :src="row.coverPreview" alt="封面预览" class="row-preview" />
+                  <div class="media-preview-actions">
+                    <label class="media-replace" :for="`video-cover-${row.id}-upload`">更换封面</label>
+                    <el-button size="small" text @click="clearRowCover(row)">移除封面</el-button>
+                  </div>
+                </div>
+                <label v-else class="media-dropzone" :for="`video-cover-${row.id}-upload`">
+                  <el-icon aria-hidden="true"><UploadFilled /></el-icon>
+                  <span>拖入封面图片，或点击选择</span>
+                  <small>JPG、PNG、WEBP、GIF 等图片格式</small>
+                </label>
+              </template>
+              <template v-else>
+                <el-input :id="`video-cover-${row.id}-url`" v-model="row.coverUrl" class="media-url"
+                  placeholder="粘贴封面图片直链" />
+                <img v-if="previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
+                  alt="封面预览" class="row-preview" loading="lazy" />
+              </template>
+            </div>
+          </div>
+          <div v-if="rows.length > 1" class="row-actions">
+            <el-button text type="danger" @click="removeRow(index)">移除视频</el-button>
           </div>
         </fieldset>
         <el-button class="add-video" type="primary" plain :disabled="submitting || rows.length >= 12"
@@ -261,6 +222,45 @@
         </el-button>
       </section>
     </form>
+
+    <section class="surface video-queue" aria-labelledby="video-queue-heading">
+      <div class="section-heading">
+        <div class="publish-account-heading">
+          <h2 id="video-queue-heading">发布队列</h2>
+          <span v-if="taskCount" class="account-count">{{ taskCount }} 个任务</span>
+        </div>
+        <el-button v-if="taskCount" text @click="refresh">刷新</el-button>
+      </div>
+      <p v-if="!taskCount && !loading && !loadError" class="queue-empty">暂无发布任务</p>
+      <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
+      <article v-for="job in orderedHistory" :key="job.id" class="published-video-row video-columns"
+        :aria-label="job.title || '视频任务'">
+        <section class="video-info" aria-label="视频基本信息">
+          <h3>{{ job.title || '视频发布' }}</h3>
+          <p v-if="job.author">作者 · {{ job.author }}</p>
+          <p v-if="job.description" class="published-video-description">{{ job.description }}</p>
+          <p v-if="job.video_name">{{ job.video_name }} · {{ formatDuration(job.duration) }}</p>
+          <video v-if="job.has_video" class="row-preview" :src="`${api}/video-batches/${job.id}/video`"
+            controls preload="none" :aria-label="`${job.title || '任务'}的视频预览`" />
+        </section>
+        <section class="video-job-log" aria-label="发布日志">
+          <h3>发布日志</h3>
+          <ul class="video-job-targets">
+            <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || ''}`">
+              <span>{{ platformLabel(target.platform) }}{{ target.alias ? ` · ${target.alias}` : '' }}</span>
+              <small>{{ states[target.state] }}</small>
+              <el-button v-if="target.state === 'queued' && target.alias" type="danger" text size="small"
+                :loading="cancelling === cancelTargetKey(job, target)"
+                :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
+                @click="cancelTarget(job, target)">取消排队</el-button>
+            </li>
+          </ul>
+          <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
+        </section>
+        <TaskBrowser :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
+          :placeholder="job.state === 'queued' ? '排队中，开始后显示画面' : '任务已结束'" />
+      </article>
+    </section>
   </main>
 </template>
 
@@ -749,18 +749,18 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .publish-account-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
 .batch-submit { margin-inline-start: auto; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
 .publish-feedback { display: grid; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; }
-.video-rows { margin-top: 16px; container-type: inline-size; }
+.video-rows, .video-queue { margin-top: 16px; }
+.video-queue { container-type: inline-size; }
+.queue-empty { margin: 0; color: var(--muted); font-size: 13px; }
 .video-columns { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .5fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
 .video-columns > * { min-width: 0; }
 .published-video-row { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
-.video-info p, .draft-log, .video-job-targets small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.video-info p, .video-job-targets small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .published-video-description { white-space: pre-wrap; }
 .video-job-targets { display: grid; gap: 6px; list-style: none; margin: 0 0 8px; padding: 0; }
 .video-job-targets li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; font-size: 13px; }
 .video-job-targets span { overflow-wrap: anywhere; }
-.job-log, .draft-log { margin: 0; padding: 14px; border-radius: 8px; }
-.job-log { max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
-.draft-log { background: #f7f9fc; }
+.job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 820px) {
   .video-columns { grid-template-columns: minmax(0, 1fr); }
 }
