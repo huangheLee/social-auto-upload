@@ -974,6 +974,8 @@ def snapshot(job_id, job, include_log=True):
         response["has_video"] = job["state"] in {"queued", "running"}
         if job.get("author"):
             response["author"] = job["author"]
+        if job.get("description"):
+            response["description"] = job["description"]
     if include_log:
         response["log"] = "".join(job["log"])
         qr_path = login_qrcode_path(job)
@@ -1430,6 +1432,7 @@ def submit_video_batch():
             prepared.append({
                 "platform": "batch", "action": "upload-video", "state": "queued", "code": None,
                 "title": video_config["shared"]["title"], "author": author.strip(),
+                "description": video_config["shared"].get("desc", ""),
                 "duration": duration, "video_path": video_path,
                 "commands": selected,
                 "targets": [{"platform": platform, "alias": alias, "state": "queued"}

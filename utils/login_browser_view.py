@@ -153,8 +153,10 @@ async def serve_task_browser_view(page, directory, platform):
     temporary = directory / TASK_BROWSER_NEXT_FRAME
     heartbeat = directory / TASK_BROWSER_HEARTBEAT
     domains = LOGIN_DOMAINS.get(platform, ())
+    clock = asyncio.get_running_loop().time
     try:
         while not page.is_closed():
+            started = clock()
             try:
                 if time() - heartbeat.stat().st_mtime < 8:
                     before = page.url
@@ -174,7 +176,7 @@ async def serve_task_browser_view(page, directory, platform):
             except Exception:
                 if page.is_closed():
                     return
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(max(0, 0.5 - (clock() - started)))
     finally:
         temporary.unlink(missing_ok=True)
         frame.unlink(missing_ok=True)
