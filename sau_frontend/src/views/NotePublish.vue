@@ -24,23 +24,25 @@
 
         <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
         <section class="surface scope" aria-label="发布范围">
-          <label>平台
-            <el-select v-model="platforms" multiple filterable clearable aria-label="平台" placeholder="选择发布平台"
-              :disabled="!platformOptions.length">
-              <el-option v-for="item in platformOptions" :key="item.key" :label="item.label" :value="item.key" />
+          <div class="scope-field">
+            <label for="note-platforms">平台</label>
+            <el-select id="note-platforms" v-model="platforms" multiple filterable clearable placeholder="选择发布平台"
+              :disabled="!catalog.length">
+              <el-option v-for="item in catalog" :key="item.key" :label="item.label" :value="item.key" />
             </el-select>
-          </label>
-          <label>分组
-            <el-select v-model="groupIds" multiple filterable clearable aria-label="分组" placeholder="选择账号分组"
-              :disabled="!groupOptions.length">
-              <el-option v-for="group in groupOptions" :key="group.id" :label="group.name" :value="group.id" />
+          </div>
+          <div class="scope-field">
+            <label for="note-groups">分组</label>
+            <el-select id="note-groups" v-model="groupIds" multiple filterable clearable placeholder="选择账号分组"
+              :disabled="!groups.length">
+              <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
             </el-select>
-          </label>
-          <p v-if="!loading && !loadError && !platformOptions.length" class="scope-status">
-            暂无可发布图文的账号，请先在账号维护中添加。
-          </p>
-          <p v-else-if="platforms.length && groupIds.length" class="scope-status">
+          </div>
+          <p v-if="platforms.length && groupIds.length" class="scope-status">
             {{ missing.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : `将发布到 ${targets.length} 个账号` }}
+          </p>
+          <p v-else-if="!loading && !loadError && !hasPublishAccounts" class="scope-status">
+            暂无可发布图文的账号，请先在账号维护中添加。
           </p>
         </section>
 
@@ -59,7 +61,7 @@
           </div>
           <p v-if="hasImageNotes" class="hint">图片图文会将封面作为首图。</p>
         </section>
-        <details class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
+        <details v-if="hasImageNotes || hasArticles || settingsPlatforms.length" class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
           <summary>更多设置</summary>
           <div class="advanced-fields">
             <label v-if="hasImageNotes">追加图片
@@ -209,16 +211,12 @@ const tools = [
   { label: '引用', active: 'blockquote', run: chain => chain.toggleBlockquote() },
   { label: '代码', active: 'codeBlock', run: chain => chain.toggleCodeBlock() },
 ]
-const platformOptions = computed(() => catalog.value.filter(item => accounts.value.some(row => row.platform === item.key)))
-const groupOptions = computed(() => {
-  const keys = platforms.value.length ? platforms.value : platformOptions.value.map(item => item.key)
-  return groups.value.filter(group => accounts.value.some(row => keys.includes(row.platform) && row.group_id === group.id))
-})
+const hasPublishAccounts = computed(() => catalog.value.some(item => accounts.value.some(row => row.platform === item.key)))
 const selectedPlatforms = computed(() => catalog.value.filter(item => platforms.value.includes(item.key)))
 const settingsPlatforms = computed(() => selectedPlatforms.value.map(item => ({
   ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
     && (field.key !== 'theme' || /\.md(?:own|arkdown)?$/i.test(original.value?.name || ''))),
-})))
+})).filter(item => item.fields.length))
 const hasArticles = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-article'))
 const hasImageNotes = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-note'))
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
@@ -227,13 +225,8 @@ const history = computed(() => jobs.value.filter(job => ['publish-note', 'upload
 const selected = computed(() => history.value.find(job => job.id === selectedId.value) || history.value[0])
 const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
 
-watch(platformOptions, list => {
-  const next = platforms.value.filter(key => list.some(item => item.key === key))
-  if (next.length !== platforms.value.length) platforms.value = next
-})
-watch(groupOptions, list => {
-  const next = groupIds.value.filter(id => list.some(group => group.id === id))
-  if (next.length !== groupIds.value.length) groupIds.value = next
+watch(groups, list => {
+  groupIds.value = groupIds.value.filter(id => list.some(group => group.id === id))
 })
 watch(selectedPlatforms, list => {
   for (const item of list) {
@@ -457,7 +450,8 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .publish-sidebar > .heading a { font-size: 13px; }
 .surface { background: #fff; border: 1px solid #e2e8e6; border-radius: 9px; padding: 15px; min-width: 0; }
 .scope { display: grid; gap: 12px; }
-.scope label, .advanced-fields label { display: grid; gap: 8px; min-width: 0; font-size: 14px; font-weight: 650; }
+.scope-field, .advanced-fields label { display: grid; gap: 8px; min-width: 0; }
+.scope-field label, .advanced-fields label { font-size: 14px; font-weight: 650; }
 .scope-status { margin: 0; color: #526477; font-size: 13px; }
 .writing { min-width: 0; min-height: calc(100dvh - 110px); padding: clamp(22px, 5vw, 68px); background: #fff; border: 1px solid #edf0ed; border-radius: 10px; }
 .document-title { width: 100%; margin-bottom: 20px; padding: 0; border: 0; background: none; outline: none; color: #202721; font-family: inherit; font-weight: 700; font-size: clamp(27px, 4vw, 40px); line-height: 1.3; }

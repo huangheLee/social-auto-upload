@@ -18,7 +18,7 @@
         <el-input v-model.trim="newGroupName" placeholder="新分组名称" aria-label="新分组名称" @keyup.enter="createGroup" />
         <el-button :disabled="savingGroup || !newGroupName" @click="createGroup">新建分组</el-button>
         <el-button type="primary" :disabled="loading || running || submitting" @click="addAccount">添加账号</el-button>
-        <el-button :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
+        <el-button v-show="false" :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
       </div>
       <details class="terminal-login">
         <summary>视频号终端登录</summary>
@@ -46,7 +46,7 @@
         <el-table-column label="操作" min-width="215">
           <template #default="{ row }">
             <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">更新会话</el-button>
-            <el-button v-if="row.platform !== 'bilibili'" text size="small"
+            <el-button v-if="row.platform !== 'bilibili'" v-show="false" text size="small"
               :disabled="running || maintenance.checking" @click="openSessionUpload(row)">上传会话</el-button>
             <el-button text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
           </template>
