@@ -1,16 +1,26 @@
 <template>
   <section class="task-browser" aria-label="浏览器画面">
-    <h3>浏览器画面</h3>
+    <div class="task-browser-heading">
+      <h3>浏览器画面</h3>
+      <el-button v-if="endpoint" text size="small" :icon="FullScreen" aria-label="放大浏览器画面"
+        title="放大浏览器画面" @click="expanded = true" />
+    </div>
     <img v-if="frame" :src="frame" alt="任务浏览器当前画面" />
     <p v-else>{{ endpoint ? '等待浏览器画面…' : placeholder }}</p>
+    <el-dialog v-model="expanded" title="浏览器画面" width="min(1100px, 94vw)" top="5vh" append-to-body>
+      <img v-if="frame" class="expanded-task-frame" :src="frame" alt="放大的任务浏览器画面" />
+      <p v-else>{{ endpoint ? '等待浏览器画面…' : placeholder }}</p>
+    </el-dialog>
   </section>
 </template>
 
 <script setup>
 import { ref, watch } from 'vue'
+import { FullScreen } from '@element-plus/icons-vue'
 
 const props = defineProps({ endpoint: String, placeholder: { type: String, default: '暂无浏览器画面' } })
 const frame = ref('')
+const expanded = ref(false)
 const refreshIntervalMs = 500
 
 function setFrame(url = '') {
@@ -20,7 +30,10 @@ function setFrame(url = '') {
 
 watch(() => props.endpoint, (endpoint, _, onCleanup) => {
   setFrame()
-  if (!endpoint) return
+  if (!endpoint) {
+    expanded.value = false
+    return
+  }
   const controller = new AbortController()
   let timer
   async function poll() {
@@ -51,7 +64,9 @@ watch(() => props.endpoint, (endpoint, _, onCleanup) => {
 
 <style scoped>
 .task-browser { min-width: 0; padding: 10px; border: 1px solid #dfe7f0; border-radius: 8px; background: #f7f9fc; }
-.task-browser h3 { margin: 0 0 8px; font-size: 13px; }
+.task-browser-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; margin-bottom: 8px; }
+.task-browser h3 { margin: 0; font-size: 13px; }
+.expanded-task-frame { display: block; width: 100%; max-height: 80vh; object-fit: contain; background: #182433; border-radius: 5px; }
 .task-browser img, .task-browser p { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 5px; margin: 0; background: #182433; color: #e7f0fc; }
 .task-browser img { object-fit: contain; }
 .task-browser p { display: grid; place-items: center; font-size: 13px; }

@@ -136,10 +136,12 @@
               <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || ''}`">
                 <span>{{ platformLabel(target.platform) }}{{ target.alias ? ` · ${target.alias}` : '' }}</span>
                 <small>{{ states[target.state] }}</small>
+                <el-button v-if="target.state === 'queued' && target.alias" type="danger" text size="small"
+                  :loading="cancelling === cancelTargetKey(job, target)"
+                  :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
+                  @click="cancelTarget(job, target)">取消排队</el-button>
               </li>
             </ul>
-            <el-button v-if="job.state === 'queued' && job.targets?.length" type="danger" text size="small"
-              :loading="cancelling === job.id" @click="cancelJob(job)">取消此视频排队</el-button>
             <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
           </section>
           <TaskBrowser :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
@@ -192,6 +194,7 @@
                     <div v-if="row.preview && !row.previewError" class="media-preview">
                       <video class="row-preview" :src="row.preview" controls preload="metadata"
                         @loadedmetadata="readRowDuration(row, $event)" @error="row.previewError = true" />
+                      <small class="media-filename">{{ row.file?.name }}</small>
                       <label class="media-replace" :for="`video-file-${row.id}`">更换视频</label>
                     </div>
                     <label v-else class="media-dropzone" :for="`video-file-${row.id}`">
@@ -532,15 +535,19 @@ async function refresh() {
   }
 }
 
-async function cancelJob(job) {
+function cancelTargetKey(job, target) {
+  return JSON.stringify([job.id, target.platform, target.alias])
+}
+
+async function cancelTarget(job, target) {
   if (cancelling.value) return
-  cancelling.value = job.id
+  cancelling.value = cancelTargetKey(job, target)
   queueError.value = ''
   try {
-    await ElMessageBox.confirm(`取消「${job.title}」在所有发布账号中的排队任务？`, '取消排队', {
+    await ElMessageBox.confirm(`取消「${job.title}」在${platformLabel(target.platform)} · ${target.alias}的排队任务？`, '取消排队', {
       confirmButtonText: '取消任务', cancelButtonText: '保留任务', type: 'warning',
     })
-    const { data } = await axios.post(`${api}/video-batches/${job.id}/cancel`, null, {
+    const { data } = await axios.post(`${api}/video-batches/${job.id}/cancel-target`, { platform: target.platform, alias: target.alias }, {
       headers: { 'X-SAU-Web': '1' },
     })
     revision++

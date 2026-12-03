@@ -1205,9 +1205,13 @@ def video_duration(value, path):
 
 def run_publish_batch(job, commands):
     failures = 0
+    executed = 0
     for target, (platform, alias, argv) in zip(job["targets"], commands):
         with jobs_lock:
+            if target["state"] == "cancelled":
+                continue
             target["state"] = "running"
+            executed += 1
             job["log"].append(f"开始处理 {PLATFORM_NAMES[platform]} · {alias}\n")
         code = execute_cli(job, argv)
         with jobs_lock:
@@ -1230,8 +1234,8 @@ def run_publish_batch(job, commands):
         with jobs_lock:
             job["log"].append(f"清理批量任务素材失败：{exc}\n")
     with jobs_lock:
-        job["code"] = int(bool(failures))
-        job["state"] = "failed" if failures else "finished"
+        job["code"] = int(bool(failures)) if executed else None
+        job["state"] = ("failed" if failures else "finished") if executed else "cancelled"
         start_next_publish_batch()
 
 
@@ -1417,8 +1421,8 @@ def submit_video_batch():
             video_config = {
                 **config,
                 "shared": {**shared, **{key: row[key] for key in ("title", "desc") if key in row}},
-                "video_url": row.get("video_url", config.get("video_url", "")),
-                "cover_url": row.get("cover_url", config.get("cover_url", "")),
+                "video_url": row.get("video_url", "") if rows is not None else config.get("video_url", ""),
+                "cover_url": row.get("cover_url", "") if rows is not None else config.get("cover_url", ""),
             }
             temp = GroupedUploadDirectory(BASE_DIR, config["groups"])
             directories.append(temp)
@@ -1457,6 +1461,44 @@ def submit_video_batch():
         return jsonify(results if rows is not None else results[0]), 202
 
 
+def cancel_queued_batch(job):
+    job["state"] = "cancelled"
+    job.pop("commands", None)
+    for target in job["targets"]:
+        target["state"] = "cancelled"
+    job["log"].append("已取消排队任务。\n")
+    try:
+        job["temp"].cleanup()
+    except OSError:
+        job["log"].append("清理取消任务的临时素材失败。\n")
+    start_next_publish_batch()
+
+
+@web.post("/video-batches/<job_id>/cancel-target")
+def cancel_video_target(job_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    if (not isinstance(body, dict) or not isinstance(body.get("platform"), str)
+            or not isinstance(body.get("alias"), str)):
+        return jsonify(error="发布账号无效"), 400
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job["action"] != "upload-video" or "targets" not in job:
+            abort(404)
+        target = next((item for item in job["targets"]
+                       if (item["platform"], item["alias"]) == (body["platform"], body["alias"])), None)
+        if target is None:
+            abort(404)
+        if target["state"] != "queued":
+            return jsonify(error="只有排队中的账号任务可以取消"), 409
+        target["state"] = "cancelled"
+        job["log"].append(f"已取消 {PLATFORM_NAMES[target['platform']]} · {target['alias']} 的排队任务。\n")
+        if job["state"] == "queued" and all(item["state"] == "cancelled" for item in job["targets"]):
+            cancel_queued_batch(job)
+        return jsonify(snapshot(job_id, job))
+
+
 @web.post("/video-batches/<job_id>/cancel", defaults={"action": "upload-video"})
 @web.post("/note-batches/<job_id>/cancel", defaults={"action": "publish-note"})
 def cancel_publish_batch(job_id, action):
@@ -1468,16 +1510,7 @@ def cancel_publish_batch(job_id, action):
             abort(404)
         if job["state"] != "queued":
             return jsonify(error="只有排队中的任务可以取消"), 409
-        job["state"] = "cancelled"
-        job.pop("commands", None)
-        for target in job["targets"]:
-            target["state"] = "cancelled"
-        job["log"].append("已取消排队任务。\n")
-        try:
-            job["temp"].cleanup()
-        except OSError:
-            job["log"].append("清理取消任务的临时素材失败。\n")
-        start_next_publish_batch()
+        cancel_queued_batch(job)
         return jsonify(snapshot(job_id, job))
 
 

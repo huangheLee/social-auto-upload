@@ -442,6 +442,64 @@ class WebWorkspaceTests(unittest.TestCase):
                     for job in jobs.values():
                         job["temp"].cleanup()
 
+    def test_video_targets_keep_distinct_media_and_allow_individual_cancellation(self):
+        from threading import Event
+
+        started = Event()
+        release = Event()
+        executed = []
+
+        def execute(_job, argv):
+            media = Path(argv[argv.index("--file") + 1]).read_bytes()
+            executed.append((argv[0], media))
+            if len(executed) == 1:
+                started.set()
+                release.wait(5)
+            return 0
+
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            (cookies / "douyin_test.json").touch()
+            (cookies / "kuaishou_test.json").touch()
+            with patch("sau_web.execute_cli", side_effect=execute):
+                response = self.client.post("/web/video-batches", headers=self.headers, data={
+                    "config": json.dumps({
+                        "platforms": ["douyin", "kuaishou"], "groups": [0],
+                        "targets": [["douyin", "test"], ["kuaishou", "test"]],
+                        "rows": [{"title": "第一条", "duration": 2}, {"title": "第二条", "duration": 3}],
+                    }),
+                    "confirmed": "1",
+                    "video.0": (io.BytesIO(b"first-video"), "same-name.mp4"),
+                    "video.1": (io.BytesIO(b"second-video"), "same-name.mp4"),
+                })
+                self.assertEqual(response.status_code, 202, response.get_json())
+                first, second = response.get_json()
+                try:
+                    self.assertTrue(started.wait(2))
+                    for job, expected in ((first, b"first-video"), (second, b"second-video")):
+                        self.assertEqual(len(job["targets"]), 2)
+                        with self.client.get(f"/web/video-batches/{job['id']}/video") as media:
+                            self.assertEqual(media.data, expected)
+                    endpoint = f"/web/video-batches/{first['id']}/cancel-target"
+                    running = self.client.post(endpoint, headers=self.headers, json={"platform": "douyin", "alias": "test"})
+                    self.assertEqual(running.status_code, 409)
+                    cancelled = self.client.post(endpoint, headers=self.headers, json={"platform": "kuaishou", "alias": "test"})
+                    self.assertEqual(cancelled.status_code, 200)
+                    self.assertEqual([target["state"] for target in cancelled.get_json()["targets"]], ["running", "cancelled"])
+                finally:
+                    release.set()
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    latest = self.client.get(f"/web/jobs/{second['id']}").get_json()
+                    if latest["state"] == "finished":
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(latest["state"], "finished")
+                self.assertEqual(executed, [
+                    ("douyin", b"first-video"), ("douyin", b"second-video"), ("kuaishou", b"second-video"),
+                ])
+
     def test_video_queue_preview_and_cancel_do_not_interrupt_running_task(self):
         import json
         from threading import Event

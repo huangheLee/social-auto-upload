@@ -9,6 +9,7 @@ from pathlib import Path
 
 from patchright.async_api import Page
 from patchright.async_api import Playwright
+from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright
 
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
@@ -619,23 +620,46 @@ class KSVideo(KSBaseUploader):
         await cover_label.wait_for(state="visible", timeout=30000)
         await cover_label.locator("xpath=../following-sibling::div[1]").locator('div').nth(0).click()
 
-        modal = page.locator('div[role="document"].ant-modal')
-        await modal.wait_for(state="visible", timeout=30000)
-
+        dialogs = page.locator('div[role="document"].ant-modal')
+        modal = dialogs.first
         upload_cover_tab = modal.get_by_text("上传封面", exact=True)
-        await upload_cover_tab.wait_for(state="visible", timeout=10000)
-        await upload_cover_tab.click()
-
+        await upload_cover_tab.click(timeout=15000)
+        original = await modal.element_handle(timeout=10000)
         file_input = modal.locator('input[type="file"]')
-        await file_input.wait_for(state="attached", timeout=30000)
-        await file_input.set_input_files(self.thumbnail_path)
-        await asyncio.sleep(1)
-
-        confirm_button = modal.get_by_role("button", name="确认", exact=True)
-        await confirm_button.wait_for(state="visible", timeout=10000)
-        await confirm_button.click()
-
-        await modal.wait_for(state="hidden", timeout=30000)
+        await file_input.set_input_files(self.thumbnail_path, timeout=30000)
+        # The upload can open a separate cropping dialog. Confirm the topmost
+        # dialog first and allow the cover editor to save the cropped image next.
+        await page.wait_for_timeout(1000)
+        for attempt in range(2):
+            error = page.locator(".ant-message-error:visible, .ant-notification-notice-error:visible").first
+            if await error.count():
+                reason = " ".join((await error.inner_text(timeout=2000)).split())[:160]
+                raise RuntimeError(f"快手封面设置失败：{reason or '平台返回错误'}，未点击发布")
+            active_dialog = modal
+            for dialog in reversed(await dialogs.all()):
+                if await dialog.is_visible():
+                    active_dialog = dialog
+                    break
+            try:
+                buttons = active_dialog.locator("button")
+                await buttons.first.wait_for(state="visible", timeout=10000)
+                for button in reversed(await buttons.all()):
+                    text = "".join((await button.inner_text(timeout=2000)).split())
+                    if text in {"确认", "确定", "完成", "保存"} and await button.is_visible():
+                        await button.click(timeout=10000)
+                        break
+                else:
+                    raise RuntimeError("未找到快手封面窗口的确认按钮，未点击发布")
+                await original.wait_for_element_state("hidden", timeout=4000 if attempt == 0 else 20000)
+                break
+            except BrowserTimeoutError as exc:
+                if not await original.is_visible():
+                    break
+                if attempt == 1:
+                    reason = await error.inner_text(timeout=2000) if await error.count() else ""
+                    raise RuntimeError(
+                        f"快手封面确认后窗口仍未关闭，未点击发布。{reason.strip()}"
+                    ) from exc
         kuaishou_logger.success(_msg("🥳", "封面已经设置完成"))
 
     async def upload(self, playwright: Playwright) -> None:
@@ -661,7 +685,7 @@ class KSVideo(KSBaseUploader):
             page = await context.new_page()
             start_task_browser_view(page, "kuaishou")
             await page.goto(KUAISHOU_UPLOAD_URL)
-            kuaishou_logger.info(_msg("🏃", f"开始上传视频: {self.title}.mp4"))
+            kuaishou_logger.info(_msg("🏃", f"开始上传视频: {Path(self.file_path).name} · 标题：{self.title}"))
             kuaishou_logger.info(_msg("🧭", "正在赶往快手上传主页"))
             await page.wait_for_url(KUAISHOU_UPLOAD_URL_PATTERN)
 
