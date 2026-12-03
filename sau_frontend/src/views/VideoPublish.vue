@@ -88,23 +88,28 @@
                       <el-radio-button value="url">链接</el-radio-button>
                     </el-radio-group>
                   </div>
-                  <label v-if="row.source === 'upload'" class="media-dropzone">
+                  <template v-if="row.source === 'upload'">
                     <input :id="`video-file-${row.id}`" class="media-file" type="file"
                       accept="video/*,.mp4,.mov,.mkv,.webm,.m4v,.avi,.mpeg,.mpg"
                       :aria-label="`选择第 ${index + 1} 条视频文件`"
                       @change="selectRowVideo(row, $event.target.files[0])" />
-                    <el-icon aria-hidden="true"><UploadFilled /></el-icon>
-                    <strong v-if="row.file" class="media-filename">{{ row.file.name }}</strong>
-                    <span>{{ row.file ? '拖入或点击更换视频' : '拖入视频文件，或点击选择' }}</span>
-                    <small>MP4、MOV、MKV、WebM 等视频格式</small>
-                  </label>
-                  <el-input v-else :id="`video-file-${row.id}`" v-model="row.url" class="media-url"
-                    placeholder="粘贴视频文件直链" />
-                  <video v-if="row.source === 'upload' && row.preview && !row.previewError" class="row-preview"
-                    :src="row.preview" controls preload="metadata" @loadedmetadata="readRowDuration(row, $event)"
-                    @error="row.previewError = true" />
-                  <video v-else-if="row.source === 'url' && previewUrl(row.url)" class="row-preview"
-                    :src="previewUrl(row.url)" controls preload="none" />
+                    <div v-if="row.preview && !row.previewError" class="media-preview">
+                      <video class="row-preview" :src="row.preview" controls preload="metadata"
+                        @loadedmetadata="readRowDuration(row, $event)" @error="row.previewError = true" />
+                      <label class="media-replace" :for="`video-file-${row.id}`">更换视频</label>
+                    </div>
+                    <label v-else class="media-dropzone" :for="`video-file-${row.id}`">
+                      <el-icon aria-hidden="true"><UploadFilled /></el-icon>
+                      <strong v-if="row.file" class="media-filename">{{ row.file.name }}</strong>
+                      <span>{{ row.file ? '无法预览，拖入或点击更换视频' : '拖入视频文件，或点击选择' }}</span>
+                      <small>MP4、MOV、MKV、WebM 等视频格式</small>
+                    </label>
+                  </template>
+                  <template v-else>
+                    <el-input :id="`video-file-${row.id}`" v-model="row.url" class="media-url"
+                      placeholder="粘贴视频文件直链" />
+                    <video v-if="previewUrl(row.url)" class="row-preview" :src="previewUrl(row.url)" controls preload="none" />
+                  </template>
                 </div>
                 <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'cover')">
                   <div class="media-heading">
@@ -114,23 +119,29 @@
                       <el-radio-button value="url">链接</el-radio-button>
                     </el-radio-group>
                   </div>
-                  <label v-show="row.coverSource === 'upload'" class="media-dropzone">
+                  <template v-if="row.coverSource === 'upload'">
                     <input :id="`video-cover-${row.id}-upload`" class="media-file" type="file"
                       accept="image/*,.jpg,.jpeg,.png,.webp,.gif"
                       :aria-label="`选择第 ${index + 1} 条视频的封面文件`"
                       @change="selectRowCover(row, $event.target.files[0])" />
-                    <el-icon aria-hidden="true"><UploadFilled /></el-icon>
-                    <strong v-if="row.cover" class="media-filename">{{ row.cover.name }}</strong>
-                    <span>{{ row.cover ? '拖入或点击更换封面' : '拖入封面图片，或点击选择' }}</span>
-                    <small>JPG、PNG、WebP、GIF 等图片格式</small>
-                  </label>
-                  <el-input v-if="row.coverSource === 'url'" :id="`video-cover-${row.id}-url`" v-model="row.coverUrl"
-                    class="media-url" placeholder="粘贴封面图片直链" />
-                  <img v-if="row.coverSource === 'url' && previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
-                    alt="封面预览" class="row-preview" loading="lazy" />
-                  <template v-else-if="row.coverSource === 'upload' && row.cover">
-                    <img :src="row.coverPreview" alt="封面预览" class="row-preview" />
-                    <el-button size="small" text @click="clearRowCover(row)">移除封面</el-button>
+                    <div v-if="row.cover" class="media-preview">
+                      <img :src="row.coverPreview" alt="封面预览" class="row-preview" />
+                      <div class="media-preview-actions">
+                        <label class="media-replace" :for="`video-cover-${row.id}-upload`">更换封面</label>
+                        <el-button size="small" text @click="clearRowCover(row)">移除封面</el-button>
+                      </div>
+                    </div>
+                    <label v-else class="media-dropzone" :for="`video-cover-${row.id}-upload`">
+                      <el-icon aria-hidden="true"><UploadFilled /></el-icon>
+                      <span>拖入封面图片，或点击选择</span>
+                      <small>JPG、PNG、WEBP、GIF 等图片格式</small>
+                    </label>
+                  </template>
+                  <template v-else>
+                    <el-input :id="`video-cover-${row.id}-url`" v-model="row.coverUrl" class="media-url"
+                      placeholder="粘贴封面图片直链" />
+                    <img v-if="previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
+                      alt="封面预览" class="row-preview" loading="lazy" />
                   </template>
                 </div>
               </div>
@@ -196,7 +207,7 @@
                     </template>
                     <el-option v-for="choice in field.choices" :key="choice" :label="String(choice)" :value="choice" />
                   </el-select>
-                  <input v-else-if="field.kind === 'file'" type="file" accept="image/*" class="setting-file" :id="`${item.key}-${field.key}`"
+                  <input v-else-if="field.kind === 'file'" :key="rows[0].id" type="file" accept="image/*" class="setting-file" :id="`${item.key}-${field.key}`"
                     @change="setPlatformFile(item.key, field.key, $event.target.files[0])" />
                   <input v-else-if="field.kind === 'schedule'" type="datetime-local" class="datetime" :id="`${item.key}-${field.key}`"
                     v-model="settings[item.key][field.key]" />
@@ -211,18 +222,24 @@
 
     </form>
 
-    <section v-if="history.length" class="surface history" aria-labelledby="video-jobs-heading">
-      <div class="section-heading"><h2 id="video-jobs-heading">视频任务</h2><el-button text @click="refresh">刷新</el-button></div>
+    <section v-if="tasks.length" class="surface history" aria-labelledby="video-jobs-heading">
+      <div class="section-heading">
+        <div class="publish-account-heading">
+          <h2 id="video-jobs-heading">视频任务</h2>
+          <span class="account-count">{{ tasks.length }} 个任务</span>
+        </div>
+        <el-button text @click="refresh">刷新</el-button>
+      </div>
       <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
       <div class="history-list">
-        <div v-for="job in orderedHistory" :key="job.id" class="history-item">
-          <button type="button" :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
-            <span>{{ job.title || (job.targets ? '批量发布' : platformLabel(job.platform)) }}</span>
-            <small v-if="job.duration">{{ formatDuration(job.duration) }}</small>
-            <small>{{ states[job.state] }}</small>
+        <div v-for="task in tasks" :key="task.key" class="history-item">
+          <button type="button" :aria-pressed="selectedTask?.key === task.key" @click="selectedTaskKey = task.key">
+            <span>{{ task.job.title || '视频发布' }}</span>
+            <small>{{ platformLabel(task.platform) }}{{ task.alias ? ` · ${task.alias}` : '' }}</small>
+            <small>{{ states[task.state] }}</small>
           </button>
-          <el-button v-if="job.state === 'queued'" type="danger" text size="small"
-            :loading="cancelling === job.id" @click="cancelJob(job)">取消排队</el-button>
+          <el-button v-if="task.canCancel" type="danger" text size="small"
+            :loading="cancelling === task.job.id" @click="cancelJob(task.job)">取消此视频排队</el-button>
         </div>
       </div>
       <div v-if="selected?.title" class="task-media">
@@ -231,18 +248,11 @@
           :aria-label="`${selected.title}的视频预览`" />
         <div>
           <h3>{{ selected.title }}</h3>
+          <p>{{ platformLabel(selectedTask.platform) }}{{ selectedTask.alias ? ` · ${selectedTask.alias}` : '' }} · {{ states[selectedTask.state] }}</p>
           <p v-if="selected.author">作者 · {{ selected.author }}</p>
           <p>{{ selected.video_name }} · {{ formatDuration(selected.duration) }}</p>
         </div>
       </div>
-      <ul v-if="selected?.targets" class="batch-results">
-        <li v-for="target in selected.targets" :key="target.platform + '/' + target.alias">
-          {{ platformLabel(target.platform) }} · {{ target.alias }}
-          <el-tag size="small" :type="target.state === 'failed' ? 'danger' : target.state === 'finished' ? 'success' : 'info'">
-            {{ states[target.state] }}
-          </el-tag>
-        </li>
-      </ul>
       <pre v-if="detail?.log" class="job-log">{{ detail.log }}</pre>
     </section>
   </main>
@@ -278,7 +288,7 @@ const videoOrder = useDragOrder(rows, row => row.id, reorderRows, movingRowIds)
 const settings = reactive({})
 const extraFiles = reactive({})
 const jobs = ref([])
-const selectedId = ref('')
+const selectedTaskKey = ref('')
 const detail = ref(null)
 const loading = ref(true)
 const submitting = ref(false)
@@ -341,22 +351,44 @@ const orderedHistory = computed(() => [
   ...history.value.filter(job => job.state === 'queued').reverse(),
   ...history.value.filter(job => !['running', 'queued'].includes(job.state)),
 ])
-const queueCount = computed(() => history.value.filter(job => job.state === 'queued').length)
-const selected = computed(() => history.value.find(job => job.id === selectedId.value) || orderedHistory.value[0])
+const taskStateOrder = { running: 0, queued: 1 }
+const tasks = computed(() => orderedHistory.value.flatMap(job => {
+  const targets = job.targets?.length ? job.targets : [job]
+  return targets.map((target, index) => ({
+    key: JSON.stringify([job.id, target.platform, target.alias]),
+    job, platform: target.platform, alias: target.alias, state: target.state,
+    canCancel: Boolean(job.targets?.length && job.state === 'queued' && index === 0),
+  }))
+}).sort((a, b) => (taskStateOrder[a.state] ?? 2) - (taskStateOrder[b.state] ?? 2)))
+const queueCount = computed(() => tasks.value.filter(task => task.state === 'queued').length)
+const selectedTask = computed(() => tasks.value.find(task => task.key === selectedTaskKey.value) || tasks.value[0])
+const selected = computed(() => selectedTask.value?.job)
 const busy = computed(() => checking.value || jobs.value.some(job => ['running', 'queued'].includes(job.state)))
 
 function platformLabel(key) { return options.value.find(item => item.key === key)?.label || key }
 function supports(key) { return options.value.some(item => platforms.value.includes(item.key) && item.video.fields.some(field => field.key === key)) }
 
+function defaultPlatformSettings(key) {
+  const fields = options.value.find(item => item.key === key)?.video.fields || []
+  return Object.fromEntries(fields.map(field => [
+    field.key, field.kind === 'browser' ? (field.default === false ? 'headed' : 'headless') : field.default ?? '',
+  ]))
+}
+
 watch(platforms, keys => {
-  for (const key of keys) {
-    if (settings[key]) continue
-    const fields = options.value.find(item => item.key === key)?.video.fields || []
-    settings[key] = Object.fromEntries(fields.map(field => [
-      field.key, field.kind === 'browser' ? (field.default === false ? 'headed' : 'headless') : field.default ?? '',
-    ]))
-  }
+  for (const key of keys) settings[key] ??= defaultPlatformSettings(key)
 }, { flush: 'sync' })
+
+function resetVideoDraft() {
+  rows.value.forEach(releaseRow)
+  rows.value = [newRow()]
+  selectedRows.value.clear()
+  declaration.value = ''
+  collectionId.value = undefined
+  advancedOpen.value = false
+  for (const key of Object.keys(settings)) settings[key] = defaultPlatformSettings(key)
+  for (const key of Object.keys(extraFiles)) delete extraFiles[key]
+}
 
 function addRow() {
   rows.value.push(newRow())
@@ -508,7 +540,7 @@ async function cancelJob(job) {
   cancelling.value = job.id
   queueError.value = ''
   try {
-    await ElMessageBox.confirm(`取消排队中的「${job.title}」？`, '取消排队', {
+    await ElMessageBox.confirm(`取消「${job.title}」在所有发布账号中的排队任务？`, '取消排队', {
       confirmButtonText: '取消任务', cancelButtonText: '保留任务', type: 'warning',
     })
     const { data } = await axios.post(`${api}/video-batches/${job.id}/cancel`, null, {
@@ -606,8 +638,9 @@ async function submit() {
     revision++
     const ids = new Set(submitted.map(job => job.id))
     jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
-    selectedId.value = submitted[0].id
+    selectedTaskKey.value = tasks.value.find(task => task.job.id === submitted[0].id)?.key || ''
     detail.value = submitted[0]
+    resetVideoDraft()
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
   } finally {
@@ -670,7 +703,11 @@ onUnmounted(() => {
 .media-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; min-height: 28px; font-size: 13px; font-weight: 650; }
 .media-dropzone { position: relative; box-sizing: border-box; display: grid; align-content: center; justify-items: center; gap: 6px; min-height: 132px; padding: 12px; border: 1px dashed #8eafb7; border-radius: 8px; background: #fff; color: var(--accent); text-align: center; cursor: pointer; }
 .media-dropzone:hover, .media-dropzone:focus-within { border-color: var(--accent); background: #edf7f7; }
-.media-dropzone:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row-media:has(.media-file:focus-visible) :is(.media-dropzone, .media-replace) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.media-preview { display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 132px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.media-preview-actions { display: flex; align-items: center; gap: 8px; }
+.media-replace { padding: 4px; border-radius: 4px; color: var(--accent); font-size: 13px; cursor: pointer; }
+.media-replace:hover { text-decoration: underline; }
 .media-dropzone .el-icon { font-size: 24px; }
 .media-dropzone small { color: var(--muted); font-weight: normal; }
 .media-filename { max-width: 100%; overflow-wrap: anywhere; }
@@ -691,8 +728,8 @@ onUnmounted(() => {
 .target-group .target-list { margin: 0; }
 .publish-accounts .section-heading { margin-bottom: 10px; }
 .account-note { margin: 8px 0 0; }
-.target-list, .batch-results { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
-.target-list li, .batch-results li { background: #edf4f4; padding: 5px 9px; border-radius: 7px; }
+.target-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+.target-list li { background: #edf4f4; padding: 5px 9px; border-radius: 7px; }
 .target-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
 .missing, b { color: #a03d35; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
@@ -710,16 +747,15 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .batch-submit { margin-inline-start: auto; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
 .publish-feedback { display: grid; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; }
 .history { margin-top: 18px; }
-.history-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-list { display: grid; gap: 8px; }
 .history-item { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .history-item button { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; text-align: left; min-width: 0; }
 .history-item small { color: var(--muted); }
 .task-media { display: flex; flex-wrap: wrap; align-items: start; gap: 14px; margin-top: 14px; }
 .task-media video { display: block; width: min(100%, 260px, var(--preview-width)); aspect-ratio: var(--preview-ratio); object-fit: contain; border-radius: 8px; background: #182433; }
 .task-media p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.history-list button { padding: 7px 10px; background: white; border: 1px solid var(--line); border-radius: 8px; color: inherit; cursor: pointer; }
+.history-item > button:first-child { flex: 1; padding: 7px 10px; background: white; border: 1px solid var(--line); border-radius: 8px; color: inherit; cursor: pointer; }
 .history-list button[aria-pressed=true] { background: #edf7f7; border-color: var(--accent); }
-.batch-results { font-size: 13px; }
 .job-log { margin-bottom: 0; max-height: 340px; overflow: auto; padding: 14px; border-radius: 8px; background: #182433; color: #f2f7fa; white-space: pre-wrap; }
 @media (max-width: 535px) {
   .target-group { grid-template-columns: minmax(0, 1fr); }
