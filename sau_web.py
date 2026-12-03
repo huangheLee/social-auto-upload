@@ -34,6 +34,7 @@ from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
+from utils.publish_rules import FIELD_LABELS, field_rule, field_constraints, validate_publish_fields
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
 from utils.video_url import download_cover_url, download_video_url
 from utils.login_browser_view import (
@@ -286,6 +287,9 @@ def catalog():
                             "choices": list(action.choices or []),
                             "default": None if action.dest == "proxy" else command.get_default(action.dest),
                             "help": (action.help or "").replace("%%", "%"),
+                            "label": FIELD_LABELS.get(action.dest, action.dest),
+                            "rule": field_rule(platform, key, action.dest, field_type(action)),
+                            "constraints": field_constraints(platform, key, action.dest),
                         }
                         for action in fields(command) if action.dest != "overwrite"
                         and not (action.dest == "headless" and action.option_strings == ["--headless"])
@@ -1031,7 +1035,8 @@ def job_collection():
             temp = TemporaryDirectory(prefix="sau-web-")
         argv = command_args(platform, operation, platforms[platform].choices[operation], Path(temp.name),
                             account=aliases[0] if group_publish else None)
-        parser.parse_args(argv)
+        parsed = parser.parse_args(argv)
+        validate_publish_fields(platform, operation, vars(parsed))
         commands = []
         if len(aliases) > 1:
             account_index = argv.index(f"--account={aliases[0]}")
@@ -1110,6 +1115,14 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
         raise ValueError("作品信息无效")
     if not shared.get("title", "").strip():
         raise ValueError("请填写作品标题")
+    for platform in dict.fromkeys(keys):
+        settings = advanced.get(platform, {})
+        if not isinstance(settings, dict):
+            raise ValueError(f"{PLATFORM_NAMES[platform]}平台设置无效")
+        try:
+            validate_publish_fields(platform, "upload-video", {**settings, **shared})
+        except ValueError as exc:
+            raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
     targets = batch_targets(list(dict.fromkeys(keys)), groups)
     shown_targets = config.get("targets")
     if (not isinstance(shown_targets, list) or not all(
@@ -1352,7 +1365,8 @@ def note_batch_commands(parser, catalog, config, directory):
         if any("\0" in argument for argument in argv):
             raise ValueError("参数包含无效字符")
         try:
-            parser.parse_args(argv)
+            parsed = parser.parse_args(argv)
+            validate_publish_fields(platform, operation, vars(parsed))
         except ValueError as exc:
             raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
         commands.append((platform, alias, argv))

@@ -207,6 +207,7 @@
                     v-model="settings[item.key][field.key]" />
                   <el-input v-else :id="`${item.key}-${field.key}`" v-model="settings[item.key][field.key]"
                     :type="field.kind === 'number' ? 'number' : 'text'" :show-password="field.key === 'proxy'" />
+                  <small v-if="field.key === 'short_title' && field.rule" class="field-note">{{ field.rule }}</small>
                 </label>
               </div>
             </section>
@@ -276,6 +277,7 @@ import { Plus, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { globalGroupId, usePageGroupIds } from '../stores/globalGroup'
 import OrderHandle from '../components/OrderHandle.vue'
+import { publishTextError } from '../utils/publishRules'
 import { useDragOrder } from '../utils/listOrder'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -339,6 +341,11 @@ watch(availablePlatforms, available => {
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const missingPlatforms = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
 const kuaishouCoverSelected = computed(() => platforms.value.includes('kuaishou'))
+function coverRule(kuaishou) {
+  const platform = options.value.find(item => kuaishou ? item.key === 'kuaishou' : item.key !== 'kuaishou'
+    && item.video.fields.some(field => field.key === 'thumbnail'))
+  return platform?.video.fields.find(field => field.key === 'thumbnail')
+}
 const coverSizeRequirement = computed(() => sizeRequirement(kuaishouCoverSelected.value))
 const platformCoverError = computed(() => Object.entries(extraCoverErrors)
   .find(([key]) => platforms.value.includes(key.split('.')[1]))?.[1] || '')
@@ -481,11 +488,11 @@ function readCoverSize(row, event) {
 }
 
 function sizeRequirement(kuaishou) {
-  return kuaishou ? '快手封面宽和高都须大于 400 px。' : '视频封面宽和高都不能低于 400 px。'
+  return coverRule(kuaishou)?.rule || (kuaishou ? '快手封面宽和高都须大于 400 px。' : '视频封面宽和高都不能低于 400 px。')
 }
 
 function coverSizeError(width, height, kuaishou) {
-  const minimum = kuaishou ? 401 : 400
+  const minimum = coverRule(kuaishou)?.constraints?.minimumPixels ?? (kuaishou ? 401 : 400)
   if (width >= minimum && height >= minimum) return ''
   return `${sizeRequirement(kuaishou)} 当前为 ${width} × ${height} px。`
 }
@@ -655,6 +662,18 @@ async function submit() {
         return
       }
       advanced[item.key][field.key] = field.kind === 'schedule' && value ? value.replace('T', ' ') : value
+    }
+  }
+  for (const [index, row] of rows.value.entries()) {
+    for (const item of options.value.filter(item => platforms.value.includes(item.key))) {
+      const warning = publishTextError(item.video.fields, {
+        ...advanced[item.key], title: row.title.trim(), desc: row.description,
+      })
+      if (warning) {
+        error.value = `第 ${index + 1} 条 · ${item.label}：${warning}`
+        if (item.key === 'tencent') advancedOpen.value = true
+        return
+      }
     }
   }
   const data = new FormData()

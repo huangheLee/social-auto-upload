@@ -20,6 +20,7 @@ from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
 from utils.log import tencent_logger
+from utils.publish_rules import format_tencent_short_title as format_str_for_short_title
 from utils.login_browser_view import LOGIN_BROWSER_ENV, serve_login_view, start_task_browser_view
 
 TENCENT_LOGIN_URL = "https://channels.weixin.qq.com"
@@ -96,23 +97,6 @@ def _get_qrcode_utils():
         "remove_qrcode_file": remove_qrcode_file,
         "save_data_url_image": save_data_url_image,
     }
-
-
-def format_str_for_short_title(origin_title: str) -> str:
-    allowed_special_chars = "《》“”:+?%°"
-    filtered_chars = [char if char.isalnum() or char in allowed_special_chars else " " if char == "," else "" for char in origin_title]
-    formatted_string = "".join(filtered_chars)
-
-    # 视频号「短标题」要求 6~16 个字符/汉字；本项目按 >6 且 <16 从严控制在 7~15。
-    formatted_string = formatted_string.strip()
-    if len(formatted_string) > 15:
-        formatted_string = formatted_string[:15]
-    if len(formatted_string) < 7:
-        # 不足下限时补足到 7；不能用尾部空格（会被平台 trim 掉导致仍不达标）
-        filler = "，精彩内容分享"
-        formatted_string = (formatted_string + filler)[:7] if formatted_string else "精彩视频内容分享"
-
-    return formatted_string
 
 
 async def cookie_auth(account_file):
@@ -784,8 +768,8 @@ class TencentBaseUploader(BaseVideoUploader):
 
     async def set_short_title(self, page: Page, title: str, short_title: str | None = None) -> None:
         # 视频号「短标题」即界面上要求填写的“标题”（那个大编辑区其实是“视频描述”）。
-        # 走 format_str_for_short_title 保证长度落在 7~15，避免发布时被校验拦下。
-        value = format_str_for_short_title(short_title or title)
+        # 自动生成的短标题统一清理符号，手填短标题拒绝未知符号。
+        value = format_str_for_short_title(short_title or title, explicit=bool(short_title))
         # 优先用 placeholder 定位（已 dump 验证更稳），兜底旧的“短标题”相邻 input。
         field = page.locator('input[placeholder="填写短标题有机会获得更多流量"]').first
         if not await field.count():

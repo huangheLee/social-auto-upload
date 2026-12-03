@@ -141,6 +141,7 @@
 </template>
 
 <script setup>
+import { publishTextError } from '../utils/publishRules'
 import TaskLog from '../components/TaskLog.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { Picture } from '@element-plus/icons-vue'
@@ -373,6 +374,17 @@ async function submit() {
       advanced[item.key][field.key] = field.multiple && !Array.isArray(value)
         ? String(value).split(/[\s,，]+/).filter(Boolean)
         : field.kind === 'schedule' && value ? value.replace('T', ' ') : value
+    }
+  }
+  for (const item of selectedPlatforms.value) {
+    const warning = publishTextError(item.action.fields, {
+      ...advanced[item.key], title: title.value.trim(),
+      images: [cover.value, ...images.value, ...files.values()].filter(Boolean),
+    })
+    if (warning) {
+      advancedOpen.value = true
+      error.value = `${item.label}：${warning}`
+      return
     }
   }
   const recipients = targets.value.map(row => [row.platform, row.alias])

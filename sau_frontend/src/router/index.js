@@ -12,6 +12,7 @@ const routes = [
   { path: '/publish-video', name: 'PublishVideo', component: VideoPublish, meta: { title: '发布视频' } },
   { path: '/publish-note', name: 'PublishNote', component: () => import('../views/NotePublish.vue'), meta: { title: '发布图文' } },
   { path: '/collections', name: 'Collections', component: () => import('../views/CollectionManagement.vue'), meta: { title: '合集管理' } },
+  { path: '/publish-rules', name: 'PublishRules', component: () => import('../views/PublishRules.vue'), meta: { title: '发布规则' } },
   { path: '/api-sync', name: 'ApiSync', component: () => import('../views/ApiSync.vue'), meta: { title: '接口同步' } },
   {
     path: '/account-management',

@@ -41,6 +41,31 @@ class WebWorkspaceTests(unittest.TestCase):
             {platform: set(actions.choices) for platform, actions in commands.items()},
         )
 
+    def test_publish_rule_metadata_matches_video_and_article_validation(self):
+        from utils.publish_rules import format_tencent_short_title, validate_publish_fields
+
+        platforms = self.client.get("/web/catalog").get_json()
+        actions = {(platform["key"], action["key"]): action for platform in platforms for action in platform["actions"]}
+        video = actions["tencent", "upload-video"]
+        short = next(field for field in video["fields"] if field["key"] == "short_title")
+        self.assertIn("逗号统一替换为空格", short["rule"])
+        self.assertIn("℃", short["constraints"]["symbols"])
+        generated = format_tencent_short_title("测试,，20°C")
+        self.assertEqual(generated, "测试 20℃精")
+        self.assertEqual(format_tencent_short_title("a")[0], "a")
+        self.assertNotIn("，", format_tencent_short_title("a"))
+        with self.assertRaisesRegex(ValueError, "短标题含不支持的符号"):
+            validate_publish_fields("tencent", "upload-video", {"short_title": "测试！温度"})
+        for platform, action, value in [
+            ("wechat", "upload-article", "微" * 65),
+            ("douyin", "upload-note", "图" * 21),
+            ("zhihu", "upload-video", "短" * 4),
+        ]:
+            rule = next(field for field in actions[platform, action]["fields"] if field["key"] == "title")
+            self.assertIsNotNone(rule["constraints"])
+            with self.assertRaisesRegex(ValueError, "标题需满足"):
+                validate_publish_fields(platform, action, {"title": value})
+
     def test_login_browser_reports_click_delivery(self):
         from utils.login_browser_view import process_login_input
 

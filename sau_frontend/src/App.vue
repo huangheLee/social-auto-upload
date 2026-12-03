@@ -32,6 +32,10 @@
               <el-icon><Collection /></el-icon>
               <span>合集管理</span>
             </el-menu-item>
+            <el-menu-item index="/publish-rules">
+              <el-icon><Document /></el-icon>
+              <span>发布规则</span>
+            </el-menu-item>
             <el-menu-item index="/api-sync">
               <el-icon><Connection /></el-icon>
               <span>接口同步</span>
@@ -86,7 +90,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowDown, Collection, Connection, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowDown, Collection, Connection, Document, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
 import { globalGroupId, globalGroups, updateGlobalGroups } from './stores/globalGroup'
 
 const route = useRoute()
