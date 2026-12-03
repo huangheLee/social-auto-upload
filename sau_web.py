@@ -717,7 +717,9 @@ def run_job(job, argv):
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
         start_next_publish_batch()
     qr_path.unlink(missing_ok=True)
-    for name in ("browser.jpg", "browser-next.jpg", "browser-click.json", "browser-route", "browser-viewing", "browser-click.tmp"):
+    for name in ("browser.jpg", "browser-next.jpg", "browser-click.json", "browser-click-processing.json",
+                 "browser-route", "browser-viewing", "browser-click.tmp", "browser-input-result.json",
+                 "browser-input-result.tmp"):
         qr_path.with_name(name).unlink(missing_ok=True)
 
 
@@ -1304,6 +1306,10 @@ def login_browser(job_id):
                 path = route.read_text()
                 response = send_file(frame, mimetype="image/jpeg", conditional=False)
                 response.headers["X-SAU-Browser-Route"] = path
+                try:
+                    response.headers["X-SAU-Browser-Input-Result"] = (directory / "browser-input-result.json").read_text()
+                except FileNotFoundError:
+                    pass
                 return response
             except FileNotFoundError:
                 return "", 204
@@ -1328,21 +1334,23 @@ def login_browser(job_id):
         else:
             return jsonify(error="登录输入无效"), 400
         pending = directory / "browser-click.json"
-        try:
-            if time() - pending.stat().st_mtime < 5:
-                return jsonify(error="上一次点击正在处理"), 409
-        except FileNotFoundError:
-            pass
+        for event_path in (pending, directory / "browser-click-processing.json"):
+            try:
+                if time() - event_path.stat().st_mtime < 8:
+                    return jsonify(error="上一次浏览器操作正在处理"), 409
+            except FileNotFoundError:
+                pass
         try:
             fresh = time() - frame.stat().st_mtime < 5 and body.get("route") == route.read_text()
         except FileNotFoundError:
             fresh = False
         if not fresh:
             return jsonify(error="浏览器画面正在刷新"), 409
+        event_id = uuid4().hex
         new = directory / "browser-click.tmp"
-        new.write_text(json.dumps({**event, "url": body["route"], "at": time()}))
+        new.write_text(json.dumps({**event, "id": event_id, "url": body["route"], "at": time()}))
         new.replace(pending)
-        return "", 204
+        return jsonify(id=event_id), 202
 
 
 @web.get("/jobs/<job_id>/files/<name>")

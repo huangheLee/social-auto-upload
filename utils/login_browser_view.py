@@ -65,28 +65,65 @@ async def apply_login_input(page, event):
     elif page.viewport_size:
         viewport = page.viewport_size
         await page.mouse.click(event["x"] * viewport["width"], event["y"] * viewport["height"])
+    else:
+        raise RuntimeError("登录浏览器没有可用的视口")
+
+
+async def process_login_input(page, route, pending, processing, result):
+    try:
+        pending.replace(processing)
+    except FileNotFoundError:
+        return
+    try:
+        event = json.loads(processing.read_text())
+        delivered = False
+        if event["url"] == route and route.partition("#")[0].rstrip("/") != "/platform" and time() - event["at"] < 8:
+            try:
+                await asyncio.wait_for(apply_login_input(page, event), timeout=2)
+                delivered = True
+            except Exception:
+                pass
+        temporary = result.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"id": event["id"], "delivered": delivered}))
+        temporary.replace(result)
+    finally:
+        processing.unlink(missing_ok=True)
 
 
 async def serve_login_view(page, directory, platform="tencent"):
     frame = directory / "browser.jpg"
     temporary = directory / "browser-next.jpg"
     pending = directory / "browser-click.json"
+    processing = directory / "browser-click-processing.json"
+    result = directory / "browser-input-result.json"
     heartbeat = directory / "browser-viewing"
+    popups = []
+
+    def register_popup(popup):
+        popups.append(popup)
+        popup.on("popup", register_popup)
+
+    page.on("popup", register_popup)
     while not page.is_closed():
         try:
             if time() - heartbeat.stat().st_mtime < 8:
+                target = page
                 route = login_route(page.url, platform)
+                for index in range(len(popups) - 1, -1, -1):
+                    popup = popups[index]
+                    popup_route = None if popup.is_closed() else login_route(popup.url, platform)
+                    if popup_route:
+                        target = popup
+                        route = f"{popup_route}#window-{index + 1}"
+                        break
                 if route is None:
                     frame.unlink(missing_ok=True)
                     pending.unlink(missing_ok=True)
                 else:
-                    if pending.is_file():
-                        event = json.loads(pending.read_text())
-                        pending.unlink()
-                        if event["url"] == route and route.rstrip("/") != "/platform" and time() - event["at"] < 5:
-                            await asyncio.wait_for(apply_login_input(page, event), timeout=2)
-                    image = await asyncio.wait_for(page.screenshot(type="jpeg", quality=85, timeout=2000), timeout=3)
-                    if login_route(page.url, platform) == route:
+                    before = target.url
+                    await process_login_input(target, route, pending, processing, result)
+                    image = await asyncio.wait_for(target.screenshot(type="jpeg", quality=85, timeout=2000), timeout=3)
+                    if target.url == before:
                         temporary.write_bytes(image)
                         (directory / "browser-route").write_text(route)
                         temporary.replace(frame)

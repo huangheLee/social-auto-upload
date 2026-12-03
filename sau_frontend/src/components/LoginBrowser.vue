@@ -13,6 +13,7 @@
         <el-button :disabled="sending" @click="sendInput({ key: 'Tab' })">切换输入框</el-button>
         <el-button :disabled="sending" @click="sendInput({ key: 'Enter' })">回车</el-button>
       </div>
+      <p v-if="inputStatus" role="status">{{ inputStatus }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
     </div>
   </section>
@@ -27,9 +28,12 @@ const frame = ref('')
 const error = ref('')
 const text = ref('')
 const sending = ref(false)
+const inputStatus = ref('')
 let route = ''
 let timer
 let generation = 0
+let lastResult
+let pendingResult
 
 function clearFrame() {
   if (frame.value) URL.revokeObjectURL(frame.value)
@@ -42,9 +46,15 @@ async function poll(version) {
     if (response.status === 200) {
       const blob = await response.blob()
       if (version !== generation) return
-      clearFrame()
+      const previous = frame.value
       frame.value = URL.createObjectURL(blob)
       route = response.headers.get('X-SAU-Browser-Route') || ''
+      if (previous) URL.revokeObjectURL(previous)
+      const receipt = response.headers.get('X-SAU-Browser-Input-Result')
+      if (receipt) {
+        lastResult = JSON.parse(receipt)
+        if (lastResult.id === pendingResult?.id) pendingResult.finish(lastResult.delivered)
+      }
     } else if (version === generation) {
       clearFrame()
     }
@@ -60,37 +70,63 @@ watch(open, viewing => {
   clearTimeout(timer)
   clearFrame()
   error.value = ''
+  inputStatus.value = ''
+  pendingResult?.finish(false)
   text.value = ''
   if (viewing) poll(generation)
 }, { immediate: true })
 
 function sendClick(event) {
-  const bounds = event.currentTarget.getBoundingClientRect()
-  return sendInput({ x: (event.clientX - bounds.left) / bounds.width,
-    y: (event.clientY - bounds.top) / bounds.height })
+  const image = event.currentTarget
+  const bounds = image.getBoundingClientRect()
+  const x = (event.clientX - bounds.left - image.clientLeft) / image.clientWidth
+  const y = (event.clientY - bounds.top - image.clientTop) / image.clientHeight
+  if (x >= 0 && x <= 1 && y >= 0 && y <= 1) return sendInput({ x, y })
 }
 
 async function sendText() {
   if (text.value && await sendInput({ text: text.value })) text.value = ''
 }
 
+function waitForDelivery(id) {
+  if (lastResult?.id === id) return Promise.resolve(lastResult.delivered)
+  return new Promise(resolve => {
+    const finish = delivered => {
+      clearTimeout(timeout)
+      pendingResult = undefined
+      resolve(delivered)
+    }
+    const timeout = setTimeout(() => finish(false), 9000)
+    pendingResult = { id, finish }
+  })
+}
+
 async function sendInput(input) {
   if (!route || sending.value || /^\/platform\/?$/.test(route)) return false
   error.value = ''
+  inputStatus.value = '正在发送操作…'
   sending.value = true
   try {
     const response = await fetch(props.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-SAU-Web': '1' },
       body: JSON.stringify({ ...input, route }),
+      signal: AbortSignal.timeout(6000),
     })
-    if (response.ok) return true
+    if (response.ok) {
+      const { id } = await response.json()
+      const delivered = await waitForDelivery(id)
+      inputStatus.value = delivered ? '操作已送达浏览器' : ''
+      if (!delivered) error.value = '浏览器未确认收到操作，请等待画面刷新后重试'
+      return delivered
+    }
     const body = await response.json().catch(() => ({}))
     error.value = body.error || '操作未发送，请等待画面刷新'
   } catch {
     error.value = '暂时无法连接服务器浏览器'
   } finally {
     sending.value = false
+    if (error.value) inputStatus.value = ''
   }
   return false
 }
@@ -98,6 +134,7 @@ async function sendInput(input) {
 onUnmounted(() => {
   generation++
   clearTimeout(timer)
+  pendingResult?.finish(false)
   clearFrame()
 })
 </script>

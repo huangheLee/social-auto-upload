@@ -6,6 +6,7 @@ import inspect
 import os
 import re
 import sys
+from itertools import count
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -328,8 +329,13 @@ async def _wait_for_douyin_login(
     next_probe = 0
     started_at = asyncio.get_running_loop().time()
     deadline = started_at + poll_interval * max_checks
-    for attempt in range(max_checks):
-        if poll_interval > 0 and asyncio.get_running_loop().time() >= deadline:
+    verification_deadline = None
+    for attempt in count():
+        now = asyncio.get_running_loop().time()
+        if verification_deadline is not None:
+            if now >= verification_deadline:
+                break
+        elif attempt >= max_checks or (poll_interval > 0 and now >= deadline):
             break
 
         if await _has_douyin_login_challenge(page):
@@ -338,6 +344,8 @@ async def _wait_for_douyin_login(
                 browser_location = "工作台的登录浏览器画面" if web_browser else "浏览器"
                 douyin_logger.warning(_msg("⚠️", f"检测到抖音短信或安全验证，请在{browser_location}中完成确认"))
                 saw_2fa = True
+                if web_browser and poll_interval > 0:
+                    verification_deadline = max(deadline, now + 180)
             if web_browser:
                 await asyncio.sleep(poll_interval)
                 continue

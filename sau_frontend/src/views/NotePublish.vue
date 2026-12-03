@@ -420,7 +420,7 @@ onMounted(async () => {
     catalog.value = data.flatMap(item => {
       const action = item.actions.find(entry => entry.key === 'upload-note') || item.actions.find(entry => entry.key === 'upload-article')
       return action ? [{ ...item, action }] : []
-    })
+    }).sort((left, right) => Number(right.key === 'wechat') - Number(left.key === 'wechat'))
     await refresh()
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '暂时无法读取图文发布平台'

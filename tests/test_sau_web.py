@@ -1,13 +1,15 @@
 import asyncio
 from collections import deque
 import io
+import json
 import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 from zipfile import ZipFile
 
 try:
@@ -38,6 +40,31 @@ class WebWorkspaceTests(unittest.TestCase):
             {item["key"]: {action["key"] for action in item["actions"]} for item in catalog},
             {platform: set(actions.choices) for platform, actions in commands.items()},
         )
+
+    def test_login_browser_reports_click_delivery(self):
+        from utils.login_browser_view import process_login_input
+
+        with TemporaryDirectory() as temp, patch.dict(jobs, {
+            "login-test": {"state": "running", "action": "login", "platform": "douyin",
+                           "temp": SimpleNamespace(name=temp)},
+        }):
+            directory = Path(temp)
+            route = "creator.douyin.com/"
+            (directory / "browser-route").write_text(route)
+            (directory / "browser.jpg").write_bytes(b"frame")
+            endpoint = "/web/jobs/login-test/login-browser"
+            response = self.client.post(endpoint, json={"route": route, "x": 0.25, "y": 0.5}, headers=self.headers)
+            self.assertEqual(response.status_code, 202)
+            event_id = response.get_json()["id"]
+            page = Mock(viewport_size={"width": 1280, "height": 720}, mouse=Mock(click=AsyncMock()))
+            asyncio.run(process_login_input(
+                page, route, directory / "browser-click.json", directory / "browser-click-processing.json",
+                directory / "browser-input-result.json",
+            ))
+            page.mouse.click.assert_awaited_once_with(320.0, 360.0)
+            with self.client.get(endpoint) as frame:
+                self.assertEqual(json.loads(frame.headers["X-SAU-Browser-Input-Result"]),
+                                 {"id": event_id, "delivered": True})
 
     def test_multi_image_command_keeps_order_and_literal_title(self):
         parser, commands = command_catalog()
