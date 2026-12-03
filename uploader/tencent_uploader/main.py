@@ -20,6 +20,7 @@ from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
 from utils.log import tencent_logger
+from utils.login_browser_view import LOGIN_BROWSER_ENV, serve_login_view
 
 TENCENT_LOGIN_URL = "https://channels.weixin.qq.com"
 TENCENT_HOME_URL = "https://channels.weixin.qq.com/platform"
@@ -459,6 +460,7 @@ async def tencent_cookie_gen(
 
     playwright = await async_playwright().start()
     browser = None
+    browser_view = None
     try:
         qrcode_path = None
         result = _build_login_result(False, "failed", "视频号登录失败", account_file)
@@ -466,6 +468,9 @@ async def tencent_cookie_gen(
             browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=headless))
             context = await browser.new_context()
             page = await context.new_page()
+            view_directory = os.environ.get(LOGIN_BROWSER_ENV)
+            if view_directory:
+                browser_view = asyncio.create_task(serve_login_view(page, Path(view_directory)))
             failed_hosts = set()
 
             def log_failed_request(request):
@@ -523,6 +528,9 @@ async def tencent_cookie_gen(
             if not result["success"]:
                 tencent_logger.error(_msg("😢", f"登录失败: {result['message']}"))
     finally:
+        if browser_view is not None:
+            browser_view.cancel()
+            await asyncio.gather(browser_view, return_exceptions=True)
         if browser is not None:
             tencent_logger.info("正在关闭视频号登录浏览器")
             await _close_tencent_login_resource(browser.close(), "关闭 Chromium")

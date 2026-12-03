@@ -199,6 +199,8 @@
           </el-tag>
         </button>
         <template v-if="selected">
+          <LoginBrowser v-if="selected.state === 'running' && selected.action === 'login' && selected.platform === 'tencent'"
+            :key="selected.id" :endpoint="`${api}/jobs/${selected.id}/login-browser`" />
           <div v-if="selected.state === 'running' && qrVersion" class="login-qr">
             <img :src="`${api}/jobs/${selected.id}/login-qrcode?v=${qrVersion}`" :alt="`${platformLabel(selected.platform)}登录二维码`" />
             <p>请使用{{ qrScanner(selected.platform) }}扫码。部分平台会自动刷新二维码；若二维码过期后没有更新，请重新发起登录。</p>
@@ -218,6 +220,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
+import LoginBrowser from '../components/LoginBrowser.vue'
 
 const { mode } = defineProps({ mode: { type: String, required: true } })
 const headings = { accounts: '账号维护', note: '发布图文' }

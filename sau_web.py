@@ -33,6 +33,7 @@ from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
+from utils.login_browser_view import LOGIN_BROWSER_ENV
 
 web = Blueprint("sau_web", __name__, url_prefix="/web")
 ROOT = Path(__file__).resolve().parent
@@ -658,9 +659,12 @@ def execute_cli(job, argv, environment=None):
 def run_job(job, argv):
     environment = os.environ.copy()
     environment.pop(WEB_LOGIN_QR_ENV, None)
+    environment.pop(LOGIN_BROWSER_ENV, None)
     qr_path = login_qrcode_path(job)
     if job["action"] == "login" and job["platform"] in QR_LOGIN_PLATFORMS:
         environment[WEB_LOGIN_QR_ENV] = str(qr_path)
+    if job["action"] == "login" and job["platform"] == "tencent":
+        environment[LOGIN_BROWSER_ENV] = job["temp"].name
     code = execute_cli(job, argv, environment)
     # Several article commands print the result used by their verify command.
     if code == 0 and job["action"].startswith("upload-"):
@@ -698,6 +702,8 @@ def run_job(job, argv):
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
         start_next_publish_batch()
     qr_path.unlink(missing_ok=True)
+    for name in ("browser.jpg", "browser-next.jpg", "browser-click.json", "browser-route", "browser-viewing"):
+        qr_path.with_name(name).unlink(missing_ok=True)
 
 
 def start_next_publish_batch():
@@ -1238,6 +1244,48 @@ def login_qrcode(job_id):
         with path.open("rb") as image:
             is_jpeg = image.read(3) == b"\xff\xd8\xff"
         return send_file(path, mimetype="image/jpeg" if is_jpeg else "image/png", conditional=False)
+
+
+@web.route("/jobs/<job_id>/login-browser", methods=["GET", "POST"])
+def login_browser(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or (job["state"], job["action"], job["platform"]) != ("running", "login", "tencent"):
+            abort(404)
+        directory = Path(job["temp"].name)
+        frame = directory / "browser.jpg"
+        route = directory / "browser-route"
+        if request.method == "GET":
+            (directory / "browser-viewing").touch()
+            try:
+                path = route.read_text()
+                response = send_file(frame, mimetype="image/jpeg", conditional=False)
+                response.headers["X-SAU-Browser-Route"] = path
+                return response
+            except FileNotFoundError:
+                return "", 204
+        if request.headers.get("X-SAU-Web") != "1":
+            abort(403)
+        request.max_content_length = 1024
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or not all(type(body.get(key)) in {float, int} and 0 <= body[key] < 1 for key in ("x", "y")):
+            return jsonify(error="点击坐标无效"), 400
+        pending = directory / "browser-click.json"
+        try:
+            if time() - pending.stat().st_mtime < 5:
+                return jsonify(error="上一次点击正在处理"), 409
+        except FileNotFoundError:
+            pass
+        try:
+            fresh = time() - frame.stat().st_mtime < 5 and body.get("route") == route.read_text()
+        except FileNotFoundError:
+            fresh = False
+        if not fresh:
+            return jsonify(error="浏览器画面正在刷新"), 409
+        new = directory / "browser-click.tmp"
+        new.write_text(json.dumps({"x": body["x"], "y": body["y"], "url": body["route"], "at": time()}))
+        new.replace(pending)
+        return "", 204
 
 
 @web.get("/jobs/<job_id>/files/<name>")
