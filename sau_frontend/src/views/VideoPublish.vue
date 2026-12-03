@@ -7,6 +7,16 @@
           <div class="section-heading video-list-heading">
             <h2 id="add-videos-heading">添加视频</h2>
             <div class="video-list-actions">
+              <div v-if="targets.length" class="selected-accounts">
+                <span class="account-count">已选 {{ targets.length }} 个账号</span>
+                <ul class="target-list" aria-label="已选账号" tabindex="0">
+                  <li v-for="account in targets" :key="account.platform + '/' + account.alias">
+                    <span class="account-platform">{{ platformLabel(account.platform) }}</span>
+                    <strong>{{ account.alias }}</strong>
+                    <span v-if="account.state === 'invalid'" class="missing">登录已失效</span>
+                  </li>
+                </ul>
+              </div>
               <el-radio-group v-model="previewOrientation" aria-label="预览方向">
                 <el-radio-button value="landscape">横屏</el-radio-button>
                 <el-radio-button value="portrait">竖屏</el-radio-button>
@@ -187,28 +197,13 @@
             <span v-if="progress" role="status">{{ progress }}</span>
             <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
           </div>
-          <div class="settings-accounts" aria-label="已选账号">
-            <h3 v-if="targets.length" class="settings-accounts-heading">已选 {{ targets.length }} 个账号</h3>
-            <div v-if="targets.length" class="target-groups">
-              <div v-for="group in targetGroups" :key="group.id" class="target-group">
-                <h3>{{ group.name }}</h3>
-                <ul class="target-list">
-                  <li v-for="account in group.accounts" :key="account.platform + '/' + account.alias">
-                    <span class="account-platform">{{ platformLabel(account.platform) }}</span>
-                    <strong>{{ account.alias }}</strong>
-                    <span v-if="account.state === 'invalid'" class="missing">登录已失效</span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-            <p v-if="!loading && !loadError && !availablePlatforms.length" class="account-note">
-              暂无可发布视频的账号，请先在账号维护中添加。
-            </p>
-            <p v-else-if="!platforms.length || !groupIds.length" class="account-note">选择发布平台和账号分组后，账号会显示在这里。</p>
-            <p v-else-if="missingPlatforms.length" class="account-note missing">
-              所选分组没有{{ missingPlatforms.map(platformLabel).join('、') }}账号。
-            </p>
-          </div>
+          <p v-if="!loading && !loadError && !availablePlatforms.length" class="account-note">
+            暂无可发布视频的账号，请先在账号维护中添加。
+          </p>
+          <p v-else-if="!platforms.length || !groupIds.length" class="account-note">请选择发布平台和账号分组。</p>
+          <p v-else-if="missingPlatforms.length" class="account-note missing">
+            所选分组没有{{ missingPlatforms.map(platformLabel).join('、') }}账号。
+          </p>
         </section>
       </div>
     </form>
@@ -322,11 +317,6 @@ watch(availablePlatforms, available => {
   if (selected.length !== platforms.value.length) platforms.value = selected
 })
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
-const targetGroups = computed(() => groupIds.value.map(id => ({
-  id,
-  name: groups.value.find(group => group.id === id)?.name,
-  accounts: targets.value.filter(account => account.group_id === id),
-})).filter(group => group.accounts.length))
 const missingPlatforms = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
 const canSubmit = computed(() => !loading.value && !submitting.value && targets.value.length > 0
   && !missingPlatforms.value.length && rows.value.length > 0 && rows.value.every(hasVideoSource))
@@ -713,20 +703,18 @@ onUnmounted(() => {
 .field > span:first-child, .field > label { font-weight: 650; font-size: 13px; }
 .target-fields :deep(.el-select__wrapper) { min-height: 42px; background: #fff; }
 .field-note, .account-count, .account-note, .account-platform { color: var(--muted); font-size: 13px; }
-.target-groups { display: grid; gap: 8px; }
-.target-group { display: grid; grid-template-columns: minmax(80px, 120px) minmax(0, 1fr); align-items: baseline; gap: 8px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
-.target-group h3 { margin: 0; overflow-wrap: anywhere; }
-.target-group .target-list { margin: 0; }
-.settings-accounts, .targeting .advanced { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
-.settings-accounts-heading { margin: 0 0 8px; }
+.targeting .advanced { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .account-note { margin: 8px 0 0; }
-.target-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
-.target-list li { background: #edf4f4; padding: 5px 9px; border-radius: 7px; }
-.target-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.selected-accounts { display: flex; align-items: center; gap: 6px; min-width: 100px; }
+.selected-accounts .account-count { white-space: nowrap; }
+.target-list { min-width: 0; list-style: none; margin: 0; padding: 2px; display: flex; gap: 6px; overflow-x: auto; }
+.target-list li { display: flex; flex: none; align-items: baseline; gap: 4px; padding: 4px 7px; border-radius: 7px; background: #edf4f4; font-size: 13px; white-space: nowrap; }
 .missing, b { color: #a03d35; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
-.video-list-heading, .video-list-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.video-list-actions { margin-inline-start: auto; justify-content: flex-end; }
+.video-list-heading, .video-list-actions { display: flex; align-items: center; gap: 8px; }
+.video-list-heading { flex-wrap: wrap; }
+.video-list-actions { min-width: 0; max-width: 100%; margin-inline-start: auto; overflow-x: auto; }
+.video-list-actions :deep(.el-radio-group), .video-list-actions .selected-video-count { flex: none; }
 h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .field { display: grid; gap: 7px; min-width: 0; }
 .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -752,8 +740,5 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 820px) {
   .video-columns { grid-template-columns: minmax(0, 1fr); }
-}
-@media (max-width: 535px) {
-  .target-group { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
