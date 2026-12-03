@@ -250,10 +250,7 @@
             <strong>视频链接：</strong><a :href="`${api}/video-batches/${job.id}/video`"
               target="_blank" rel="noopener noreferrer">打开视频</a>
           </p>
-        </section>
-        <section class="video-job-log" aria-label="发布日志">
-          <h3>发布日志</h3>
-          <ul class="video-job-targets">
+          <ul class="video-job-targets" aria-label="发布账号">
             <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || ''}`">
               <span>{{ platformLabel(target.platform) }}{{ target.alias ? ` · ${target.alias}` : '' }}</span>
               <small>{{ states[target.state] }}</small>
@@ -263,6 +260,9 @@
                 @click="cancelTarget(job, target)">取消排队</el-button>
             </li>
           </ul>
+        </section>
+        <section class="video-job-log" aria-label="发布日志">
+          <h3>发布日志</h3>
           <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
         </section>
         <TaskBrowser :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
@@ -833,7 +833,7 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .video-info p { margin: 0 0 6px; }
 .video-info a { color: var(--accent); }
 .published-video-description { white-space: pre-wrap; }
-.video-job-targets { display: grid; gap: 6px; list-style: none; margin: 0 0 8px; padding: 0; }
+.video-job-targets { display: grid; gap: 6px; list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); }
 .video-job-targets li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; font-size: 13px; }
 .video-job-targets span { overflow-wrap: anywhere; }
 .job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
