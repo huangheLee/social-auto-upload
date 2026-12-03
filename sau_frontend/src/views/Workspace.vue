@@ -20,40 +20,47 @@
         <p>在有桌面的电脑上运行以下命令，用微信扫描 Chrome 窗口里的二维码。未分组账号登录后会归入同名分组。</p>
         <pre><code>uv run sau tencent login --account '视频号长夜' --headed</code></pre>
       </details>
-      <el-tabs v-model="tableGroup" :addable="!loading" @tab-add="createGroup">
-        <template #add-icon>
-          <span class="add-group-icon" aria-label="新建分组" title="新建分组">+</span>
-        </template>
-        <el-tab-pane v-for="group in groupTabs" :key="group.id" :label="group.name" :name="group.id" lazy>
-          <el-table v-if="tableGroup === group.id" :data="tableAccounts" empty-text="当前分组还没有账号">
-            <el-table-column label="平台" min-width="120">
-              <template #default="{ row }">{{ platformLabel(row.platform) }}</template>
-            </el-table-column>
-            <el-table-column prop="alias" label="账号" min-width="120" />
-            <el-table-column label="分组" min-width="140">
-              <template #default="{ row }">
-                <el-select :model-value="row.group_id" aria-label="调整账号分组" @change="moveAccount(row, $event)">
-                  <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
-                </el-select>
-              </template>
-            </el-table-column>
-            <el-table-column label="登录状态" min-width="110">
-              <template #default="{ row }">{{ accountStatus(row) }}</template>
-            </el-table-column>
-            <el-table-column label="最近检测" min-width="155">
-              <template #default="{ row }">{{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '—' }}</template>
-            </el-table-column>
-            <el-table-column label="操作" min-width="215">
-              <template #default="{ row }">
-                <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">更新会话</el-button>
-                <el-button v-if="row.platform !== 'bilibili'" v-show="false" text size="small"
-                  :disabled="running || maintenance.checking" @click="openSessionUpload(row)">上传会话</el-button>
-                <el-button text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
-      </el-tabs>
+      <div class="group-strip" role="group" aria-label="账号分组">
+        <div v-for="group in groupTabs" :key="group.id" class="group-item">
+          <button type="button" class="group-choice" :aria-pressed="tableGroup === group.id"
+            @click="tableGroup = group.id">{{ group.name }}</button>
+          <button v-if="group.id !== 'all' && group.id !== 0 && !occupiedGroups.has(group.id)"
+            type="button" class="group-delete" :aria-label="`删除分组 ${group.name}`" :title="`删除分组 ${group.name}`"
+            :disabled="savingGroup" @click="deleteGroup(group)">×</button>
+        </div>
+        <input v-if="addingGroup" ref="groupInput" v-model="newGroupName" class="group-input" aria-label="新分组名称"
+          placeholder="输入分组名称" maxlength="60" :disabled="savingGroup"
+          @keydown.enter="createGroup" @keydown.esc="cancelGroup">
+        <button v-else type="button" class="group-add" aria-label="新建分组" title="新建分组"
+          :disabled="loading || savingGroup" @click="startGroup">+</button>
+      </div>
+      <el-table :data="tableAccounts" empty-text="当前分组还没有账号">
+        <el-table-column label="平台" min-width="120">
+          <template #default="{ row }">{{ platformLabel(row.platform) }}</template>
+        </el-table-column>
+        <el-table-column prop="alias" label="账号" min-width="120" />
+        <el-table-column label="分组" min-width="140">
+          <template #default="{ row }">
+            <el-select :model-value="row.group_id" aria-label="调整账号分组" @change="moveAccount(row, $event)">
+              <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="登录状态" min-width="110">
+          <template #default="{ row }">{{ accountStatus(row) }}</template>
+        </el-table-column>
+        <el-table-column label="最近检测" min-width="155">
+          <template #default="{ row }">{{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" min-width="215">
+          <template #default="{ row }">
+            <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">更新会话</el-button>
+            <el-button v-if="row.platform !== 'bilibili'" v-show="false" text size="small"
+              :disabled="running || maintenance.checking" @click="openSessionUpload(row)">上传会话</el-button>
+            <el-button text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
       <el-dialog v-model="sessionUploadOpen" :title="sessionUpload.replace ? '替换账号会话' : '上传本地会话'"
         width="min(510px, 94vw)" :close-on-click-modal="!uploadingSession" append-to-body>
         <el-form label-position="top" @submit.prevent="uploadSession">
@@ -232,6 +239,7 @@ const groups = computed(() => [{ id: 0, name: '未分组' }, ...maintenance.valu
 const accountGroup = ref(0)
 const tableGroup = ref('all')
 const groupTabs = computed(() => [{ id: 'all', name: '所有分组' }, ...groups.value])
+const occupiedGroups = computed(() => new Set(maintenance.value.accounts.map(row => row.group_id)))
 const accountDialog = ref(false)
 const editingAccount = ref(null)
 const formContainer = computed(() => mode === 'accounts' ? {
@@ -242,6 +250,9 @@ const formContainer = computed(() => mode === 'accounts' ? {
   appendToBody: true,
 } : { class: 'panel', 'aria-labelledby': 'command-heading' })
 const savingGroup = ref(false)
+const addingGroup = ref(false)
+const newGroupName = ref('')
+const groupInput = ref(null)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
 const tableAccounts = computed(() => maintenance.value.accounts.filter(row => tableGroup.value === 'all' || row.group_id === tableGroup.value))
@@ -398,6 +409,7 @@ watch([platform, catalog], async ([key], _previous, onCleanup) => {
 async function refreshMaintenance(reportError = false) {
   try {
     maintenance.value = await request('/account-maintenance')
+    if (!groupTabs.value.some(group => group.id === tableGroup.value)) tableGroup.value = 'all'
   } catch (error) {
     if (reportError) maintenanceError.value = error.message
   }
@@ -407,25 +419,58 @@ function jsonOptions(method, body) {
   return { method, headers: { 'Content-Type': 'application/json', 'X-SAU-Web': '1' }, body: JSON.stringify(body) }
 }
 
-async function createGroup() {
+async function startGroup() {
+  maintenanceError.value = ''
+  addingGroup.value = true
+  await nextTick()
+  groupInput.value?.focus()
+}
+
+function cancelGroup() {
   if (savingGroup.value) return
+  addingGroup.value = false
+  newGroupName.value = ''
+  maintenanceError.value = ''
+}
+
+async function createGroup(event) {
+  if (event.isComposing || event.keyCode === 229 || savingGroup.value) return
+  event.preventDefault()
+  const name = newGroupName.value.trim()
+  if (!name || groups.value.some(group => group.name === name)) {
+    maintenanceError.value = name ? '分组名已存在' : '请输入分组名称'
+    return
+  }
   savingGroup.value = true
   maintenanceError.value = ''
   try {
-    const { value } = await ElMessageBox.prompt('输入新分组名称', '新建分组', {
-      confirmButtonText: '创建',
-      cancelButtonText: '取消',
-      inputValidator: value => {
-        const name = value?.trim() || ''
-        if (!name || name.length > 60) return '分组名称需为 1–60 个字符'
-        if (groups.value.some(group => group.name === name)) return '分组名已存在'
-        return true
-      },
-    })
-    const group = await saveAccountGroup(value.trim())
+    const group = await saveAccountGroup(name)
     tableGroup.value = group.id
+    addingGroup.value = false
+    newGroupName.value = ''
   } catch (error) {
-    if (error instanceof Error) maintenanceError.value = error.response?.data?.error || error.message
+    maintenanceError.value = error.response?.data?.error || error.message
+  } finally {
+    savingGroup.value = false
+    await nextTick()
+    groupInput.value?.focus()
+  }
+}
+
+async function deleteGroup(group) {
+  if (savingGroup.value || occupiedGroups.value.has(group.id)) return
+  maintenanceError.value = ''
+  savingGroup.value = true
+  try {
+    await request(`/account-maintenance/groups/${group.id}`, {
+      method: 'DELETE', headers: { 'X-SAU-Web': '1' },
+    })
+    maintenance.value.groups = maintenance.value.groups.filter(item => item.id !== group.id)
+    if (tableGroup.value === group.id) tableGroup.value = 'all'
+    if (accountGroup.value === group.id) accountGroup.value = 0
+  } catch (error) {
+    maintenanceError.value = error.message
+    await refreshMaintenance()
   } finally {
     savingGroup.value = false
   }
@@ -744,7 +789,18 @@ header p, .hint { color: #5d697a; }
 .group-heading h2 { margin-bottom: 0; }
 .group-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .group-actions .hint { margin-top: 0; }
-.add-group-icon { font-size: 18px; line-height: 1; }
+.group-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.group-item { position: relative; max-width: 100%; }
+.group-choice, .group-add, .group-input { min-height: 32px; border: 1px solid #dcdfe6; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+.group-choice, .group-add { padding: 4px 10px; cursor: pointer; }
+.group-choice { max-width: 100%; overflow-wrap: anywhere; }
+.group-choice[aria-pressed="true"] { color: #337ecc; border-color: #a0cfff; background: #ecf5ff; }
+.group-add { min-width: 32px; padding: 0; font-size: 18px; }
+.group-add:disabled { cursor: not-allowed; opacity: .55; }
+.group-input { box-sizing: border-box; width: min(160px, 100%); padding: 4px 8px; }
+.group-delete { position: absolute; inset-block-start: -6px; inset-inline-end: -5px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid #fbc4c4; border-radius: 50%; background: #fff; color: #a52d2d; font-size: 14px; line-height: 1; cursor: pointer; opacity: 0; pointer-events: none; }
+.group-item:hover .group-delete, .group-item:focus-within .group-delete { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .group-item:has(.group-choice[aria-pressed="true"]) .group-delete { opacity: 1; pointer-events: auto; } }
 .selectors .el-select { width: 100%; }
 .fields { margin: 18px 0; }
 .el-select, .el-input { width: 100%; }

@@ -316,7 +316,7 @@ def migrate_flat_cookies(app):
 @web.get("/account-maintenance")
 def account_maintenance():
     with account_database(BASE_DIR) as connection:
-        groups = [dict(row) for row in connection.execute("SELECT id, name FROM account_groups ORDER BY name")]
+        groups = [dict(row) for row in connection.execute("SELECT id, name FROM account_groups ORDER BY id")]
         states = {
             (row["platform"], row["alias"]): dict(row)
             for row in connection.execute("SELECT * FROM accounts")
@@ -346,6 +346,27 @@ def add_account_group():
             return jsonify(id=cursor.lastrowid, name=name), 201
     except sqlite3.IntegrityError:
         return jsonify(error="分组名已存在"), 409
+
+
+@web.delete("/account-maintenance/groups/<int:group_id>")
+def delete_account_group(group_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    if group_id == 0:
+        return jsonify(error="不能删除「未分组」"), 400
+    with jobs_lock, account_database(BASE_DIR) as connection:
+        if any(job["state"] in {"queued", "running"} and job.get("group_id") == group_id for job in jobs.values()):
+            return jsonify(error="请等待此分组的任务完成后再删除"), 409
+        connection.execute("BEGIN IMMEDIATE")
+        cursor = connection.execute("""
+            DELETE FROM account_groups WHERE id = ?
+            AND NOT EXISTS (SELECT 1 FROM accounts WHERE group_id = ?)
+        """, (group_id, group_id))
+        if cursor.rowcount == 0:
+            if connection.execute("SELECT 1 FROM account_groups WHERE id = ?", (group_id,)).fetchone():
+                return jsonify(error="分组内还有账号，请先移动账号"), 409
+            return jsonify(error="分组不存在"), 404
+    return jsonify(ok=True)
 
 
 def uploaded_session_json(field):

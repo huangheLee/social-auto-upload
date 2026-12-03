@@ -265,6 +265,14 @@ class WebWorkspaceTests(unittest.TestCase):
                     "platform": "douyin", "alias": "test", "group_id": group_id,
                 }, headers=self.headers)
                 self.assertEqual(moved.status_code, 200)
+                group_url = f"{endpoint}/groups/{group_id}"
+                self.assertEqual(self.client.delete(group_url, headers=self.headers).status_code, 409)
+                empty = self.client.post(endpoint + "/groups", json={"name": "空分组"}, headers=self.headers)
+                empty_url = f"{endpoint}/groups/{empty.get_json()['id']}"
+                self.assertEqual(self.client.delete(empty_url).status_code, 403)
+                self.assertEqual(self.client.delete(empty_url, headers=self.headers).status_code, 200)
+                self.assertEqual(self.client.delete(empty_url, headers=self.headers).status_code, 404)
+                self.assertEqual(self.client.delete(endpoint + "/groups/0", headers=self.headers).status_code, 400)
                 destination = base / "cookies" / "工作账号"
                 self.assertTrue((destination / "douyin_test.json").is_file())
                 self.assertTrue((destination / "douyin_test.identity.json").is_file())
