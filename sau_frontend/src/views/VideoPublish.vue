@@ -121,8 +121,8 @@
                   <img v-if="previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
                     alt="封面预览" class="row-preview" loading="lazy" @load="readCoverSize(row, $event)" />
                 </template>
-                <small v-if="kuaishouCoverError(row)" class="missing" role="status">{{ kuaishouCoverError(row) }}</small>
-                <small v-else-if="platforms.includes('kuaishou')" class="field-note">快手自定义封面的宽和高都须大于 400 px。</small>
+                <small v-if="videoCoverError(row)" class="missing" role="status">{{ videoCoverError(row) }}</small>
+                <small v-else class="field-note">{{ coverSizeRequirement }}</small>
               </div>
             </div>
             <div v-if="rows.length > 1" class="row-actions">
@@ -196,8 +196,13 @@
                     </template>
                     <el-option v-for="choice in field.choices" :key="choice" :label="String(choice)" :value="choice" />
                   </el-select>
-                  <input v-else-if="field.kind === 'file'" :key="rows[0].id" type="file" accept="image/*" class="setting-file" :id="`${item.key}-${field.key}`"
-                    @change="setPlatformFile(item.key, field.key, $event.target.files[0])" />
+                  <template v-else-if="field.kind === 'file'">
+                    <input :key="rows[0].id" type="file" accept="image/*" class="setting-file" :id="`${item.key}-${field.key}`"
+                      @change="setPlatformFile(item.key, field.key, $event.target.files[0])" />
+                    <small v-if="extraCoverErrors[`file.${item.key}.${field.key}`]" class="missing" role="status">
+                      {{ extraCoverErrors[`file.${item.key}.${field.key}`] }}
+                    </small>
+                  </template>
                   <input v-else-if="field.kind === 'schedule'" type="datetime-local" class="datetime" :id="`${item.key}-${field.key}`"
                     v-model="settings[item.key][field.key]" />
                   <el-input v-else :id="`${item.key}-${field.key}`" v-model="settings[item.key][field.key]"
@@ -293,6 +298,7 @@ const selectedRows = ref(new Set())
 const videoOrder = useDragOrder(rows, row => row.id, reorderRows, movingRowIds)
 const settings = reactive({})
 const extraFiles = reactive({})
+const extraCoverErrors = reactive({})
 const jobs = ref([])
 const jobDetails = reactive({})
 const loading = ref(true)
@@ -332,8 +338,12 @@ watch(availablePlatforms, available => {
 })
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const missingPlatforms = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
+const kuaishouCoverSelected = computed(() => platforms.value.includes('kuaishou'))
+const coverSizeRequirement = computed(() => sizeRequirement(kuaishouCoverSelected.value))
+const platformCoverError = computed(() => Object.entries(extraCoverErrors)
+  .find(([key]) => platforms.value.includes(key.split('.')[1]))?.[1] || '')
 const canSubmit = computed(() => !loading.value && !submitting.value && targets.value.length > 0
-  && !missingPlatforms.value.length && rows.value.length > 0 && rows.value.every(row => hasVideoSource(row) && !kuaishouCoverError(row)))
+  && !missingPlatforms.value.length && !platformCoverError.value && rows.value.length > 0 && rows.value.every(row => hasVideoSource(row) && !videoCoverError(row)))
 const selectedCollection = computed(() => collections.value.find(item => item.id === collectionId.value))
 const mappedPlatforms = computed(() => platforms.value.filter(key => selectedCollection.value?.mappings[key]))
 const collectionSummary = computed(() => platforms.value.map(key => {
@@ -383,6 +393,7 @@ function resetVideoDraft() {
   advancedOpen.value = false
   for (const key of Object.keys(settings)) settings[key] = defaultPlatformSettings(key)
   for (const key of Object.keys(extraFiles)) delete extraFiles[key]
+  for (const key of Object.keys(extraCoverErrors)) delete extraCoverErrors[key]
 }
 
 function addRow() {
@@ -469,12 +480,21 @@ function readCoverSize(row, event) {
   row.coverSize = { source: image.getAttribute('src'), width: image.naturalWidth, height: image.naturalHeight }
 }
 
-function kuaishouCoverError(row) {
+function sizeRequirement(kuaishou) {
+  return kuaishou ? '快手封面宽和高都须大于 400 px。' : '视频封面宽和高都不能低于 400 px。'
+}
+
+function coverSizeError(width, height, kuaishou) {
+  const minimum = kuaishou ? 401 : 400
+  if (width >= minimum && height >= minimum) return ''
+  return `${sizeRequirement(kuaishou)} 当前为 ${width} × ${height} px。`
+}
+
+function videoCoverError(row) {
   const size = row.coverSize
   const source = row.coverSource === 'url' ? previewUrl(row.coverUrl) : row.coverPreview
-  if (!platforms.value.includes('kuaishou') || !size || size.source !== source) return ''
-  if (size.width > 400 && size.height > 400) return ''
-  return `快手封面宽和高都须大于 400 px，当前为 ${size.width} × ${size.height} px。`
+  if (!size || size.source !== source) return ''
+  return coverSizeError(size.width, size.height, kuaishouCoverSelected.value)
 }
 
 function selectRowCover(row, file) {
@@ -507,8 +527,25 @@ function formatDuration(seconds) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${remainder}` : `${minutes}:${remainder}`
 }
 
-function setPlatformFile(platform, key, file) {
-  extraFiles[`file.${platform}.${key}`] = file
+async function setPlatformFile(platform, key, file) {
+  const fileKey = `file.${platform}.${key}`
+  extraFiles[fileKey] = file
+  delete extraCoverErrors[fileKey]
+  if (!file || !['thumbnail', 'thumbnail_landscape', 'thumbnail_portrait'].includes(key)) return
+
+  const url = URL.createObjectURL(file)
+  try {
+    const image = new Image()
+    image.src = url
+    await image.decode()
+    if (extraFiles[fileKey] !== file) return
+    const message = coverSizeError(image.naturalWidth, image.naturalHeight, platform === 'kuaishou')
+    if (message) extraCoverErrors[fileKey] = message
+  } catch {
+    if (extraFiles[fileKey] === file) extraCoverErrors[fileKey] = '无法读取视频封面图片，请更换有效图片。'
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
 async function refreshJobDetails(current) {
@@ -577,7 +614,8 @@ async function cancelTarget(job, target) {
 
 async function submit() {
   if (submitting.value) return
-  error.value = ''
+  error.value = platformCoverError.value
+  if (error.value) return
   if (!platforms.value.length || !groupIds.value.length || missingPlatforms.value.length) {
     error.value = '请选择发布平台，以及每个平台都有账号的分组'
     return
@@ -596,7 +634,7 @@ async function submit() {
       error.value = prefix + '哔哩哔哩需要填写介绍'
       return
     }
-    const coverError = kuaishouCoverError(row)
+    const coverError = videoCoverError(row)
     if (coverError) {
       error.value = prefix + coverError
       return

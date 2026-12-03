@@ -34,7 +34,7 @@ from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
-from uploader.ks_uploader.main import validate_kuaishou_video_cover
+from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
 from utils.video_url import download_cover_url, download_video_url
 from utils.login_browser_view import (
     LOGIN_BROWSER_ENV, LOGIN_DOMAINS, LOGIN_KEYS, TASK_BROWSER_ENV, TASK_BROWSER_FRAME,
@@ -795,6 +795,8 @@ def command_args(platform, operation, command, directory, *, account=None):
                 for index, upload in enumerate(uploads):
                     target = folder if key == "content_file" else folder / str(index)
                     value = save_file(upload, target)
+                    if operation == "upload-video" and key in VIDEO_COVER_FIELDS:
+                        validate_video_cover(value, kuaishou=platform == "kuaishou")
                     if index == 0:
                         argv.append(flag)
                     argv.append(value)
@@ -1130,8 +1132,8 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
         cover_path = save_file(cover, directory / "cover")
     elif cover_url.strip():
         cover_path = download_cover_url(cover_url, directory / "cover")
-    if cover_path and "kuaishou" in keys:
-        validate_kuaishou_video_cover(cover_path)
+    if cover_path:
+        validate_video_cover(cover_path, kuaishou="kuaishou" in keys)
     video_path = (save_file(video, directory / "video") if uploaded
                   else download_video_url(video_url, directory / "video"))
     by_platform = {}
@@ -1156,7 +1158,10 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
             elif kind == "file":
                 upload = request.files.get(f"file.{platform}.{key}")
                 if upload and upload.filename:
-                    argv.extend([flag, save_file(upload, directory / platform / key)])
+                    path = save_file(upload, directory / platform / key)
+                    if key in VIDEO_COVER_FIELDS:
+                        validate_video_cover(path, kuaishou=platform == "kuaishou")
+                    argv.extend([flag, path])
             elif kind == "browser":
                 browser = settings.get(key)
                 if isinstance(browser, str) and browser in {"headless", "headed"}:

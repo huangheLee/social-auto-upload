@@ -11,6 +11,7 @@ from sau_commands import (
     hupu, facebook, facebook_page, instagram, youtube, baijiahao, dayu, xueqiu, zhihu, wechat,
 )
 from sau_commands.arguments import resolve_account_file
+from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
 
 
 PLATFORMS = {
@@ -55,6 +56,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
     try:
+        if args.action == "upload-video" and args.platform != "kuaishou":
+            for field in VIDEO_COVER_FIELDS:
+                cover = getattr(args, field, None)
+                if cover:
+                    validate_video_cover(cover)
         return asyncio.run(dispatch(args))
     except Exception as exc:
         print(str(exc), file=sys.stderr)

@@ -362,6 +362,13 @@ class WebWorkspaceTests(unittest.TestCase):
                         rejected = self.client.post("/web/video-batches", data=data(width, height), headers=self.headers)
                         self.assertEqual(rejected.status_code, 400)
                         self.assertIn(f"{width} × {height} px", rejected.get_json()["error"])
+                    douyin_only = data(399, 400)
+                    douyin_only["config"] = json.dumps({
+                        **config, "platforms": ["douyin"], "targets": [["douyin", "alpha"]],
+                    })
+                    rejected = self.client.post("/web/video-batches", data=douyin_only, headers=self.headers)
+                    self.assertEqual(rejected.status_code, 400)
+                    self.assertIn("399 × 400 px", rejected.get_json()["error"])
                     execute.assert_not_called()
                     response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                     self.assertEqual(response.status_code, 202, response.get_json())
