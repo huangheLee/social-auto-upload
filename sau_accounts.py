@@ -28,6 +28,12 @@ def account_database(base):
                 checked_at REAL,
                 PRIMARY KEY (platform, alias)
             );
+            CREATE TABLE IF NOT EXISTS account_remarks (
+                platform TEXT NOT NULL,
+                alias TEXT NOT NULL,
+                remark TEXT NOT NULL,
+                PRIMARY KEY (platform, alias)
+            );
         """)
         yield connection
 

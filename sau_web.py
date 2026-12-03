@@ -321,14 +321,44 @@ def account_maintenance():
             (row["platform"], row["alias"]): dict(row)
             for row in connection.execute("SELECT * FROM accounts")
         }
+        remarks = {
+            (row["platform"], row["alias"]): row["remark"]
+            for row in connection.execute("SELECT platform, alias, remark FROM account_remarks")
+        }
     result = []
     for platform, alias in account_inventory():
         saved = states.get((platform, alias), {})
         result.append({
             "platform": platform, "alias": alias, "group_id": saved.get("group_id") or 0,
+            "remark": remarks.get((platform, alias), ""),
             "state": saved.get("state", "unchecked"), "checked_at": saved.get("checked_at"),
         })
     return jsonify(groups=groups, accounts=result, checking=account_check_lock.locked())
+
+
+@web.put("/account-maintenance/remark")
+def edit_account_remark():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="请求参数无效"), 400
+    platform, alias, remark = (body.get(key) for key in ("platform", "alias", "remark"))
+    if (not isinstance(platform, str) or platform not in command_catalog()[1] or platform == "article"
+            or not isinstance(alias, str) or alias not in account_aliases(platform)):
+        return jsonify(error="账号不存在"), 404
+    if not isinstance(remark, str) or len(remark.strip()) > 120 or "\x00" in remark:
+        return jsonify(error="备注最多 120 个字符"), 400
+    remark = remark.strip()
+    with account_database(BASE_DIR) as connection:
+        if remark:
+            connection.execute("""
+                INSERT INTO account_remarks (platform, alias, remark) VALUES (?, ?, ?)
+                ON CONFLICT(platform, alias) DO UPDATE SET remark=excluded.remark
+            """, (platform, alias, remark))
+        else:
+            connection.execute("DELETE FROM account_remarks WHERE platform = ? AND alias = ?", (platform, alias))
+    return jsonify(remark=remark)
 
 
 @web.post("/account-maintenance/groups")
@@ -897,6 +927,8 @@ def snapshot(job_id, job, include_log=True):
     }
     if job.get("account") and job["action"] in {"check", "login"}:
         response["account"] = job["account"]
+        if job["action"] == "login":
+            response["group_id"] = job.get("group_id")
     if "targets" in job:
         response["targets"] = [dict(item) for item in job["targets"]]
     if "title" in job:

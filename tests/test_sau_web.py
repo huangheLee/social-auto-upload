@@ -278,9 +278,15 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertTrue((destination / "douyin_test.identity.json").is_file())
                 self.assertFalse((base / "cookies" / "douyin_test.json").exists())
                 record_check(base, "douyin", "test", "valid")
+                body = {"platform": "douyin", "alias": "test", "remark": " 工作备注 "}
+                remark = self.client.put(endpoint + "/remark", json=body, headers=self.headers)
+                self.assertEqual(remark.get_json(), {"remark": "工作备注"})
                 rows = self.client.get(endpoint).get_json()["accounts"]
+                self.assertEqual(rows[0]["remark"], "工作备注")
                 self.assertEqual([(row["alias"], row["group_id"], row["state"]) for row in rows],
                                  [("test", group_id, "valid")])
+                self.client.put(endpoint + "/remark", json={**body, "remark": ""}, headers=self.headers)
+                self.assertEqual(self.client.get(endpoint).get_json()["accounts"][0]["remark"], "")
                 self.assertEqual(self.client.get("/web/accounts/douyin").get_json(), ["test"])
                 from sau_commands.arguments import resolve_account_file
                 with patch("sau_commands.arguments.BASE_DIR", base):

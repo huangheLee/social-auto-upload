@@ -38,10 +38,10 @@
           <button v-if="occupiedGroups.has(0)" type="button" class="group-choice" :aria-pressed="tableGroup === 0"
             @click="tableGroup = 0">未分组</button>
           <button type="button" class="group-choice" :aria-pressed="tableGroup === 'all'"
-            @click="tableGroup = 'all'">全部分组</button>
+            @click="tableGroup = 'all'">所有分组</button>
         </div>
       </div>
-      <el-table :data="accountTableRows" :span-method="accountCellSpan" empty-text="当前分组还没有账号">
+      <el-table :data="accountTableRows" :row-key="accountRowKey" :span-method="accountCellSpan" empty-text="当前分组还没有账号">
         <el-table-column label="平台" min-width="120">
           <template #default="{ row }">
             <div v-if="row.addAccount" class="add-account-row">
@@ -58,10 +58,17 @@
             <template v-else>{{ platformLabel(row.platform) }}</template>
           </template>
         </el-table-column>
-        <el-table-column prop="alias" label="账号" min-width="120" />
+        <el-table-column label="备注" min-width="170">
+          <template #default="{ row }">
+            <span v-if="row.loginState">{{ accountRemark(row) }}</span>
+            <input v-else class="account-remark" :value="accountRemark(row)" :aria-label="`账号备注 ${row.alias}`"
+              :title="row.alias" maxlength="120" :disabled="savingRemarks.has(accountRowKey(row))"
+              @change="saveAccountRemark(row, $event)" @keydown.enter="finishRemarkEdit" />
+          </template>
+        </el-table-column>
         <el-table-column label="分组" min-width="140">
           <template #default="{ row }">
-            <el-select :model-value="row.group_id" aria-label="调整账号分组" @change="moveAccount(row, $event)">
+            <el-select :model-value="row.group_id" aria-label="调整账号分组" :disabled="!!row.loginState" @change="moveAccount(row, $event)">
               <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
             </el-select>
           </template>
@@ -74,10 +81,10 @@
         </el-table-column>
         <el-table-column label="操作" min-width="215">
           <template #default="{ row }">
-            <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">更新会话</el-button>
+            <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">{{ row.loginState ? '重新登录' : '更新会话' }}</el-button>
             <el-button v-if="row.platform !== 'bilibili'" v-show="false" text size="small"
               :disabled="running || maintenance.checking" @click="openSessionUpload(row)">上传会话</el-button>
-            <el-button text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
+            <el-button v-if="!row.loginState" text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -274,11 +281,25 @@ const newGroupName = ref('')
 const groupInput = ref(null)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
-const tableAccounts = computed(() => maintenance.value.accounts.filter(row => tableGroup.value === 'all' || row.group_id === tableGroup.value))
+const tableAccounts = computed(() => {
+  const rows = [...maintenance.value.accounts]
+  const saved = new Set(rows.map(accountRowKey))
+  for (const job of jobs.value) {
+    if (job.action !== 'login' || !job.account || job.group_id == null) continue
+    if (!groups.value.some(group => group.id === job.group_id)) continue
+    const row = { platform: job.platform, alias: job.account, group_id: job.group_id, loginState: job.state }
+    const key = accountRowKey(row)
+    if (saved.has(key)) continue
+    saved.add(key)
+    rows.push(row)
+  }
+  return rows.filter(row => tableGroup.value === 'all' || row.group_id === tableGroup.value)
+})
 const canAddAccount = computed(() => maintenance.value.groups.some(group => group.id === tableGroup.value))
 const accountTableRows = computed(() => canAddAccount.value
   ? [...tableAccounts.value, { addAccount: true }] : tableAccounts.value)
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
+const savingRemarks = ref(new Set())
 const catalog = ref([])
 const addingAccount = ref(false)
 const addAccountSelect = ref(null)
@@ -320,6 +341,7 @@ const historyError = ref('')
 let timer
 let polling = false
 let jobsRevision = 0
+let maintenanceRevision = 0
 
 const labels = {
   account: '账号别名', file: '视频', title: '标题', desc: '简介', note: '正文',
@@ -434,8 +456,11 @@ watch([platform, catalog], async ([key], _previous, onCleanup) => {
 })
 
 async function refreshMaintenance(reportError = false) {
+  const revision = maintenanceRevision
   try {
-    maintenance.value = await request('/account-maintenance')
+    const updated = await request('/account-maintenance')
+    if (revision !== maintenanceRevision) return
+    maintenance.value = updated
     if (tableGroup.value !== 'all' && !canAddAccount.value && !occupiedGroups.value.has(tableGroup.value)) {
       tableGroup.value = 'all'
     }
@@ -544,9 +569,58 @@ async function moveAccount(row, groupId) {
 }
 
 function accountStatus(row) {
+  if (row.loginState) {
+    return { running: '等待登录', queued: '等待登录', finished: '登录成功，正在同步', failed: '登录失败' }[row.loginState]
+  }
   const active = jobs.value.find(job => job.state === 'running' && job.platform === row.platform && job.account === row.alias)
   if (active) return active.action === 'login' ? '正在更新会话' : '检查中'
   return statusLabels[row.state] || statusLabels.unchecked
+}
+
+function accountRowKey(row) {
+  return row.addAccount ? 'add' : `${row.platform}/${row.alias}`
+}
+
+function defaultAccountRemark(platform, groupId) {
+  const name = groups.value.find(group => group.id === groupId)?.name || '未分组'
+  return platformLabel(platform) + name
+}
+
+function accountRemark(row) {
+  return row.remark || defaultAccountRemark(row.platform, row.group_id)
+}
+
+function finishRemarkEdit(event) {
+  if (!event.isComposing && event.keyCode !== 229) event.target.blur()
+}
+
+async function saveAccountRemark(row, event) {
+  const input = event.target
+  const key = accountRowKey(row)
+  const remark = input.value.trim()
+  if (savingRemarks.value.has(key)) return
+  if (remark === accountRemark(row)) {
+    input.value = remark
+    return
+  }
+  savingRemarks.value.add(key)
+  maintenanceError.value = ''
+  try {
+    const saved = await request('/account-maintenance/remark', jsonOptions('PUT', {
+      platform: row.platform, alias: row.alias, remark,
+    }))
+    maintenanceRevision++
+    const account = maintenance.value.accounts.find(item => accountRowKey(item) === key)
+    if (account) {
+      account.remark = saved.remark
+      input.value = accountRemark(account)
+    }
+  } catch (error) {
+    input.value = accountRemark(row)
+    maintenanceError.value = error.message
+  } finally {
+    savingRemarks.value.delete(key)
+  }
 }
 
 function openSessionUpload(row) {
@@ -604,8 +678,7 @@ function cancelAddAccount() {
 watch(tableGroup, cancelAddAccount)
 
 function newAccountAlias(platform, groupId) {
-  const name = groups.value.find(group => group.id === groupId)?.name || '未分组'
-  const base = (platformLabel(platform) + name).replace(/[\\\/<>:"|?*\x00-\x1f]|\.+$/g, '_')
+  const base = defaultAccountRemark(platform, groupId).replace(/[\\\/<>:"|?*\x00-\x1f]|\.+$/g, '_')
   const aliases = new Set(maintenance.value.accounts.filter(row => row.platform === platform).map(row => row.alias))
   let alias = Array.from(base).slice(0, 80).join('').replace(/\.+$/, '_')
   for (let index = 2; aliases.has(alias); index++) {
@@ -885,9 +958,11 @@ header p, .hint { color: #5d697a; }
 .group-actions .hint { margin-top: 0; }
 .add-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .add-account-row .add-account-platform { width: min(240px, 100%); }
-.group-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.account-remark { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
+.account-remark:focus { outline: 1px solid #409eff; outline-offset: -1px; }
+.group-strip { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
 .group-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.group-filters { margin-inline-start: auto; justify-content: flex-end; }
+.group-filters { flex: none; flex-wrap: nowrap; margin-inline-start: auto; }
 .group-item { position: relative; max-width: 100%; }
 .group-choice, .group-add, .group-input { min-height: 32px; border: 1px solid #dcdfe6; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
 .group-choice, .group-add { padding: 4px 10px; cursor: pointer; }
