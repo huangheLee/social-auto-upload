@@ -33,7 +33,7 @@ from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
-from utils.video_url import download_video_url
+from utils.video_url import download_cover_url, download_video_url
 from utils.login_browser_view import LOGIN_BROWSER_ENV, LOGIN_DOMAINS, LOGIN_KEYS
 
 web = Blueprint("sau_web", __name__, url_prefix="/web")
@@ -911,7 +911,15 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
     video_path = (save_file(video, directory / "video") if uploaded
                   else download_video_url(video_url, directory / "video"))
     cover = request.files.get(f"cover{media_suffix}")
-    cover_path = save_file(cover, directory / "cover") if cover and cover.filename else None
+    cover_url = config.get("cover_url", "")
+    uploaded_cover = bool(cover and cover.filename)
+    if not isinstance(cover_url, str) or (uploaded_cover and cover_url.strip()):
+        raise ValueError("封面请选择上传文件或填写图片直链")
+    cover_path = None
+    if uploaded_cover:
+        cover_path = save_file(cover, directory / "cover")
+    elif cover_url.strip():
+        cover_path = download_cover_url(cover_url, directory / "cover")
     by_platform = {}
     for platform in dict.fromkeys(keys):
         selected = commands[platform].choices["upload-video"]
@@ -1179,7 +1187,7 @@ def submit_video_batch():
         rows = config.get("rows")
         if rows is not None and (
             not isinstance(rows, list) or not 1 <= len(rows) <= JOB_HISTORY_LIMIT
-            or any(not isinstance(row, dict) or set(row) - {"title", "desc", "video_url", "duration"} for row in rows)
+            or any(not isinstance(row, dict) or set(row) - {"title", "desc", "video_url", "cover_url", "duration"} for row in rows)
         ):
             raise ValueError(f"请提交 1–{JOB_HISTORY_LIMIT} 条视频")
         shared = config.get("shared", {})
@@ -1192,6 +1200,7 @@ def submit_video_batch():
                 **config,
                 "shared": {**shared, **{key: row[key] for key in ("title", "desc") if key in row}},
                 "video_url": row.get("video_url", config.get("video_url", "")),
+                "cover_url": row.get("cover_url", config.get("cover_url", "")),
             }
             temp = GroupedUploadDirectory(BASE_DIR, config["groups"])
             directories.append(temp)
