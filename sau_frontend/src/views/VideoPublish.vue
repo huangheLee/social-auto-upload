@@ -3,81 +3,160 @@
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <form v-loading="loading" @submit.prevent="submit">
       <div class="publish-layout">
-        <div class="publish-column">
-          <section class="surface publish-accounts" aria-labelledby="video-accounts-heading">
-            <div class="section-heading">
-              <div class="publish-account-heading">
-                <h2 id="video-accounts-heading">发布账号</h2>
-                <span v-if="targets.length" class="account-count">{{ targets.length }} 个账号</span>
+        <section class="surface video-rows" aria-labelledby="add-videos-heading">
+          <div class="section-heading video-list-heading">
+            <h2 id="add-videos-heading">添加视频</h2>
+            <div class="video-list-actions">
+              <el-radio-group v-model="previewOrientation" aria-label="预览方向">
+                <el-radio-button value="landscape">横屏</el-radio-button>
+                <el-radio-button value="portrait">竖屏</el-radio-button>
+              </el-radio-group>
+              <span v-if="selectedRows.size" class="selected-video-count" role="status">已选 {{ selectedRows.size }} 条</span>
+            </div>
+          </div>
+          <fieldset v-for="(row, index) in rows" :key="row.id" class="video-row"
+            :class="{ 'video-row-selected': selectedRows.has(row.id) }" :disabled="submitting">
+            <legend class="video-row-heading">
+              <template v-if="rows.length > 1">
+                <input class="video-row-checkbox" type="checkbox" :checked="selectedRows.has(row.id)"
+                  :aria-label="`选中视频 ${index + 1}`" @change="selectRow(row.id, $event.target.checked)" />
+                <OrderHandle v-if="!submitting" :data-order-key="row.id" :label="`拖动排序视频 ${index + 1}`"
+                  @dragstart="videoOrder.start($event, row.id, 'video')" @dragend="videoOrder.end"
+                  @keydown="reorderWithKeyboard($event, row.id)" />
+              </template>
+              <span>视频 {{ index + 1 }}</span>
+            </legend>
+            <div class="row-fields">
+              <div class="row-copy">
+                <label class="field" :for="`video-title-${row.id}`">
+                  <span>标题 <b>*</b></span>
+                  <el-input :id="`video-title-${row.id}`" v-model="row.title" placeholder="填写作品标题" />
+                </label>
+                <label class="field" :for="`video-author-${row.id}`">
+                  <span>作者</span>
+                  <el-input :id="`video-author-${row.id}`" v-model="row.author" placeholder="填写作者（选填）" />
+                </label>
               </div>
-              <el-button class="batch-submit" type="primary" size="large" native-type="submit"
-                :loading="submitting" :disabled="!canSubmit">
-                {{ busy ? '加入队列' : '批量发布' }}
-              </el-button>
-            </div>
-            <div v-if="targets.length" class="target-groups">
-              <div v-for="group in targetGroups" :key="group.id" class="target-group">
-                <h3>{{ group.name }}</h3>
-                <ul class="target-list">
-                  <li v-for="account in group.accounts" :key="account.platform + '/' + account.alias">
-                    <span class="account-platform">{{ platformLabel(account.platform) }}</span>
-                    <strong>{{ account.alias }}</strong>
-                    <span v-if="account.state === 'invalid'" class="missing">登录已失效</span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-            <p v-if="!loading && !loadError && !availablePlatforms.length" class="account-note">
-              暂无可发布视频的账号，请先在账号维护中添加。
-            </p>
-            <p v-else-if="!platforms.length || !groupIds.length" class="account-note">选择发布平台和账号分组后，账号会显示在这里。</p>
-            <p v-else-if="missingPlatforms.length" class="account-note missing">
-              所选分组没有{{ missingPlatforms.map(platformLabel).join('、') }}账号。
-            </p>
-            <div v-if="error || progress || busy" class="publish-feedback">
-              <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
-              <span v-if="progress" role="status">{{ progress }}</span>
-              <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
-            </div>
-          </section>
-        </div>
+              <label class="field row-description" :for="`video-description-${row.id}`">
+                <span>介绍 <b v-if="platforms.includes('bilibili')">*</b></span>
+                <el-input :id="`video-description-${row.id}`" v-model="row.description" type="textarea" :rows="3"
+                  placeholder="填写视频介绍" />
+              </label>
 
-        <div class="publish-column">
-          <section class="surface targeting" aria-labelledby="video-settings-heading">
-            <div class="section-heading"><h2 id="video-settings-heading">发布设置</h2></div>
-            <div class="target-fields">
-              <label class="field" for="video-platforms">
-                <span>发布平台</span>
-                <el-select automatic-dropdown id="video-platforms" v-model="platforms" multiple filterable clearable
-                  :disabled="!availablePlatforms.length" placeholder="选择一个或多个平台">
-                  <el-option v-for="item in availablePlatforms" :key="item.key" :label="item.label" :value="item.key" />
-                </el-select>
-              </label>
-              <label class="field" for="video-groups">
-                <span>账号分组</span>
-                <el-select automatic-dropdown id="video-groups" v-model="groupIds" multiple filterable clearable
-                  :disabled="!availableGroups.length" placeholder="选择一个或多个分组">
-                  <el-option v-for="group in availableGroups" :key="group.id" :label="group.name" :value="group.id" />
-                </el-select>
-              </label>
-              <label class="field" for="video-declaration">
-                <span>创作声明</span>
-                <el-input id="video-declaration" v-model="declaration" placeholder="填写抖音的声明选项原文" />
-                <small v-if="!supports('declaration')" class="field-note">创作声明适用于抖音。</small>
-              </label>
-              <label class="field" for="video-collection">
-                <span>合集</span>
-                <el-select automatic-dropdown id="video-collection" v-model="collectionId" filterable clearable
-                  :disabled="submitting" placeholder="选择本地视频合集">
-                  <el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" />
-                </el-select>
-                <small v-if="collectionError" class="field-note missing">{{ collectionError }}</small>
-                <small v-else-if="collectionId && platforms.length" class="field-note">{{ collectionSummary }}</small>
-              </label>
-              <router-link class="account-link" to="/collections">管理合集</router-link>
+              <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'video')">
+                <div class="media-heading">
+                  <label :for="`video-file-${row.id}`">视频 <b>*</b></label>
+                  <el-radio-group v-model="row.source" size="small" :aria-label="`视频 ${index + 1} 来源`">
+                    <el-radio-button value="upload">上传</el-radio-button>
+                    <el-radio-button value="url">链接</el-radio-button>
+                  </el-radio-group>
+                </div>
+                <template v-if="row.source === 'upload'">
+                  <input :id="`video-file-${row.id}`" class="media-file" type="file"
+                    accept="video/*,.mp4,.mov,.mkv,.webm,.m4v,.avi,.mpeg,.mpg"
+                    :aria-label="`选择第 ${index + 1} 条视频文件`"
+                    @change="selectRowVideo(row, $event.target.files[0])" />
+                  <div v-if="row.preview && !row.previewError" class="media-preview">
+                    <video class="row-preview" :src="row.preview" controls preload="metadata"
+                      @loadedmetadata="readRowDuration(row, $event)" @error="row.previewError = true" />
+                    <small class="media-filename">{{ row.file?.name }}</small>
+                    <label class="media-replace" :for="`video-file-${row.id}`">更换视频</label>
+                  </div>
+                  <label v-else class="media-dropzone" :for="`video-file-${row.id}`">
+                    <el-icon aria-hidden="true"><UploadFilled /></el-icon>
+                    <strong v-if="row.file" class="media-filename">{{ row.file.name }}</strong>
+                    <span>{{ row.file ? '无法预览，拖入或点击更换视频' : '拖入视频文件，或点击选择' }}</span>
+                    <small>MP4、MOV、MKV、WebM 等视频格式</small>
+                  </label>
+                </template>
+                <template v-else>
+                  <el-input :id="`video-file-${row.id}`" v-model="row.url" class="media-url"
+                    placeholder="粘贴视频文件直链" />
+                  <video v-if="previewUrl(row.url)" class="row-preview" :src="previewUrl(row.url)" controls preload="none" />
+                </template>
+              </div>
+              <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'cover')">
+                <div class="media-heading">
+                  <label :for="`video-cover-${row.id}-${row.coverSource}`">封面 <b v-if="platforms.includes('dayu')">*</b></label>
+                  <el-radio-group v-model="row.coverSource" size="small" :aria-label="`视频 ${index + 1} 封面来源`">
+                    <el-radio-button value="upload">上传</el-radio-button>
+                    <el-radio-button value="url">链接</el-radio-button>
+                  </el-radio-group>
+                </div>
+                <template v-if="row.coverSource === 'upload'">
+                  <input :id="`video-cover-${row.id}-upload`" class="media-file" type="file"
+                    accept="image/*,.jpg,.jpeg,.png,.webp,.gif"
+                    :aria-label="`选择第 ${index + 1} 条视频的封面文件`"
+                    @change="selectRowCover(row, $event.target.files[0])" />
+                  <div v-if="row.cover" class="media-preview">
+                    <img :src="row.coverPreview" alt="封面预览" class="row-preview" />
+                    <div class="media-preview-actions">
+                      <label class="media-replace" :for="`video-cover-${row.id}-upload`">更换封面</label>
+                      <el-button size="small" text @click="clearRowCover(row)">移除封面</el-button>
+                    </div>
+                  </div>
+                  <label v-else class="media-dropzone" :for="`video-cover-${row.id}-upload`">
+                    <el-icon aria-hidden="true"><UploadFilled /></el-icon>
+                    <span>拖入封面图片，或点击选择</span>
+                    <small>JPG、PNG、WEBP、GIF 等图片格式</small>
+                  </label>
+                </template>
+                <template v-else>
+                  <el-input :id="`video-cover-${row.id}-url`" v-model="row.coverUrl" class="media-url"
+                    placeholder="粘贴封面图片直链" />
+                  <img v-if="previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
+                    alt="封面预览" class="row-preview" loading="lazy" />
+                </template>
+              </div>
             </div>
-          </section>
-          <details v-if="platformSettings.length" class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
+            <div v-if="rows.length > 1" class="row-actions">
+              <el-button text type="danger" @click="removeRow(index)">移除视频</el-button>
+            </div>
+          </fieldset>
+          <el-button class="add-video" type="primary" plain :disabled="submitting || rows.length >= 12"
+            aria-label="添加视频" title="添加视频" @click="addRow">
+            <el-icon><Plus /></el-icon>
+          </el-button>
+        </section>
+        <section class="surface targeting" aria-labelledby="video-settings-heading">
+          <div class="section-heading video-settings-heading">
+            <h2 id="video-settings-heading">发布设置</h2>
+            <el-button class="batch-submit" type="primary" size="large" native-type="submit"
+              :loading="submitting" :disabled="!canSubmit">
+              {{ busy ? '加入队列' : '批量发布' }}
+            </el-button>
+          </div>
+          <div class="target-fields">
+            <label class="field" for="video-platforms">
+              <span>发布平台</span>
+              <el-select automatic-dropdown id="video-platforms" v-model="platforms" multiple filterable clearable
+                :disabled="!availablePlatforms.length" placeholder="选择一个或多个平台">
+                <el-option v-for="item in availablePlatforms" :key="item.key" :label="item.label" :value="item.key" />
+              </el-select>
+            </label>
+            <label class="field" for="video-groups">
+              <span>账号分组</span>
+              <el-select automatic-dropdown id="video-groups" v-model="groupIds" multiple filterable clearable
+                :disabled="!availableGroups.length" placeholder="选择一个或多个分组">
+                <el-option v-for="group in availableGroups" :key="group.id" :label="group.name" :value="group.id" />
+              </el-select>
+            </label>
+            <label class="field" for="video-declaration">
+              <span>创作声明</span>
+              <el-input id="video-declaration" v-model="declaration" placeholder="填写抖音的声明选项原文" />
+              <small v-if="!supports('declaration')" class="field-note">创作声明适用于抖音。</small>
+            </label>
+            <label class="field" for="video-collection">
+              <span>合集</span>
+              <el-select automatic-dropdown id="video-collection" v-model="collectionId" filterable clearable
+                :disabled="submitting" placeholder="选择本地视频合集">
+                <el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" />
+              </el-select>
+              <small v-if="collectionError" class="field-note missing">{{ collectionError }}</small>
+              <small v-else-if="collectionId && platforms.length" class="field-note">{{ collectionSummary }}</small>
+            </label>
+          </div>
+          <details v-if="platformSettings.length" class="advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
             <summary>其他发布设置 <span v-if="hasRequiredSettings">有平台必填项</span></summary>
             <section v-for="item in platformSettings" :key="item.key" class="platform-settings">
               <h3>{{ item.label }}</h3>
@@ -103,124 +182,35 @@
               </div>
             </section>
           </details>
-        </div>
+          <div v-if="error || progress || busy" class="publish-feedback">
+            <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+            <span v-if="progress" role="status">{{ progress }}</span>
+            <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
+          </div>
+          <div class="settings-accounts" aria-label="已选账号">
+            <h3 v-if="targets.length" class="settings-accounts-heading">已选 {{ targets.length }} 个账号</h3>
+            <div v-if="targets.length" class="target-groups">
+              <div v-for="group in targetGroups" :key="group.id" class="target-group">
+                <h3>{{ group.name }}</h3>
+                <ul class="target-list">
+                  <li v-for="account in group.accounts" :key="account.platform + '/' + account.alias">
+                    <span class="account-platform">{{ platformLabel(account.platform) }}</span>
+                    <strong>{{ account.alias }}</strong>
+                    <span v-if="account.state === 'invalid'" class="missing">登录已失效</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <p v-if="!loading && !loadError && !availablePlatforms.length" class="account-note">
+              暂无可发布视频的账号，请先在账号维护中添加。
+            </p>
+            <p v-else-if="!platforms.length || !groupIds.length" class="account-note">选择发布平台和账号分组后，账号会显示在这里。</p>
+            <p v-else-if="missingPlatforms.length" class="account-note missing">
+              所选分组没有{{ missingPlatforms.map(platformLabel).join('、') }}账号。
+            </p>
+          </div>
+        </section>
       </div>
-
-      <section class="surface video-rows" aria-labelledby="add-videos-heading">
-        <div class="section-heading video-list-heading">
-          <h2 id="add-videos-heading">添加视频</h2>
-          <div class="video-list-actions">
-            <el-radio-group v-model="previewOrientation" aria-label="预览方向">
-              <el-radio-button value="landscape">横屏</el-radio-button>
-              <el-radio-button value="portrait">竖屏</el-radio-button>
-            </el-radio-group>
-            <span v-if="selectedRows.size" class="selected-video-count" role="status">已选 {{ selectedRows.size }} 条</span>
-          </div>
-        </div>
-        <fieldset v-for="(row, index) in rows" :key="row.id" class="video-row"
-          :class="{ 'video-row-selected': selectedRows.has(row.id) }" :disabled="submitting">
-          <legend class="video-row-heading">
-            <template v-if="rows.length > 1">
-              <input class="video-row-checkbox" type="checkbox" :checked="selectedRows.has(row.id)"
-                :aria-label="`选中视频 ${index + 1}`" @change="selectRow(row.id, $event.target.checked)" />
-              <OrderHandle v-if="!submitting" :data-order-key="row.id" :label="`拖动排序视频 ${index + 1}`"
-                @dragstart="videoOrder.start($event, row.id, 'video')" @dragend="videoOrder.end"
-                @keydown="reorderWithKeyboard($event, row.id)" />
-            </template>
-            <span>视频 {{ index + 1 }}</span>
-          </legend>
-          <div class="row-fields">
-            <div class="row-copy">
-              <label class="field" :for="`video-title-${row.id}`">
-                <span>标题 <b>*</b></span>
-                <el-input :id="`video-title-${row.id}`" v-model="row.title" placeholder="填写作品标题" />
-              </label>
-              <label class="field" :for="`video-author-${row.id}`">
-                <span>作者</span>
-                <el-input :id="`video-author-${row.id}`" v-model="row.author" placeholder="填写作者（选填）" />
-              </label>
-            </div>
-            <label class="field row-description" :for="`video-description-${row.id}`">
-              <span>介绍 <b v-if="platforms.includes('bilibili')">*</b></span>
-              <el-input :id="`video-description-${row.id}`" v-model="row.description" type="textarea" :rows="3"
-                placeholder="填写视频介绍" />
-            </label>
-
-            <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'video')">
-              <div class="media-heading">
-                <label :for="`video-file-${row.id}`">视频 <b>*</b></label>
-                <el-radio-group v-model="row.source" size="small" :aria-label="`视频 ${index + 1} 来源`">
-                  <el-radio-button value="upload">上传</el-radio-button>
-                  <el-radio-button value="url">链接</el-radio-button>
-                </el-radio-group>
-              </div>
-              <template v-if="row.source === 'upload'">
-                <input :id="`video-file-${row.id}`" class="media-file" type="file"
-                  accept="video/*,.mp4,.mov,.mkv,.webm,.m4v,.avi,.mpeg,.mpg"
-                  :aria-label="`选择第 ${index + 1} 条视频文件`"
-                  @change="selectRowVideo(row, $event.target.files[0])" />
-                <div v-if="row.preview && !row.previewError" class="media-preview">
-                  <video class="row-preview" :src="row.preview" controls preload="metadata"
-                    @loadedmetadata="readRowDuration(row, $event)" @error="row.previewError = true" />
-                  <small class="media-filename">{{ row.file?.name }}</small>
-                  <label class="media-replace" :for="`video-file-${row.id}`">更换视频</label>
-                </div>
-                <label v-else class="media-dropzone" :for="`video-file-${row.id}`">
-                  <el-icon aria-hidden="true"><UploadFilled /></el-icon>
-                  <strong v-if="row.file" class="media-filename">{{ row.file.name }}</strong>
-                  <span>{{ row.file ? '无法预览，拖入或点击更换视频' : '拖入视频文件，或点击选择' }}</span>
-                  <small>MP4、MOV、MKV、WebM 等视频格式</small>
-                </label>
-              </template>
-              <template v-else>
-                <el-input :id="`video-file-${row.id}`" v-model="row.url" class="media-url"
-                  placeholder="粘贴视频文件直链" />
-                <video v-if="previewUrl(row.url)" class="row-preview" :src="previewUrl(row.url)" controls preload="none" />
-              </template>
-            </div>
-            <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'cover')">
-              <div class="media-heading">
-                <label :for="`video-cover-${row.id}-${row.coverSource}`">封面 <b v-if="platforms.includes('dayu')">*</b></label>
-                <el-radio-group v-model="row.coverSource" size="small" :aria-label="`视频 ${index + 1} 封面来源`">
-                  <el-radio-button value="upload">上传</el-radio-button>
-                  <el-radio-button value="url">链接</el-radio-button>
-                </el-radio-group>
-              </div>
-              <template v-if="row.coverSource === 'upload'">
-                <input :id="`video-cover-${row.id}-upload`" class="media-file" type="file"
-                  accept="image/*,.jpg,.jpeg,.png,.webp,.gif"
-                  :aria-label="`选择第 ${index + 1} 条视频的封面文件`"
-                  @change="selectRowCover(row, $event.target.files[0])" />
-                <div v-if="row.cover" class="media-preview">
-                  <img :src="row.coverPreview" alt="封面预览" class="row-preview" />
-                  <div class="media-preview-actions">
-                    <label class="media-replace" :for="`video-cover-${row.id}-upload`">更换封面</label>
-                    <el-button size="small" text @click="clearRowCover(row)">移除封面</el-button>
-                  </div>
-                </div>
-                <label v-else class="media-dropzone" :for="`video-cover-${row.id}-upload`">
-                  <el-icon aria-hidden="true"><UploadFilled /></el-icon>
-                  <span>拖入封面图片，或点击选择</span>
-                  <small>JPG、PNG、WEBP、GIF 等图片格式</small>
-                </label>
-              </template>
-              <template v-else>
-                <el-input :id="`video-cover-${row.id}-url`" v-model="row.coverUrl" class="media-url"
-                  placeholder="粘贴封面图片直链" />
-                <img v-if="previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
-                  alt="封面预览" class="row-preview" loading="lazy" />
-              </template>
-            </div>
-          </div>
-          <div v-if="rows.length > 1" class="row-actions">
-            <el-button text type="danger" @click="removeRow(index)">移除视频</el-button>
-          </div>
-        </fieldset>
-        <el-button class="add-video" type="primary" plain :disabled="submitting || rows.length >= 12"
-          aria-label="添加视频" title="添加视频" @click="addRow">
-          <el-icon><Plus /></el-icon>
-        </el-button>
-      </section>
     </form>
 
     <section class="surface video-queue" aria-labelledby="video-queue-heading">
@@ -683,11 +673,9 @@ onUnmounted(() => {
 .video-workspace { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
 .video-workspace { --preview-ratio: 16 / 9; --preview-width: 320px; }
 .portrait-preview { --preview-ratio: 9 / 16; --preview-width: 180px; }
-.account-link { color: var(--accent); text-decoration: none; cursor: pointer; font-size: 13px; }
-.account-link { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 .surface { background: white; border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.5vw, 28px); box-shadow: 0 4px 16px #15294208; }
 .publish-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); gap: 16px; align-items: start; }
-.publish-column { display: grid; gap: 16px; min-width: 0; }
+.publish-layout > * { min-width: 0; }
 @media (max-width: 900px) { .publish-layout { grid-template-columns: minmax(0, 1fr); } }
 .selected-video-count { color: var(--accent); font-size: 13px; }
 .video-row-heading { display: flex; align-items: center; gap: 8px; padding-inline: 6px; }
@@ -729,7 +717,10 @@ onUnmounted(() => {
 .target-group { display: grid; grid-template-columns: minmax(80px, 120px) minmax(0, 1fr); align-items: baseline; gap: 8px 14px; padding: 8px 0; border-top: 1px solid var(--line); }
 .target-group h3 { margin: 0; overflow-wrap: anywhere; }
 .target-group .target-list { margin: 0; }
-.publish-accounts .section-heading { margin-bottom: 10px; }
+.video-settings-heading { gap: 8px; }
+.video-settings-heading h2 { white-space: nowrap; }
+.settings-accounts, .targeting .advanced { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.settings-accounts-heading { margin: 0 0 8px; }
 .account-note { margin: 8px 0 0; }
 .target-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
 .target-list li { background: #edf4f4; padding: 5px 9px; border-radius: 7px; }
@@ -747,9 +738,9 @@ h2 { margin: 0; font-size: 18px; font-weight: 700; }
 h3 { font-size: 14px; margin: 0 0 10px; }
 .datetime, .setting-file { width: 100%; min-height: 30px; font: inherit; }
 .publish-account-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
-.batch-submit { margin-inline-start: auto; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
+.batch-submit { flex: none; margin-inline-start: auto; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
 .publish-feedback { display: grid; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; }
-.video-rows, .video-queue { margin-top: 16px; }
+.video-queue { margin-top: 16px; }
 .video-queue { container-type: inline-size; }
 .queue-empty { margin: 0; color: var(--muted); font-size: 13px; }
 .video-columns { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .5fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }

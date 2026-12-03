@@ -43,11 +43,14 @@
               <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
             </el-select>
           </div>
-          <p v-if="platforms.length && groupIds.length" class="scope-status">
-            {{ missing.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : `将发布到 ${targets.length} 个账号` }}
+          <p v-if="targets.length && !missing.length" class="scope-status" role="status">
+            将发布到 {{ targets.length }} 个账号
           </p>
-          <p v-else-if="!loading && !loadError && !hasPublishAccounts" class="scope-status">
-            暂无可发布图文的账号，请先在账号维护中添加。
+          <p v-else-if="!loading && !loadError && !hasPublishAccounts" class="scope-status scope-status-error" role="status">
+            暂无可发布图文的账号，请先在账号管理中添加。
+          </p>
+          <p v-else-if="platforms.length" class="scope-status scope-status-error" role="status">
+            {{ groupIds.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : '请选择有发布账号的分组。' }}
           </p>
         </section>
 
@@ -454,6 +457,7 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .scope-field, .advanced-fields label { display: grid; gap: 8px; min-width: 0; }
 .scope-field label, .advanced-fields label { font-size: 14px; font-weight: 650; }
 .scope-status { margin: 0; color: #526477; font-size: 13px; }
+.scope-status.scope-status-error { color: var(--el-color-danger-dark-2, #b42318); }
 .writing { min-width: 0; min-height: calc(100dvh - 110px); padding: clamp(22px, 5vw, 68px); background: #fff; border: 1px solid #edf0ed; border-radius: 10px; }
 .document-title { width: 100%; margin-bottom: 20px; padding: 0; border: 0; background: none; outline: none; color: #202721; font-family: inherit; font-weight: 700; font-size: clamp(27px, 4vw, 40px); line-height: 1.3; }
 .document-title::placeholder { color: #858e89; }
