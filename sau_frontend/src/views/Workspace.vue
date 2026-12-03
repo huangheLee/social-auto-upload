@@ -67,10 +67,17 @@
         <el-table-column label="备注" min-width="170">
           <template #default="{ row }">
             <span v-if="row.loginState">{{ accountRemark(row) }}</span>
-            <div v-else class="account-remark-field">
-              <input class="account-remark" :value="accountRemark(row)" :aria-label="`账号备注 ${row.alias}`"
-                :title="row.alias" maxlength="120" :disabled="savingRemarks.has(accountRowKey(row))"
-                @change="saveAccountRemark(row, $event)" @keydown.enter="finishRemarkEdit" />
+            <div v-else class="account-edit-cell">
+              <input v-if="editingRemark === accountRowKey(row)" :ref="input => { remarkInput = input }"
+                class="account-remark" :value="accountRemark(row)" :aria-label="`账号备注 ${row.alias}`"
+                :title="row.alias" maxlength="120" @blur="finishRemarkEdit(row, $event)"
+                @keydown.enter="blurRemarkInput" @keydown.esc.stop="editingRemark = null" />
+              <span v-else class="account-field-value" :title="row.alias">{{ accountRemark(row) }}</span>
+              <button v-if="editingRemark !== accountRowKey(row)" type="button" class="account-field-edit"
+                :aria-label="`修改账号备注 ${row.alias}`" title="修改备注"
+                :disabled="savingRemarks.has(accountRowKey(row))" @click="startRemarkEdit(row)">
+                <el-icon><EditPen /></el-icon>
+              </button>
               <a v-if="platformWorks(row.platform)" class="account-works-link" :href="platformWorks(row.platform)"
                 target="_blank" rel="noopener noreferrer" :title="accountWorksLabel(row)"
                 :aria-label="accountWorksLabel(row)">
@@ -81,9 +88,22 @@
         </el-table-column>
         <el-table-column label="分组" min-width="140">
           <template #default="{ row }">
-            <el-select automatic-dropdown :model-value="row.group_id" aria-label="调整账号分组" :disabled="!!row.loginState" @change="moveAccount(row, $event)">
-              <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
-            </el-select>
+            <span v-if="row.loginState">{{ accountGroupName(row.group_id) }}</span>
+            <div v-else class="account-edit-cell">
+              <el-select v-if="editingMembership === accountRowKey(row)" :ref="select => { membershipSelect = select }"
+                automatic-dropdown :model-value="row.group_id" aria-label="调整账号分组"
+                @change="moveAccount(row, $event)" @visible-change="visible => { if (!visible) closeMembershipEdit(row) }"
+                @keydown.esc="closeMembershipEdit(row)">
+                <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
+              </el-select>
+              <template v-else>
+                <span class="account-field-value">{{ accountGroupName(row.group_id) }}</span>
+                <button type="button" class="account-field-edit" :aria-label="`修改账号分组 ${row.alias}`"
+                  title="修改分组" @click="startMembershipEdit(row)">
+                  <el-icon><EditPen /></el-icon>
+                </button>
+              </template>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="登录状态" min-width="110">
@@ -275,7 +295,7 @@ import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { updateGlobalGroups, usePageGroupIds } from '../stores/globalGroup'
-import { Link } from '@element-plus/icons-vue'
+import { EditPen, Link } from '@element-plus/icons-vue'
 import { useListOrder } from '../utils/listOrder'
 import { platformWorks, platformWorksMenu } from '../utils/platformLinks'
 
@@ -332,6 +352,10 @@ const accountTableRows = computed(() => canAddAccount.value
   ? [...tableAccounts.value, { addAccount: true }] : tableAccounts.value)
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const savingRemarks = ref(new Set())
+const editingRemark = ref(null)
+const remarkInput = ref(null)
+const editingMembership = ref(null)
+const membershipSelect = ref(null)
 const catalog = ref([])
 const addingAccount = ref(false)
 const addAccountSelect = ref(null)
@@ -589,7 +613,23 @@ async function resolveSelectedGroup() {
   }
 }
 
+function accountGroupName(groupId) {
+  return groups.value.find(group => group.id === groupId)?.name || '未分组'
+}
+
+async function startMembershipEdit(row) {
+  editingMembership.value = accountRowKey(row)
+  await nextTick()
+  membershipSelect.value?.focus()
+}
+
+function closeMembershipEdit(row) {
+  if (editingMembership.value === accountRowKey(row)) editingMembership.value = null
+}
+
 async function moveAccount(row, groupId) {
+  closeMembershipEdit(row)
+  if (groupId === row.group_id) return
   maintenanceError.value = ''
   try {
     await request('/account-maintenance/membership', jsonOptions('PUT', {
@@ -620,8 +660,7 @@ function accountRowKey(row) {
 }
 
 function defaultAccountRemark(platform, groupId) {
-  const name = groups.value.find(group => group.id === groupId)?.name || '未分组'
-  return platformLabel(platform) + name
+  return platformLabel(platform) + accountGroupName(groupId)
 }
 
 function accountWorksLabel(row) {
@@ -633,19 +672,23 @@ function accountRemark(row) {
   return row.remark || defaultAccountRemark(row.platform, row.group_id)
 }
 
-function finishRemarkEdit(event) {
+async function startRemarkEdit(row) {
+  editingRemark.value = accountRowKey(row)
+  await nextTick()
+  remarkInput.value?.focus()
+  remarkInput.value?.select()
+}
+
+function blurRemarkInput(event) {
   if (!event.isComposing && event.keyCode !== 229) event.target.blur()
 }
 
-async function saveAccountRemark(row, event) {
-  const input = event.target
+async function finishRemarkEdit(row, event) {
   const key = accountRowKey(row)
-  const remark = input.value.trim()
-  if (savingRemarks.value.has(key)) return
-  if (remark === accountRemark(row)) {
-    input.value = remark
-    return
-  }
+  if (editingRemark.value !== key) return
+  editingRemark.value = null
+  const remark = event.target.value.trim()
+  if (savingRemarks.value.has(key) || remark === accountRemark(row)) return
   savingRemarks.value.add(key)
   maintenanceError.value = ''
   try {
@@ -654,12 +697,8 @@ async function saveAccountRemark(row, event) {
     }))
     maintenanceRevision++
     const account = maintenance.value.accounts.find(item => accountRowKey(item) === key)
-    if (account) {
-      account.remark = saved.remark
-      input.value = accountRemark(account)
-    }
+    if (account) account.remark = saved.remark
   } catch (error) {
-    input.value = accountRemark(row)
     maintenanceError.value = error.message
   } finally {
     savingRemarks.value.delete(key)
@@ -718,7 +757,11 @@ function cancelAddAccount() {
   inlineLoginStatus.value = ''
 }
 
-watch(tableGroup, cancelAddAccount)
+watch(tableGroup, () => {
+  cancelAddAccount()
+  editingRemark.value = null
+  editingMembership.value = null
+})
 
 function newAccountAlias(platform, groupId) {
   const base = defaultAccountRemark(platform, groupId).replace(/[\\\/<>:"|?*\x00-\x1f]|\.+$/g, '_')
@@ -1003,8 +1046,14 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .add-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .add-account-row .add-account-platform { width: min(240px, 100%); }
 .account-remark { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
-.account-remark-field { display: flex; align-items: center; gap: 6px; }
-.account-remark-field .account-remark { min-width: 0; }
+.account-edit-cell { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.account-edit-cell .account-remark { min-width: 0; }
+.account-field-value { overflow-wrap: anywhere; }
+.account-field-edit { display: inline-grid; flex: 0 0 26px; place-items: center; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--el-color-primary-dark-2); cursor: pointer; opacity: 0; pointer-events: none; }
+.group-accounts-table :deep(.el-table__cell:hover) .account-field-edit, .account-edit-cell:focus-within .account-field-edit { opacity: 1; pointer-events: auto; }
+.account-field-edit:hover, .account-field-edit:focus-visible { background: var(--el-color-primary-light-9); }
+.account-field-edit:disabled { cursor: wait; }
+@media (hover: none) { .account-field-edit { opacity: 1; pointer-events: auto; } }
 .account-works-link { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; height: 30px; color: var(--el-color-primary-dark-2); border-radius: 4px; }
 .account-works-link:hover, .account-works-link:focus-visible { background: var(--el-color-primary-light-9); }
 .account-remark:focus { outline: 1px solid #409eff; outline-offset: -1px; }
