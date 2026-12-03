@@ -323,7 +323,7 @@ class WebWorkspaceTests(unittest.TestCase):
                 with patch("sau_commands.arguments.BASE_DIR", base):
                     self.assertEqual(resolve_account_file("douyin", "test"), destination / "douyin_test.json")
 
-    def test_account_checks_are_due_every_thirty_minutes_and_after_login(self):
+    def test_account_checks_are_due_every_three_hours_and_after_login(self):
         from sau_accounts import record_check, record_login
         from sau_web import next_account_check
 
@@ -335,11 +335,11 @@ class WebWorkspaceTests(unittest.TestCase):
             with patch("sau_web.BASE_DIR", base), patch("sau_accounts.time", return_value=10_000):
                 record_check(base, "douyin", "existing", "valid")
                 record_login(base, "douyin", "new", 0)
-                with patch("sau_web.time", return_value=11_799):
+                with patch("sau_web.time", return_value=20_799):
                     self.assertEqual(next_account_check(), ("douyin", "new"))
                     record_check(base, "douyin", "new", "valid")
                     self.assertIsNone(next_account_check())
-                with patch("sau_web.time", return_value=11_800):
+                with patch("sau_web.time", return_value=20_800):
                     self.assertEqual(next_account_check(), ("douyin", "existing"))
 
     def test_check_classifies_expired_and_execution_failures_separately(self):

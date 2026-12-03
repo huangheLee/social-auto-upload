@@ -52,7 +52,9 @@
                 <el-option v-for="item in loginPlatforms" :key="item.key" :label="item.label" :value="item.key" />
               </el-select>
               <el-button v-else type="primary" plain :disabled="loading || running || submitting || maintenance.checking || !loginPlatforms.length"
-                @click="addAccount">添加账号</el-button>
+                aria-label="添加账号" title="添加账号" @click="addAccount">
+                <el-icon><Plus /></el-icon>
+              </el-button>
               <small v-if="inlineLoginStatus" class="hint" role="status">{{ inlineLoginStatus }}</small>
             </div>
             <div v-else class="account-order-cell">
@@ -125,7 +127,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <p class="hint account-check-note">{{ maintenance.checking ? '正在自动检查账号' : '每 30 分钟自动检查登录状态' }}</p>
+      <p class="hint account-check-note">{{ maintenance.checking ? '正在自动检查账号' : '每 3 小时自动检查登录状态' }}</p>
       <el-dialog v-model="sessionUploadOpen" :title="sessionUpload.replace ? '替换账号会话' : '上传本地会话'"
         width="min(510px, 94vw)" :close-on-click-modal="!uploadingSession" append-to-body>
         <el-form label-position="top" @submit.prevent="uploadSession">
@@ -298,7 +300,7 @@ import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { updateGlobalGroups, usePageGroupIds } from '../stores/globalGroup'
-import { EditPen, Link } from '@element-plus/icons-vue'
+import { EditPen, Link, Plus } from '@element-plus/icons-vue'
 import { useListOrder } from '../utils/listOrder'
 import { platformWorks, platformWorksMenu } from '../utils/platformLinks'
 

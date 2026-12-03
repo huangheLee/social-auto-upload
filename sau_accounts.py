@@ -5,7 +5,7 @@ import sqlite3
 from time import time
 
 
-CHECK_INTERVAL = 30 * 60
+CHECK_INTERVAL = 3 * 60 * 60
 
 
 @contextmanager
