@@ -8,30 +8,34 @@ import About from '../views/About.vue'
 
 const routes = [
   { path: '/', redirect: '/accounts' },
-  { path: '/accounts', name: 'Accounts', component: Workspace, props: { mode: 'accounts' } },
-  { path: '/publish-video', name: 'PublishVideo', component: VideoPublish },
-  { path: '/publish-note', name: 'PublishNote', component: () => import('../views/NotePublish.vue') },
-  { path: '/collections', name: 'Collections', component: () => import('../views/CollectionManagement.vue') },
-  { path: '/api-sync', name: 'ApiSync', component: () => import('../views/ApiSync.vue') },
+  { path: '/accounts', name: 'Accounts', component: Workspace, props: { mode: 'accounts' }, meta: { title: '账号管理' } },
+  { path: '/publish-video', name: 'PublishVideo', component: VideoPublish, meta: { title: '发布视频' } },
+  { path: '/publish-note', name: 'PublishNote', component: () => import('../views/NotePublish.vue'), meta: { title: '发布图文' } },
+  { path: '/collections', name: 'Collections', component: () => import('../views/CollectionManagement.vue'), meta: { title: '合集管理' } },
+  { path: '/api-sync', name: 'ApiSync', component: () => import('../views/ApiSync.vue'), meta: { title: '接口同步' } },
   {
     path: '/account-management',
     name: 'AccountManagement',
-    component: AccountManagement
+    component: AccountManagement,
+    meta: { title: '账号管理' }
   },
   {
     path: '/material-management',
     name: 'MaterialManagement',
-    component: MaterialManagement
+    component: MaterialManagement,
+    meta: { title: '素材管理' }
   },
   {
     path: '/publish-center',
     name: 'PublishCenter',
-    component: PublishCenter
+    component: PublishCenter,
+    meta: { title: '发布中心' }
   },
   {
     path: '/about',
     name: 'About',
-    component: About
+    component: About,
+    meta: { title: '自媒体发布平台' }
   }
 ]
 

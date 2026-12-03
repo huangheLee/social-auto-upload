@@ -1,9 +1,5 @@
 <template>
   <div class="workspace">
-    <header>
-      <h1>{{ heading }}</h1>
-    </header>
-
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <section v-if="mode === 'accounts'" class="panel groups-panel">
       <div class="section-heading group-heading">
@@ -258,9 +254,7 @@ import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
 
 const { mode } = defineProps({ mode: { type: String, required: true } })
-const headings = { accounts: '账号维护', note: '发布图文' }
 const actionsByMode = { accounts: ['login', 'check'], note: ['upload-note', 'upload-article'] }
-const heading = headings[mode]
 const actionKeys = actionsByMode[mode]
 const maintenance = ref({ groups: [], accounts: [], checking: false })
 const groups = computed(() => [{ id: 0, name: '未分组' }, ...maintenance.value.groups])
@@ -944,9 +938,8 @@ onUnmounted(() => clearInterval(timer))
 .terminal-login summary { cursor: pointer; color: #245c9f; }
 .terminal-login pre { padding: 10px 12px; overflow-x: auto; background: #f3f6fa; border-radius: 6px; }
 header { margin-bottom: 24px; }
-h1 { font-size: 28px; margin: 0 0 8px; }
 h2 { font-size: 18px; margin: 0 0 18px; }
-header p, .hint { color: #5d697a; }
+.hint { color: #5d697a; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px; align-items: start; }
 .account-history { grid-template-columns: minmax(0, 1fr); }
 .panel { background: #fff; border: 1px solid #e3e8ef; border-radius: 12px; padding: 22px; min-width: 0; }

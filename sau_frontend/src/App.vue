@@ -44,6 +44,7 @@
           <div class="header-content">
             <div class="header-left">
               <el-icon class="toggle-sidebar" @click="toggleSidebar"><Fold /></el-icon>
+              <h1 v-if="route.meta.title" class="page-title">{{ route.meta.title }}</h1>
             </div>
             <div class="header-right">
               <form v-if="hasSession" action="/sign-out" method="post">
@@ -174,7 +175,23 @@ const toggleSidebar = () => {
     padding: 0 16px;
     
     .header-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+
+      .page-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 650;
+        color: $text-primary;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
       .toggle-sidebar {
+        flex: none;
         font-size: 20px;
         cursor: pointer;
         color: $text-regular;
@@ -186,6 +203,7 @@ const toggleSidebar = () => {
     }
     
     .header-right {
+      flex: none;
       .user-dropdown {
         display: flex;
         align-items: center;

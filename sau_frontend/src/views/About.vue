@@ -2,7 +2,6 @@
   <div class="about">
     <el-card class="about-card">
       <div class="about-header">
-        <h1>自媒体发布平台</h1>
         <p class="version">social-auto-upload</p>
       </div>
 
@@ -66,12 +65,6 @@
   .about-card {
     .about-header {
       text-align: center;
-
-      h1 {
-        color: $text-primary;
-        margin: 0 0 8px 0;
-        font-size: 24px;
-      }
 
       .version {
         color: $text-secondary;

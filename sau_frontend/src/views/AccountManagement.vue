@@ -1,9 +1,5 @@
 <template>
   <div class="account-management">
-    <div class="page-header">
-      <h1>账号管理</h1>
-    </div>
-    
     <div class="account-tabs">
       <el-tabs v-model="activeTab" class="account-tabs-nav">
         <el-tab-pane label="全部" name="all">
@@ -934,16 +930,6 @@ onBeforeUnmount(() => {
 }
 
 .account-management {
-  .page-header {
-    margin-bottom: 20px;
-    
-    h1 {
-      font-size: 24px;
-      color: $text-primary;
-      margin: 0;
-    }
-  }
-  
   .account-tabs {
     background-color: #fff;
     border-radius: 4px;

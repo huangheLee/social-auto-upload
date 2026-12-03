@@ -1,6 +1,5 @@
 <template>
   <main class="api-sync">
-    <h1>接口同步</h1>
     <el-tabs v-model="active" aria-label="发布接口">
       <el-tab-pane v-for="(label, key) in tabLabels" :key="key" :label="label" :name="key" lazy>
         <template v-if="active === key">
@@ -179,7 +178,6 @@ async function copy(code) {
 
 <style scoped>
 .api-sync { max-width: 960px; margin: 0 auto; color: #202939; }
-h1 { font-size: 28px; margin: 0 0 14px; }
 h2 { font-size: 20px; margin: 0 0 14px; }
 h3 { font-size: 15px; margin: 20px 0 10px; }
 p, dd { font-size: 14px; line-height: 1.65; }

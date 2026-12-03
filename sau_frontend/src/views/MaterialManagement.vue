@@ -1,9 +1,5 @@
 <template>
   <div class="material-management">
-    <div class="page-header">
-      <h1>素材管理</h1>
-    </div>
-    
     <div class="material-list-container">
       <div class="material-search">
         <el-input
@@ -405,18 +401,6 @@ onMounted(() => {
 }
 
 .material-management {
-  
-  .page-header {
-    margin-bottom: 20px;
-    
-    h1 {
-      font-size: 24px;
-      font-weight: 500;
-      color: $text-primary;
-      margin: 0;
-    }
-  }
-  
   .material-list-container {
     background-color: #fff;
     border-radius: 4px;

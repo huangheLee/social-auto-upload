@@ -1,6 +1,5 @@
 <template>
   <main class="collection-workspace">
-    <h1>合集管理</h1>
     <el-tabs v-model="kind" aria-label="合集类型">
       <el-tab-pane label="视频" name="video" />
       <el-tab-pane label="图文" name="note" />
@@ -364,7 +363,6 @@ onMounted(async () => {
 
 <style scoped>
 .collection-workspace { max-width: 1540px; margin: 0 auto; color: #182433; }
-h1 { margin: 0 0 12px; font-size: clamp(28px, 3vw, 42px); }
 .collection-panel { padding: 16px; border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
 .add-collection-row .el-input { width: min(240px, 100%); }
 .collection-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }

@@ -1,9 +1,5 @@
 <template>
   <main class="video-workspace" :class="{ 'portrait-preview': previewOrientation === 'portrait' }">
-    <header class="page-heading">
-      <h1>发布视频</h1>
-    </header>
-
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <form v-loading="loading" @submit.prevent="submit">
       <div class="publish-layout">
@@ -604,8 +600,6 @@ onUnmounted(() => {
 .video-workspace { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
 .video-workspace { --preview-ratio: 16 / 9; --preview-width: 320px; }
 .portrait-preview { --preview-ratio: 9 / 16; --preview-width: 180px; }
-.page-heading { margin: 2px 0 24px; }
-h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 720; letter-spacing: -.045em; margin: 0 0 6px; }
 .account-link { color: var(--accent); text-decoration: none; cursor: pointer; font-size: 13px; }
 .account-link { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 .surface { background: white; border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.5vw, 28px); box-shadow: 0 4px 16px #15294208; }

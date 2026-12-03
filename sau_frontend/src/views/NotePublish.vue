@@ -24,7 +24,6 @@
 
       <aside class="publish-sidebar" aria-label="发布设置">
         <header class="heading">
-          <h1>发布图文</h1>
           <router-link to="/accounts">管理账号分组</router-link>
         </header>
 
@@ -442,13 +441,11 @@ onUnmounted(() => {
 <style scoped>
 .note-workspace { max-width: 1580px; margin: 0 auto; color: #232a35; }
 .heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-h1, h2 { margin: 0; }
-h1 { font-size: 19px; }
-h2 { font-size: 15px; }
+h2 { margin: 0; font-size: 15px; }
 a, .cover-actions label { color: #236555; text-decoration: none; }
 .compose { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 22px; align-items: start; }
 .publish-sidebar { display: grid; gap: 12px; min-width: 0; }
-.publish-sidebar > .heading { padding: 2px 0; }
+.publish-sidebar > .heading { justify-content: flex-end; padding: 2px 0; }
 .publish-sidebar > .heading a { font-size: 13px; }
 .surface { background: #fff; border: 1px solid #e2e8e6; border-radius: 9px; padding: 15px; min-width: 0; }
 .scope { display: grid; gap: 12px; }
