@@ -20,10 +20,10 @@
             <el-input v-else-if="nameDraft?.id === row.id" ref="nameInput" v-model="nameDraft.name"
               aria-label="修改本地合集名称" maxlength="80" :disabled="saving"
               @keydown.enter="saveName(row, $event)" @keydown.esc="cancelNameEdit" />
-            <div v-else class="collection-name" :class="{ 'order-target': collectionOrder.isTarget(row.id) }"
-              @dragover="collectionOrder.over($event, row.id)" @drop="collectionOrder.drop($event, row.id)">
+            <div v-else class="collection-name">
               <OrderHandle v-if="visibleCollections.length > 1" :label="`拖动排序合集 ${row.name}`"
-                @dragstart="collectionOrder.start($event, row.id)" @dragend="collectionOrder.end"
+                :data-order-key="row.id"
+              @dragstart="collectionOrder.start($event, row.id, 'row')" @dragend="collectionOrder.end"
                 @keydown="collectionOrder.keyboard($event, row.id)" />
               <span>{{ row.name }}</span>
               <button type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${row.name}`"
@@ -35,12 +35,12 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-for="platform in columns" :key="platform" :min-width="210">
+        <el-table-column v-for="platform in columns" :key="platform" :class-name="`order-column-${platform}`" :min-width="210">
           <template #header>
-            <div class="collection-name" :class="{ 'order-target': platformOrder.isTarget(platform) }"
-              @dragover="platformOrder.over($event, platform)" @drop="platformOrder.drop($event, platform, true)">
+            <div class="collection-name">
               <OrderHandle v-if="columns.length > 1" :label="`拖动排序平台 ${platformLabel(platform)}`"
-                @dragstart="platformOrder.start($event, platform)" @dragend="platformOrder.end"
+                :data-order-key="platform"
+              @dragstart="platformOrder.start($event, platform, 'column')" @dragend="platformOrder.end"
                 @keydown="platformOrder.keyboard($event, platform, true)" />
               <span>{{ platformLabel(platform) }}</span>
               <button type="button" class="collection-icon collection-edit" :aria-label="`修改${platformLabel(platform)}合集选项`"
@@ -414,7 +414,6 @@ onMounted(async () => {
 .add-collection-row .el-input { width: min(240px, 100%); }
 .collection-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
 .collection-name span { overflow-wrap: anywhere; }
-.collection-name.order-target { background: var(--el-color-primary-light-8); border-radius: 4px; }
 .collection-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #337ecc; font: inherit; cursor: pointer; }
 .collection-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .collection-icon:disabled { cursor: not-allowed; opacity: .45; }

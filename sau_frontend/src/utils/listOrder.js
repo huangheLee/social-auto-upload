@@ -1,4 +1,4 @@
-import { computed, ref, toValue } from 'vue'
+import { computed, onBeforeUnmount, ref, toValue } from 'vue'
 
 const storageKey = 'sau.listOrder'
 const preferences = ref(readPreferences())
@@ -12,8 +12,7 @@ function readPreferences() {
 }
 
 export function useListOrder(scope, source, identify = value => value) {
-  const dragging = ref(null)
-  const target = ref(null)
+  let cleanup
   const items = computed(() => {
     const saved = preferences.value[toValue(scope)]
     if (!Array.isArray(saved)) return source.value
@@ -35,32 +34,102 @@ export function useListOrder(scope, source, identify = value => value) {
     }
   }
 
-  function start(event, id) {
-    dragging.value = id
+  function end() {
+    cleanup?.()
+    cleanup = undefined
+  }
+
+  function start(event, id, mode) {
+    end()
+    const handle = event.currentTarget
+    const isGroup = mode === 'group'
+    const isColumn = mode === 'column'
+    const horizontal = isGroup || isColumn
+    const root = handle.closest(isGroup ? '.group-list' : '.el-table')
+    const sourceElement = handle.closest(isGroup ? '.group-item' : isColumn ? 'th' : 'tr')
+    const columnClass = element => [...element.classList].find(name => name.startsWith('order-column-'))
+    const columnCells = name => [...root.getElementsByClassName(name)]
+      .filter(cell => !cell.closest('.order-preview'))
+    const elementsFor = element => {
+      if (isGroup) return [element]
+      if (isColumn) return columnCells(columnClass(element))
+      return [...element.cells]
+    }
+    const sourceElements = elementsFor(sourceElement)
+    const preview = createDragPreview(sourceElements, mode)
+    const bounds = sourceElements[0].getBoundingClientRect()
+    for (const element of preview.querySelectorAll('[id]')) element.removeAttribute('id')
+    root.append(preview)
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', String(id))
+    event.dataTransfer.setDragImage(preview, event.clientX - bounds.left, event.clientY - bounds.top)
+
+    let marked = []
+    function clearTarget() {
+      for (const element of marked) element.removeAttribute('data-order-insert')
+      marked = []
+    }
+
+    function destination(event) {
+      let element = event.target.closest(isGroup ? '.group-item' : isColumn ? 'td, th' : 'tr')
+      if (isColumn && element) {
+        const name = columnClass(element)
+        element = name && columnCells(name).find(cell => cell.tagName === 'TH')
+      }
+      const key = element?.querySelector('[data-order-key]')?.dataset.orderKey
+      if (key === undefined || key === String(id)) return
+      const item = items.value.find(item => String(identify(item)) === key)
+      if (item === undefined) return
+      const bounds = element.getBoundingClientRect()
+      const after = horizontal
+        ? event.clientX > bounds.left + bounds.width / 2
+        : event.clientY > bounds.top + bounds.height / 2
+      return { element, id: identify(item), after }
+    }
+
+    function over(event) {
+      clearTarget()
+      const target = destination(event)
+      if (!target) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+      const edge = horizontal ? (target.after ? 'right' : 'left') : (target.after ? 'bottom' : 'top')
+      marked = elementsFor(target.element)
+      for (const element of marked) element.dataset.orderInsert = edge
+    }
+
+    function leave(event) {
+      if (!root.contains(event.relatedTarget)) clearTarget()
+    }
+
+    function drop(event) {
+      const target = destination(event)
+      if (target) {
+        event.preventDefault()
+        move(id, target.id, target.after)
+      }
+      end()
+    }
+
+    root.addEventListener('dragover', over)
+    root.addEventListener('dragleave', leave)
+    root.addEventListener('drop', drop)
+    cleanup = () => {
+      root.removeEventListener('dragover', over)
+      root.removeEventListener('dragleave', leave)
+      root.removeEventListener('drop', drop)
+      clearTarget()
+      preview.remove()
+      for (const element of sourceElements) element.removeAttribute('data-order-source')
+    }
+    // Let the browser capture the preview before styling the original cells.
+    requestAnimationFrame(() => {
+      if (!preview.isConnected) return
+      for (const element of sourceElements) element.dataset.orderSource = ''
+    })
   }
 
-  function over(event, id) {
-    if (dragging.value === null || dragging.value === id) return
-    event.preventDefault()
-    event.dataTransfer.dropEffect = 'move'
-    target.value = id
-  }
-
-  function end() {
-    dragging.value = null
-    target.value = null
-  }
-
-  function drop(event, id, horizontal = false) {
-    if (dragging.value === null) return
-    event.preventDefault()
-    const bounds = event.currentTarget.getBoundingClientRect()
-    const after = horizontal ? event.clientX > bounds.left + bounds.width / 2 : event.clientY > bounds.top + bounds.height / 2
-    move(dragging.value, id, after)
-    end()
-  }
+  onBeforeUnmount(end)
 
   function keyboard(event, id, horizontal = false, visible = items.value) {
     const previous = horizontal ? 'ArrowLeft' : 'ArrowUp'
@@ -73,5 +142,31 @@ export function useListOrder(scope, source, identify = value => value) {
     if (destination !== undefined) move(id, identify(destination), forward)
   }
 
-  return { items, isTarget: id => target.value === id, start, over, drop, end, keyboard }
+  return { items, start, end, keyboard }
+}
+
+function createDragPreview(elements, mode) {
+  const preview = document.createElement('div')
+  preview.className = 'order-preview'
+  preview.setAttribute('aria-hidden', 'true')
+  preview.inert = true
+  if (mode === 'group') {
+    preview.append(elements[0].cloneNode(true))
+    return preview
+  }
+
+  const table = document.createElement('table')
+  const body = table.createTBody()
+  const row = body.insertRow()
+  for (const [index, element] of elements.entries()) {
+    const cell = element.cloneNode(true)
+    const { width, height } = element.getBoundingClientRect()
+    cell.style.width = `${width}px`
+    cell.style.height = `${height}px`
+    cell.style.backgroundColor = 'var(--el-bg-color)'
+    const destination = mode === 'column' && index > 0 ? body.insertRow() : row
+    destination.append(cell)
+  }
+  preview.append(table)
+  return preview
 }

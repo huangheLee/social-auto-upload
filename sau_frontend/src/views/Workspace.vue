@@ -16,11 +16,10 @@
       </details>
       <div class="group-strip" role="group" aria-label="账号分组">
         <div class="group-list">
-          <div v-for="group in orderedGroups" :key="group.id" class="group-item"
-            :class="{ 'order-target': groupOrder.isTarget(group.id) }"
-            @dragover="groupOrder.over($event, group.id)" @drop="groupOrder.drop($event, group.id, true)">
+          <div v-for="group in orderedGroups" :key="group.id" class="group-item">
             <OrderHandle v-if="orderedGroups.length > 1" :label="`拖动排序分组 ${group.name}`"
-              @dragstart="groupOrder.start($event, group.id)" @dragend="groupOrder.end"
+              :data-order-key="group.id"
+              @dragstart="groupOrder.start($event, group.id, 'group')" @dragend="groupOrder.end"
               @keydown="groupOrder.keyboard($event, group.id, true)" />
             <button type="button" class="group-choice" :aria-pressed="accountPageGroupIds.includes(group.id)"
               @click="tableGroup = group.id">{{ group.name }}</button>
@@ -56,11 +55,10 @@
                 @click="addAccount">添加账号</el-button>
               <small v-if="inlineLoginStatus" class="hint" role="status">{{ inlineLoginStatus }}</small>
             </div>
-            <div v-else class="account-order-cell" :class="{ 'order-target': accountOrder.isTarget(accountRowKey(row)) }"
-              @dragover="!row.loginState && accountOrder.over($event, accountRowKey(row))"
-              @drop="!row.loginState && accountOrder.drop($event, accountRowKey(row))">
+            <div v-else class="account-order-cell">
               <OrderHandle v-if="!row.loginState && sortableAccounts.length > 1" :label="`拖动排序账号 ${accountRemark(row)}`"
-                @dragstart="accountOrder.start($event, accountRowKey(row))" @dragend="accountOrder.end"
+                :data-order-key="accountRowKey(row)"
+              @dragstart="accountOrder.start($event, accountRowKey(row), 'row')" @dragend="accountOrder.end"
                 @keydown="accountOrder.keyboard($event, accountRowKey(row), false, sortableAccounts)" />
               <span>{{ platformLabel(row.platform) }}</span>
             </div>
@@ -997,7 +995,6 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .group-filters { flex: none; flex-wrap: nowrap; margin-inline-start: auto; }
 .group-item { position: relative; display: flex; align-items: center; max-width: 100%; }
 .account-order-cell { display: flex; align-items: center; gap: 6px; min-height: 30px; }
-.order-target { background: var(--el-color-primary-light-8); border-radius: 4px; }
 .group-choice { min-height: 40px; max-width: 100%; padding: 6px 10px 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; color: var(--el-text-color-regular); font: inherit; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
 .group-choice:hover { color: var(--el-color-primary-dark-2); background: var(--el-color-primary-light-9); }
 .group-choice[aria-pressed="true"] { color: var(--el-color-primary-dark-2); border-bottom-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
