@@ -3,7 +3,7 @@
     <header class="page-heading">
       <div>
         <h1>发布视频</h1>
-        <p>选择账号分组，同一份视频可依次发布到多个平台。</p>
+        <p>选择账号分组后，可一次提交多条视频，按顺序发布。</p>
       </div>
       <router-link class="account-link" to="/accounts">管理账号分组 <el-icon><ArrowRight /></el-icon></router-link>
     </header>
@@ -40,70 +40,56 @@
         </div>
       </section>
 
-      <div class="compose-grid">
-        <section class="surface details-panel" aria-labelledby="description-heading">
-          <div class="section-heading">
-            <h2 id="description-heading">作品信息</h2>
-          </div>
-          <label class="field" for="video-title">
-            <span>标题 <b>*</b></span>
-            <el-input id="video-title" v-model="title" placeholder="填写作品标题" />
-          </label>
-          <label class="field" for="video-description">
-            <span>简介 <b v-if="platforms.includes('bilibili')">*</b></span>
-            <el-input id="video-description" v-model="description" type="textarea" :rows="5" resize="vertical" placeholder="介绍视频内容" />
-          </label>
-          <div class="secondary-fields">
-            <label class="field" for="video-declaration">
-              <span>创作声明</span>
-              <el-input id="video-declaration" v-model="declaration" :disabled="!supports('declaration')" placeholder="按平台原文填写，留空则跳过" />
-            </label>
-            <label class="field" for="video-collection">
-              <span>合集</span>
-              <el-input id="video-collection" v-model="collection" :disabled="!supports('collection')" placeholder="输入已有合集名称" />
-            </label>
-          </div>
-        </section>
-
-        <section class="surface media-panel" aria-labelledby="media-heading">
-          <div class="section-heading"><h2 id="media-heading">上传素材</h2></div>
-          <div class="media-fields">
-            <div class="media-field">
-              <label for="video-file">视频 <b>*</b></label>
-              <input id="video-file" class="file-input" type="file" accept="video/*,.mov,.mkv" @change="selectMedia('video', $event.target.files[0])" />
-              <div v-if="videoUrl" class="preview video-preview">
-                <video v-if="!videoPreviewError" :key="videoUrl" :src="videoUrl" controls preload="metadata" @loadedmetadata="readVideoDuration" @error="videoPreviewError = true" />
-                <span v-else class="preview-message">浏览器无法预览此视频，文件仍可提交。</span>
-              </div>
-              <label v-else for="video-file" class="drop-zone video-zone" @dragover.prevent @drop.prevent="selectMedia('video', $event.dataTransfer.files[0])">
-                <el-icon><UploadFilled /></el-icon>
-                <strong>选择视频或拖到这里</strong>
-                <span>MP4、MOV 等视频文件</span>
-              </label>
-              <div v-if="video" class="file-meta">
-                <span :title="video.name">{{ video.name }} <small>{{ fileSize(video) }}</small></span>
-                <label for="video-file" class="replace">更换</label>
-              </div>
+      <section class="surface video-rows" aria-labelledby="description-heading">
+        <div class="section-heading">
+          <h2 id="description-heading">视频列表</h2>
+          <el-button type="primary" plain :disabled="submitting || rows.length >= 12" @click="addRow">添加视频</el-button>
+        </div>
+        <fieldset v-for="(row, index) in rows" :key="row.id" class="video-row" :disabled="submitting">
+          <legend>视频 {{ index + 1 }}</legend>
+          <div class="row-fields">
+            <div class="field" @dragover.prevent @drop.prevent="dropRowVideo(row, $event)">
+              <label :for="`video-file-${row.id}`">视频 <b>*</b></label>
+              <el-radio-group v-model="row.source" :aria-label="`视频 ${index + 1} 来源`">
+                <el-radio-button value="upload">上传</el-radio-button>
+                <el-radio-button value="url">链接</el-radio-button>
+              </el-radio-group>
+              <input v-if="row.source === 'upload'" :id="`video-file-${row.id}`" type="file" accept="video/*,.mov,.mkv"
+                @change="selectRowVideo(row, $event.target.files[0])" />
+              <el-input v-else :id="`video-file-${row.id}`" v-model="row.url" placeholder="粘贴视频文件直链" />
+              <span v-if="row.source === 'upload' && row.file">{{ row.file.name }}</span>
+              <video v-if="row.source === 'upload' && row.preview" class="row-preview" :src="row.preview" controls
+                preload="metadata" @loadedmetadata="readRowDuration(row, $event)" @error="row.previewError = true"
+                v-show="!row.previewError" />
             </div>
-
-            <div class="media-field">
-              <label for="video-cover">封面 <b v-if="platforms.includes('dayu')">*</b></label>
-              <input id="video-cover" class="file-input" type="file" accept="image/*" @change="selectMedia('cover', $event.target.files[0])" />
-              <div v-if="coverUrl" class="preview cover-preview"><img :src="coverUrl" alt="封面预览" /></div>
-              <label v-else for="video-cover" class="drop-zone cover-zone" @dragover.prevent @drop.prevent="selectMedia('cover', $event.dataTransfer.files[0])">
-                <el-icon><Picture /></el-icon>
-                <strong>选择封面</strong>
-                <span>适用于支持自定义封面的平台</span>
-              </label>
-              <div v-if="cover" class="file-meta">
-                <span :title="cover.name">{{ cover.name }}</span>
-                <label for="video-cover" class="replace">更换</label>
-                <button type="button" class="replace" @click="clearCover">移除</button>
-              </div>
-            </div>
+            <label class="field" :for="`video-title-${row.id}`">
+              <span>标题 <b>*</b></span>
+              <el-input :id="`video-title-${row.id}`" v-model="row.title" placeholder="填写作品标题" />
+            </label>
+            <label class="field" :for="`video-description-${row.id}`">
+              <span>介绍 <b v-if="platforms.includes('bilibili')">*</b></span>
+              <el-input :id="`video-description-${row.id}`" v-model="row.description" type="textarea" :rows="3" />
+            </label>
+            <label class="field" :for="`video-cover-${row.id}`">
+              <span>封面 <b v-if="platforms.includes('dayu')">*</b></span>
+              <input :id="`video-cover-${row.id}`" type="file" accept="image/*" @change="selectRowCover(row, $event.target.files[0])" />
+              <img v-if="row.coverPreview" :src="row.coverPreview" alt="封面预览" class="row-preview" />
+              <el-button v-if="row.cover" text @click.prevent="clearRowCover(row)">移除封面</el-button>
+            </label>
+            <el-button v-if="rows.length > 1" text type="danger" @click="removeRow(index)">移除</el-button>
           </div>
-        </section>
-      </div>
+        </fieldset>
+        <div class="secondary-fields">
+          <label class="field" for="video-declaration">
+            <span>创作声明（所有视频）</span>
+            <el-input id="video-declaration" v-model="declaration" :disabled="!supports('declaration')" placeholder="按平台原文填写，留空则跳过" />
+          </label>
+          <label class="field" for="video-collection">
+            <span>合集（所有视频）</span>
+            <el-input id="video-collection" v-model="collection" :disabled="!supports('collection')" placeholder="输入已有合集名称" />
+          </label>
+        </div>
+      </section>
 
       <details v-if="platformSettings.length" class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
         <summary>其他发布设置 <span v-if="hasRequiredSettings">有平台必填项</span></summary>
@@ -182,7 +168,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
-import { ArrowRight, Picture, UploadFilled } from '@element-plus/icons-vue'
+import { ArrowRight } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -191,16 +177,14 @@ const accounts = ref([])
 const groups = ref([])
 const platforms = ref([])
 const groupIds = ref([])
-const title = ref('')
-const description = ref('')
 const declaration = ref('')
 const collection = ref('')
-const video = ref(null)
-const cover = ref(null)
-const videoUrl = ref('')
-const coverUrl = ref('')
-const videoPreviewError = ref(false)
-const duration = ref(null)
+let nextRowId = 0
+function newRow() {
+  return { id: nextRowId++, source: 'upload', url: '', title: '', description: '', file: null, cover: null,
+    preview: '', coverPreview: '', previewError: false, duration: null }
+}
+const rows = ref([newRow()])
 const settings = reactive({})
 const extraFiles = reactive({})
 const jobs = ref([])
@@ -262,7 +246,6 @@ const busy = computed(() => checking.value || jobs.value.some(job => ['running',
 
 function platformLabel(key) { return options.value.find(item => item.key === key)?.label || key }
 function supports(key) { return options.value.some(item => platforms.value.includes(item.key) && item.video.fields.some(field => field.key === key)) }
-function fileSize(file) { return (file.size / 1024 ** 2).toFixed(1) + ' MiB' }
 
 watch(platforms, keys => {
   for (const key of keys) {
@@ -274,22 +257,50 @@ watch(platforms, keys => {
   }
 }, { flush: 'sync' })
 
-function selectMedia(kind, file) {
-  if (!file) return
-  const selected = kind === 'video' ? video : cover
-  const url = kind === 'video' ? videoUrl : coverUrl
-  if (url.value) URL.revokeObjectURL(url.value)
-  if (kind === 'video') {
-    videoPreviewError.value = false
-    duration.value = null
-  }
-  selected.value = file
-  url.value = URL.createObjectURL(file)
+function addRow() {
+  rows.value.push(newRow())
 }
 
-function readVideoDuration(event) {
+function releaseRow(row) {
+  if (row.preview) URL.revokeObjectURL(row.preview)
+  if (row.coverPreview) URL.revokeObjectURL(row.coverPreview)
+}
+
+function removeRow(index) {
+  const [row] = rows.value.splice(index, 1)
+  releaseRow(row)
+}
+
+function selectRowVideo(row, file) {
+  if (row.preview) URL.revokeObjectURL(row.preview)
+  row.file = file || null
+  row.preview = file ? URL.createObjectURL(file) : ''
+  row.previewError = false
+  row.duration = null
+}
+
+function dropRowVideo(row, event) {
+  const file = event.dataTransfer.files[0]
+  if (file) {
+    row.source = 'upload'
+    selectRowVideo(row, file)
+  }
+}
+
+function clearRowCover(row) {
+  selectRowCover(row)
+  document.getElementById(`video-cover-${row.id}`).value = ''
+}
+
+function selectRowCover(row, file) {
+  if (row.coverPreview) URL.revokeObjectURL(row.coverPreview)
+  row.cover = file || null
+  row.coverPreview = file ? URL.createObjectURL(file) : ''
+}
+
+function readRowDuration(row, event) {
   const seconds = event.target.duration
-  duration.value = Number.isFinite(seconds) && seconds > 0 ? seconds : null
+  row.duration = Number.isFinite(seconds) && seconds > 0 ? seconds : null
 }
 
 function formatDuration(seconds) {
@@ -299,13 +310,6 @@ function formatDuration(seconds) {
   const minutes = Math.floor(total / 60) % 60
   const remainder = String(total % 60).padStart(2, '0')
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${remainder}` : `${minutes}:${remainder}`
-}
-
-function clearCover() {
-  if (coverUrl.value) URL.revokeObjectURL(coverUrl.value)
-  cover.value = null
-  coverUrl.value = ''
-  document.getElementById('video-cover').value = ''
 }
 
 function setPlatformFile(platform, key, file) {
@@ -376,17 +380,20 @@ async function submit() {
     error.value = '请选择发布平台，以及每个平台都有账号的分组'
     return
   }
-  if (!video.value || !title.value.trim()) {
-    error.value = '请上传视频并填写标题'
-    return
-  }
-  if (platforms.value.includes('bilibili') && !description.value.trim()) {
-    error.value = '哔哩哔哩需要填写简介'
-    return
-  }
-  if (platforms.value.includes('dayu') && !cover.value) {
-    error.value = '大鱼号需要上传封面'
-    return
+  for (const [index, row] of rows.value.entries()) {
+    const prefix = `第 ${index + 1} 行：`
+    if (!row.title.trim() || !(row.source === 'url' ? row.url.trim() : row.file)) {
+      error.value = prefix + '请选择视频并填写标题'
+      return
+    }
+    if (platforms.value.includes('bilibili') && !row.description.trim()) {
+      error.value = prefix + '哔哩哔哩需要填写介绍'
+      return
+    }
+    if (platforms.value.includes('dayu') && !row.cover) {
+      error.value = prefix + '大鱼号需要上传封面'
+      return
+    }
   }
   const advanced = {}
   for (const item of platformSettings.value) {
@@ -405,34 +412,41 @@ async function submit() {
   data.append('config', JSON.stringify({
     platforms: platforms.value,
     groups: groupIds.value,
-    duration: duration.value,
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
-    shared: { title: title.value.trim(), desc: description.value, declaration: declaration.value.trim(), collection: collection.value.trim() },
+    shared: { declaration: declaration.value.trim(), collection: collection.value.trim() },
+    rows: rows.value.map(row => ({
+      title: row.title.trim(), desc: row.description,
+      video_url: row.source === 'url' ? row.url.trim() : '',
+      duration: row.source === 'upload' ? row.duration : null,
+    })),
     advanced,
   }))
-  data.append('video', video.value)
-  if (cover.value) data.append('cover', cover.value)
+  rows.value.forEach((row, index) => {
+    if (row.source === 'upload') data.append(`video.${index}`, row.file)
+    if (row.cover) data.append(`cover.${index}`, row.cover)
+  })
   for (const [key, file] of Object.entries(extraFiles)) {
     if (file && platforms.value.includes(key.split('.')[1])) data.append(key, file)
   }
   submitting.value = true
   try {
     await ElMessageBox.confirm(
-      `将把「${title.value.trim()}」提交到 ${targets.value.length} 个账号。请确认发布范围。`,
+      `将把 ${rows.value.length} 条视频分别提交到 ${targets.value.length} 个账号，共 ${rows.value.length * targets.value.length} 项发布。`,
       '确认批量发布', { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' },
     )
     data.append('confirmed', '1')
     progress.value = '正在上传素材…'
-    const { data: job } = await axios.post(api + '/video-batches', data, {
+    const { data: submitted } = await axios.post(api + '/video-batches', data, {
       headers: { 'X-SAU-Web': '1' },
       onUploadProgress: ({ progress: ratio }) => {
         if (ratio != null) progress.value = ratio >= 1 ? '素材已传输，等待服务器接收…' : `正在上传素材 ${Math.floor(ratio * 100)}%`
       },
     })
     revision++
-    jobs.value = [job, ...jobs.value.filter(item => item.id !== job.id)]
-    selectedId.value = job.id
-    detail.value = job
+    const ids = new Set(submitted.map(job => job.id))
+    jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
+    selectedId.value = submitted[0].id
+    detail.value = submitted[0]
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
   } finally {
@@ -459,7 +473,7 @@ onMounted(async () => {
 onUnmounted(() => {
   disposed = true
   clearInterval(timer)
-  for (const url of [videoUrl.value, coverUrl.value]) if (url) URL.revokeObjectURL(url)
+  rows.value.forEach(releaseRow)
 })
 </script>
 
@@ -467,40 +481,32 @@ onUnmounted(() => {
 .video-workspace { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin: 2px 0 24px; }
 h1 { font-size: clamp(28px, 3vw, 42px); font-weight: 720; letter-spacing: -.045em; margin: 0 0 6px; }
-.page-heading p, .drop-zone span, .file-meta small { color: var(--muted); font-size: 13px; }
-.account-link, .replace { color: var(--accent); text-decoration: none; cursor: pointer; font-size: 13px; }
+.page-heading p { color: var(--muted); font-size: 13px; }
+.account-link { color: var(--accent); text-decoration: none; cursor: pointer; font-size: 13px; }
 .account-link { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
 .surface { background: white; border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.5vw, 28px); box-shadow: 0 4px 16px #15294208; }
+.video-rows { margin-bottom: 16px; }
+.video-row { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.row-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; align-items: start; }
+.row-fields input { min-width: 0; max-width: 100%; }
+.row-fields span { overflow-wrap: anywhere; }
+.row-preview { width: 100%; max-height: 160px; object-fit: contain; }
+@media (max-width: 900px) { .row-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .row-fields { grid-template-columns: minmax(0, 1fr); } }
 .targeting { margin-bottom: 16px; background: #f2f8f8; }
 .target-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; }
-.target-fields label, .field > span, .media-field > label:first-child { font-weight: 650; font-size: 13px; }
+.target-fields label, .field > span:first-child, .field > label { font-weight: 650; font-size: 13px; }
 .target-fields :deep(.el-select__wrapper) { min-height: 42px; background: #fff; }
 .target-summary { display: flex; gap: 14px; margin-top: 13px; color: var(--accent); font-size: 13px; }
 .target-summary summary { cursor: pointer; }
 .target-list, .batch-results { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
 .target-list li, .batch-results li { background: #edf4f4; padding: 5px 9px; border-radius: 7px; }
 .target-list span, .missing, b { color: #a03d35; }
-.compose-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; align-items: start; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
 h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .field { display: grid; gap: 7px; min-width: 0; }
-.details-panel > .field + .field { margin-top: 18px; }
-.secondary-fields, .media-fields, .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.secondary-fields, .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .secondary-fields { border-top: 1px solid var(--line); margin-top: 22px; padding-top: 17px; }
-.media-field { min-width: 0; display: grid; align-content: start; gap: 7px; }
-.file-input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.file-input:focus-visible + :is(.drop-zone, .preview) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.drop-zone, .preview { position: relative; display: grid; place-content: center; justify-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 152px; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; }
-.drop-zone { background: #f6f9fb; border: 1px dashed #9eb8c2; cursor: pointer; padding: 12px; text-align: center; }
-.drop-zone:hover { border-color: var(--accent); background: #edf7f7; }
-.drop-zone .el-icon { color: var(--accent); font-size: 24px; }
-.drop-zone strong { font-size: 13px; }
-.preview { background: #182433; }
-.preview video, .preview img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
-.preview-message { padding: 0 12px; color: #e5edf3; font-size: 13px; text-align: center; }
-.file-meta { display: flex; min-width: 0; gap: 7px; align-items: center; font-size: 12px; }
-.file-meta > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.replace { border: 0; background: none; padding: 0; white-space: nowrap; }
 .advanced { margin-top: 16px; }
 .advanced > summary { font-weight: 650; cursor: pointer; }
 .advanced > summary span { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 12px; }
@@ -521,12 +527,9 @@ h3 { font-size: 14px; margin: 0 0 10px; }
 .history-list button[aria-pressed=true] { background: #edf7f7; border-color: var(--accent); }
 .batch-results { font-size: 13px; }
 .job-log { margin-bottom: 0; max-height: 340px; overflow: auto; padding: 14px; border-radius: 8px; background: #182433; color: #f2f7fa; white-space: pre-wrap; }
-@media (max-width: 900px) { .compose-grid { grid-template-columns: 1fr; } .media-panel { grid-row: 1; } }
 @media (max-width: 535px) {
   .page-heading { align-items: start; flex-direction: column; gap: 8px; }
   .target-fields, .secondary-fields, .settings-grid { grid-template-columns: 1fr; }
   .target-fields label:nth-child(2) { grid-row: 3; }
-  .media-fields { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .drop-zone, .preview { min-height: 114px; }
 }
 </style>

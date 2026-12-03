@@ -7,6 +7,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, async_playwright, expect
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import LOCAL_CHROME_PATH
 
 DAYU_HOME_URL = "https://mp.dayu.com/dashboard/index"
@@ -44,11 +45,14 @@ async def login_dayu_account(account_file: str | Path, expected_name: str | None
     account_file = Path(account_file).resolve()
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
-            executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=False,
+            **web_login_launch_options(
+                executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=False,
+            ),
         )
         try:
             context = await browser.new_context()
             page = await context.new_page()
+            start_login_view(page, "dayu")
             await page.goto("https://mp.dayu.com/", wait_until="domcontentloaded", timeout=45000)
             print("请在 Chrome 中完成大鱼号登录；账号密码及验证码直接在网页中输入。", flush=True)
             await page.wait_for_url("https://mp.dayu.com/dashboard/**", timeout=timeout * 1000)

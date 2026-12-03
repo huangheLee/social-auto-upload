@@ -13,6 +13,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, async_playwright, expect
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from utils.log import facebook_logger
 
 
@@ -54,7 +55,7 @@ async def _open_facebook_page(playwright: Playwright, account_file: Path, *, pro
         "headless": headless,
         "proxy": _proxy_options(proxy),
     }
-    browser = await playwright.chromium.launch(**launch_options)
+    browser = await playwright.chromium.launch(**web_login_launch_options(**launch_options))
     try:
         context = await browser.new_context(storage_state=str(account_file))
         page = await context.new_page()
@@ -115,13 +116,14 @@ async def facebook_setup(
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
-            channel="chrome", headless=headless, proxy=_proxy_options(proxy)
+            **web_login_launch_options(channel="chrome", headless=headless, proxy=_proxy_options(proxy)),
         )
         try:
             context = await browser.new_context(
                 storage_state=str(account_file) if account_file.is_file() else None
             )
             page = await context.new_page()
+            start_login_view(page, "facebook")
             page.set_default_timeout(30_000)
             await page.goto(FACEBOOK_HOME_URL, wait_until="domcontentloaded", timeout=90_000)
             facebook_logger.info("请在打开的 Facebook 浏览器中完成登录，程序会自动保存登录态")

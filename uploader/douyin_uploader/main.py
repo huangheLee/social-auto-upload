@@ -14,6 +14,7 @@ from patchright.async_api import Playwright
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from patchright.async_api import async_playwright
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -401,7 +402,7 @@ async def douyin_cookie_gen(
             context = browser.contexts[0] if browser.contexts else await browser.new_context()
             should_close_context = False
         else:
-            browser = await playwright.chromium.launch(headless=headless, channel="chromium")
+            browser = await playwright.chromium.launch(**web_login_launch_options(headless=headless, channel="chromium"))
             context = await browser.new_context()
             should_close_context = True
         context = await set_init_script(context)
@@ -409,6 +410,7 @@ async def douyin_cookie_gen(
         result = _build_login_result(False, "failed", "抖音登录失败", account_file)
         try:
             page = await context.new_page()
+            start_login_view(page, "douyin")
             await page.goto("https://creator.douyin.com/", wait_until="domcontentloaded", timeout=45000)
             qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_callback=qrcode_callback)
             qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None

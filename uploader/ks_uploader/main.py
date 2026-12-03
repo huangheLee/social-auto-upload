@@ -11,6 +11,7 @@ from patchright.async_api import Page
 from patchright.async_api import Playwright
 from patchright.async_api import async_playwright
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -321,9 +322,9 @@ async def get_ks_cookie(
             should_close_context = False
         else:
             if LOCAL_CHROME_PATH:
-                browser = await playwright.chromium.launch(headless=headless, executable_path=LOCAL_CHROME_PATH)
+                browser = await playwright.chromium.launch(**web_login_launch_options(headless=headless, executable_path=LOCAL_CHROME_PATH))
             else:
-                browser = await playwright.chromium.launch(headless=headless, channel="chromium")
+                browser = await playwright.chromium.launch(**web_login_launch_options(headless=headless, channel="chromium"))
             context = await browser.new_context()
             should_close_context = True
         context = await set_init_script(context)
@@ -332,6 +333,7 @@ async def get_ks_cookie(
         result = _build_login_result(False, "failed", "快手登录失败", account_file)
         try:
             page = await context.new_page()
+            start_login_view(page, "kuaishou")
             await page.goto(KUAISHOU_LOGIN_URL, wait_until="domcontentloaded", timeout=45000)
             kuaishou_logger.info(_msg("🧍", "请在浏览器里扫码登录快手，正在等待登录"))
 

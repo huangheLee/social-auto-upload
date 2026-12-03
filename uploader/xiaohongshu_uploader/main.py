@@ -11,6 +11,7 @@ from patchright.async_api import Page
 from patchright.async_api import Playwright
 from patchright.async_api import async_playwright
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -253,7 +254,7 @@ async def xiaohongshu_cookie_gen(
     account_path.parent.mkdir(parents=True, exist_ok=True)
 
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=headless, channel="chromium")
+        browser = await playwright.chromium.launch(**web_login_launch_options(headless=headless, channel="chromium"))
         context = await browser.new_context()
         context = await set_init_script(context)
         qrcode_path = None
@@ -261,6 +262,7 @@ async def xiaohongshu_cookie_gen(
         result = _build_login_result(False, "failed", "小红书登录失败", account_file)
         try:
             page = await context.new_page()
+            start_login_view(page, "xiaohongshu")
             await page.goto(_build_xhs_creator_url("/login"), wait_until="domcontentloaded", timeout=45000)
             qrcode_info = await _save_xhs_qrcode(page, account_file, qrcode_callback=qrcode_callback)
             qrcode_path = Path(qrcode_info["image_path"])

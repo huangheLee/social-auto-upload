@@ -22,6 +22,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, TimeoutError as PWTimeoutError, async_playwright
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.log import weibo_logger
@@ -165,10 +166,11 @@ async def weibo_cookie_gen(account_file, qrcode_callback=None, poll_interval: in
     result = _build_login_result(False, "failed", "微博登录失败", account_file)
 
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=headless))
+        browser = await playwright.chromium.launch(**web_login_launch_options(**_build_launch_kwargs(headless=headless)))
         context = await browser.new_context()
         try:
             page = await context.new_page()
+            start_login_view(page, "weibo")
             # 直接导航到 passport 扫码登录页，绕过首页的"登录"按钮（headless 下不可见）
             await page.goto(WEIBO_PASSPORT_QR_URL, timeout=60000, wait_until="domcontentloaded")
             await page.wait_for_timeout(5000)

@@ -33,7 +33,8 @@ from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
-from utils.login_browser_view import LOGIN_BROWSER_ENV
+from utils.video_url import download_video_url
+from utils.login_browser_view import LOGIN_BROWSER_ENV, LOGIN_DOMAINS, LOGIN_KEYS
 
 web = Blueprint("sau_web", __name__, url_prefix="/web")
 ROOT = Path(__file__).resolve().parent
@@ -127,6 +128,7 @@ def catalog():
                     "key": key, "label": ACTION_NAMES.get(key, key),
                     "terminalOnly": platform == "bilibili" and key == "login",
                     "webQrLogin": platform in QR_LOGIN_PLATFORMS and key == "login",
+                    "webBrowserLogin": platform in LOGIN_DOMAINS and key == "login",
                     "help": next((item.help for item in commands._choices_actions if item.dest == key), ""),
                     "groups": [
                         [action.dest for action in group._group_actions]
@@ -663,7 +665,7 @@ def run_job(job, argv):
     qr_path = login_qrcode_path(job)
     if job["action"] == "login" and job["platform"] in QR_LOGIN_PLATFORMS:
         environment[WEB_LOGIN_QR_ENV] = str(qr_path)
-    if job["action"] == "login" and job["platform"] == "tencent":
+    if job["action"] == "login" and job["platform"] in LOGIN_DOMAINS:
         environment[LOGIN_BROWSER_ENV] = job["temp"].name
     code = execute_cli(job, argv, environment)
     # Several article commands print the result used by their verify command.
@@ -711,7 +713,7 @@ def run_job(job, argv):
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
         start_next_publish_batch()
     qr_path.unlink(missing_ok=True)
-    for name in ("browser.jpg", "browser-next.jpg", "browser-click.json", "browser-route", "browser-viewing"):
+    for name in ("browser.jpg", "browser-next.jpg", "browser-click.json", "browser-route", "browser-viewing", "browser-click.tmp"):
         qr_path.with_name(name).unlink(missing_ok=True)
 
 
@@ -726,14 +728,14 @@ def start_next_publish_batch():
             return
 
 
-def make_job_history_space():
-    if len(jobs) < JOB_HISTORY_LIMIT:
-        return True
-    for job_id, job in jobs.items():
-        if job["state"] not in {"running", "queued"}:
-            jobs.pop(job_id)["temp"].cleanup()
-            return True
-    return False
+def make_job_history_space(count=1):
+    needed = max(0, len(jobs) + count - JOB_HISTORY_LIMIT)
+    completed = [job_id for job_id, job in jobs.items() if job["state"] not in {"running", "queued"}]
+    if needed > len(completed):
+        return False
+    for job_id in completed[:needed]:
+        jobs.pop(job_id)["temp"].cleanup()
+    return True
 
 
 def snapshot(job_id, job, include_log=True):
@@ -874,7 +876,7 @@ def validate_group_publish(platform, group_id, aliases):
         raise ValueError("分组账号已变更，请刷新后重新确认发布范围")
 
 
-def video_batch_commands(parser, commands, config, directory):
+def video_batch_commands(parser, commands, config, directory, *, media_suffix=""):
     keys = config.get("platforms")
     groups = config.get("groups")
     advanced = config.get("advanced", {})
@@ -895,11 +897,14 @@ def video_batch_commands(parser, commands, config, directory):
             for row in shown_targets)
             or set(map(tuple, shown_targets)) != set(targets)):
         raise ValueError("账号分组已变化，请刷新页面并重新确认发布范围")
-    video = request.files.get("video")
-    if not video or not video.filename:
-        raise ValueError("请上传视频")
-    video_path = save_file(video, directory / "video")
-    cover = request.files.get("cover")
+    video = request.files.get(f"video{media_suffix}")
+    uploaded = bool(video and video.filename)
+    video_url = config.get("video_url", "")
+    if not isinstance(video_url, str) or uploaded == bool(video_url.strip()):
+        raise ValueError("请选择上传视频或填写视频直链")
+    video_path = (save_file(video, directory / "video") if uploaded
+                  else download_video_url(video_url, directory / "video"))
+    cover = request.files.get(f"cover{media_suffix}")
     cover_path = save_file(cover, directory / "cover") if cover and cover.filename else None
     by_platform = {}
     for platform in dict.fromkeys(keys):
@@ -1158,37 +1163,62 @@ def submit_video_batch():
         abort(403)
     if request.form.get("confirmed") != "1":
         return jsonify(error="请确认发布范围"), 400
-    temp = None
+    prepared = []
+    directories = []
+    row_number = None
     try:
         config = json.loads(request.form.get("config", ""))
         if not isinstance(config, dict) or not isinstance(config.get("groups"), list) or not config["groups"]:
             raise ValueError("批量发布配置无效")
-        temp = GroupedUploadDirectory(BASE_DIR, config["groups"])
+        rows = config.get("rows")
+        if rows is not None and (
+            not isinstance(rows, list) or not 1 <= len(rows) <= JOB_HISTORY_LIMIT
+            or any(not isinstance(row, dict) or set(row) - {"title", "desc", "video_url", "duration"} for row in rows)
+        ):
+            raise ValueError(f"请提交 1–{JOB_HISTORY_LIMIT} 条视频")
+        shared = config.get("shared", {})
+        if not isinstance(shared, dict):
+            raise ValueError("作品信息无效")
         parser, commands = command_catalog()
-        selected, video_path = video_batch_commands(parser, commands, config, Path(temp.name))
-        duration = video_duration(config.get("duration"), video_path)
-        temp.link_other_groups()
+        for index, row in enumerate(rows if rows is not None else [{}]):
+            row_number = index + 1 if rows is not None else None
+            video_config = {
+                **config,
+                "shared": {**shared, **{key: row[key] for key in ("title", "desc") if key in row}},
+                "video_url": row.get("video_url", config.get("video_url", "")),
+            }
+            temp = GroupedUploadDirectory(BASE_DIR, config["groups"])
+            directories.append(temp)
+            selected, video_path = video_batch_commands(
+                parser, commands, video_config, Path(temp.name),
+                media_suffix=f".{index}" if rows is not None else "",
+            )
+            duration = video_duration(row.get("duration", config.get("duration")), video_path)
+            temp.link_other_groups()
+            prepared.append({
+                "platform": "batch", "action": "upload-video", "state": "queued", "code": None,
+                "title": video_config["shared"]["title"], "duration": duration, "video_path": video_path,
+                "commands": selected,
+                "targets": [{"platform": platform, "alias": alias, "state": "queued"}
+                            for platform, alias, _ in selected],
+                "attachments": [], "temp": temp,
+                "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=250),
+            })
     except (ValueError, OSError) as exc:
-        if temp is not None:
-            temp.cleanup()
-        return jsonify(error=str(exc)), 400
+        for directory in directories:
+            directory.cleanup()
+        prefix = f"第 {row_number} 行：" if row_number is not None else ""
+        return jsonify(error=f"{prefix}{exc}"), 400
     with jobs_lock:
-        if not make_job_history_space():
-            temp.cleanup()
+        if not make_job_history_space(len(prepared)):
+            for directory in directories:
+                directory.cleanup()
             return jsonify(error="视频排队任务已满"), 409
-        job_id = uuid4().hex
-        job = {
-            "platform": "batch", "action": "upload-video", "state": "queued", "code": None,
-            "title": config["shared"]["title"], "duration": duration, "video_path": video_path,
-            "commands": selected,
-            "targets": [{"platform": platform, "alias": alias, "state": "queued"}
-                        for platform, alias, _ in selected],
-            "attachments": [], "temp": temp,
-            "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=250),
-        }
-        jobs[job_id] = job
+        batch = {uuid4().hex: job for job in prepared}
+        jobs.update(batch)
         start_next_publish_batch()
-        return jsonify(snapshot(job_id, job)), 202
+        results = [snapshot(job_id, job) for job_id, job in batch.items()]
+        return jsonify(results if rows is not None else results[0]), 202
 
 
 @web.post("/video-batches/<job_id>/cancel", defaults={"action": "upload-video"})
@@ -1259,7 +1289,7 @@ def login_qrcode(job_id):
 def login_browser(job_id):
     with jobs_lock:
         job = jobs.get(job_id)
-        if not job or (job["state"], job["action"], job["platform"]) != ("running", "login", "tencent"):
+        if not job or (job["state"], job["action"]) != ("running", "login") or job["platform"] not in LOGIN_DOMAINS:
             abort(404)
         directory = Path(job["temp"].name)
         frame = directory / "browser.jpg"
@@ -1275,10 +1305,24 @@ def login_browser(job_id):
                 return "", 204
         if request.headers.get("X-SAU-Web") != "1":
             abort(403)
-        request.max_content_length = 1024
+        request.max_content_length = 4096
         body = request.get_json(silent=True)
-        if not isinstance(body, dict) or not all(type(body.get(key)) in {float, int} and 0 <= body[key] < 1 for key in ("x", "y")):
-            return jsonify(error="点击坐标无效"), 400
+        if not isinstance(body, dict):
+            return jsonify(error="登录输入无效"), 400
+        if set(body) == {"route", "x", "y"} and all(
+            type(body[key]) in {float, int} and 0 <= body[key] <= 1 for key in ("x", "y")
+        ):
+            event = {"x": body["x"], "y": body["y"]}
+        elif job["platform"] != "tencent" and set(body) == {"route", "text"} and (
+            isinstance(body["text"], str) and 0 < len(body["text"]) <= 512 and body["text"].isprintable()
+        ):
+            event = {"text": body["text"]}
+        elif job["platform"] != "tencent" and set(body) == {"route", "key"} and (
+            isinstance(body["key"], str) and body["key"] in LOGIN_KEYS
+        ):
+            event = {"key": body["key"]}
+        else:
+            return jsonify(error="登录输入无效"), 400
         pending = directory / "browser-click.json"
         try:
             if time() - pending.stat().st_mtime < 5:
@@ -1292,7 +1336,7 @@ def login_browser(job_id):
         if not fresh:
             return jsonify(error="浏览器画面正在刷新"), 409
         new = directory / "browser-click.tmp"
-        new.write_text(json.dumps({"x": body["x"], "y": body["y"], "url": body["route"], "at": time()}))
+        new.write_text(json.dumps({**event, "url": body["route"], "at": time()}))
         new.replace(pending)
         return "", 204
 

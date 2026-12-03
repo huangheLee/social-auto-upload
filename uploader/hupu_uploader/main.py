@@ -24,6 +24,7 @@ from pathlib import Path
 
 from patchright.async_api import BrowserContext, Page, Playwright, async_playwright
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.log import hupu_logger
@@ -116,10 +117,11 @@ async def hupu_cookie_gen(account_file, qrcode_callback=None, poll_interval: int
     result = _build_login_result(False, "failed", "虎扑登录失败", account_file)
 
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=headless))
+        browser = await playwright.chromium.launch(**web_login_launch_options(**_build_launch_kwargs(headless=headless)))
         context = await _create_stealth_context(browser)
         try:
             page = await _new_stealth_page(context)
+            start_login_view(page, "hupu")
             await page.goto(HUPU_LOGIN_URL, timeout=60000, wait_until="load")
             await page.wait_for_timeout(3000)
 

@@ -103,6 +103,8 @@
           <p v-if="command?.help" class="hint">{{ command.help }}</p>
           <el-alert v-if="command?.terminalOnly" type="info" :closable="false" show-icon
             title="哔哩哔哩登录需要本机终端。请运行 sau bilibili login --account 账号别名，完成后回到工作台。" />
+          <el-alert v-else-if="command?.webBrowserLogin" type="info" :closable="false" show-icon
+            title="启动登录后，服务器浏览器会自动显示在任务记录中。" />
           <el-alert v-else-if="command?.webQrLogin" type="info" :closable="false" show-icon
             :title="`启动登录后，在任务记录中使用${qrScanner(platform)}扫码。已有有效会话时会直接完成。`" />
           <el-alert v-else-if="operation === 'login'" type="info" :closable="false" show-icon
@@ -199,8 +201,8 @@
           </el-tag>
         </button>
         <template v-if="selected">
-          <LoginBrowser v-if="selected.state === 'running' && selected.action === 'login' && selected.platform === 'tencent'"
-            :key="selected.id" :endpoint="`${api}/jobs/${selected.id}/login-browser`" />
+          <LoginBrowser v-if="selected.state === 'running' && selected.action === 'login' && catalog.find(item => item.key === selected.platform)?.actions.some(action => action.webBrowserLogin)"
+            :key="selected.id" :keyboard="selected.platform !== 'tencent'" :endpoint="`${api}/jobs/${selected.id}/login-browser`" />
           <div v-if="selected.state === 'running' && qrVersion" class="login-qr">
             <img :src="`${api}/jobs/${selected.id}/login-qrcode?v=${qrVersion}`" :alt="`${platformLabel(selected.platform)}登录二维码`" />
             <p>请使用{{ qrScanner(selected.platform) }}扫码。部分平台会自动刷新二维码；若二维码过期后没有更新，请重新发起登录。</p>
@@ -520,7 +522,7 @@ watch(command, (next, previous) => {
     previous?.fields.some(field => field.key === 'account') ? values.value.account : ''
   values.value = Object.fromEntries(next?.fields.map(field => [
     field.key, field.kind === 'browser'
-      ? (operation.value === 'login' ? (next.webQrLogin ? 'headless' : 'headed') : (field.default === false ? 'headed' : 'headless'))
+      ? (operation.value === 'login' ? ((next.webBrowserLogin || next.webQrLogin) ? 'headless' : 'headed') : (field.default === false ? 'headed' : 'headless'))
       : field.default ?? '',
   ]) || [])
   if (alias) values.value.account = alias

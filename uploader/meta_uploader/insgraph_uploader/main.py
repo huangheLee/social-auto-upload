@@ -11,6 +11,8 @@ from uuid import uuid4
 
 from patchright.async_api import Locator, Page, Playwright, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
+
 INSTAGRAM_HOME_URL = "https://www.instagram.com/"
 # 未配置环境变量或 --proxy 时使用系统直连。
 INSTAGRAM_PROXY = os.environ.get("SAU_INSTAGRAM_PROXY")
@@ -41,7 +43,9 @@ def _proxy_options(proxy: str | None) -> dict[str, str] | None:
 
 async def _open_instagram_page(playwright: Playwright, account_file: Path, *, proxy: str | None, headless: bool):
     """使用工程 Chrome 和指定存储状态，导航失败保留原异常。"""
-    browser = await playwright.chromium.launch(channel="chrome", headless=headless, proxy=_proxy_options(proxy))
+    browser = await playwright.chromium.launch(
+        **web_login_launch_options(channel="chrome", headless=headless, proxy=_proxy_options(proxy)),
+    )
     try:
         context = await browser.new_context(storage_state=str(account_file))
         page = await context.new_page()
@@ -107,12 +111,16 @@ async def instagram_setup(account_file: str | Path, *, handle: bool = False, pro
     if not handle:
         result = {"success": False, "status": "cookie_invalid", "account_file": str(account_file)}
         return result if return_detail else False
+    launch_options = web_login_launch_options(
+        channel="chrome", headless=headless, proxy=_proxy_options(proxy), args=["--start-maximized"],
+    )
     async with async_playwright() as p:
-        browser = await p.chromium.launch(channel="chrome", headless=headless, proxy=_proxy_options(proxy), args=["--start-maximized"])
+        browser = await p.chromium.launch(**launch_options)
         candidate = account_file.with_name(f'{account_file.stem}.{uuid4().hex}.pending.json')
         try:
-            context = await browser.new_context(no_viewport=not headless)
+            context = await browser.new_context(no_viewport=not launch_options["headless"])
             page = await context.new_page()
+            start_login_view(page, "instagram")
             await page.goto(INSTAGRAM_HOME_URL + 'accounts/login/', wait_until='domcontentloaded', timeout=120_000)
             # 消息入口仅在人工登录及挑战完成后出现；不按 URL 或登录表单消失宣告成功。
             await page.locator('a[href^="/direct/inbox/"]').wait_for(state='visible', timeout=timeout_seconds * 1000)

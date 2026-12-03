@@ -16,6 +16,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, async_playwright
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import DEBUG_MODE
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -50,7 +51,7 @@ def _build_login_result(success, status, message, account_file, current_url=""):
 async def cookie_auth(account_file) -> bool:
     """登录态是否仍有效：带 cookie 打开 Studio，没被踢到 Google 登录页且进入了频道页即有效。"""
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True, channel="chrome")
+        browser = await playwright.chromium.launch(**web_login_launch_options(headless=True, channel="chrome"))
         try:
             context = await browser.new_context(storage_state=account_file)
             context = await set_init_script(context)
@@ -71,10 +72,13 @@ async def youtube_cookie_gen(account_file, headless: bool = False):
     """交互式登录：开浏览器让用户登录 Google/YouTube，进入频道页后保存 storage_state。"""
     async with async_playwright() as playwright:
         # 登录必须显形，让用户输账号密码/二步验证
-        browser = await playwright.chromium.launch(headless=False, channel="chrome")
+        browser = await playwright.chromium.launch(
+            **web_login_launch_options(headless=False, channel="chrome"),
+        )
         context = await browser.new_context()
         context = await set_init_script(context)
         page = await context.new_page()
+        start_login_view(page, "youtube")
         await page.goto(STUDIO_URL, wait_until="domcontentloaded")
         youtube_logger.info(_msg("🔐", "请在弹出的浏览器里登录 Google / YouTube 账号，登录后会自动保存"))
         ok = False

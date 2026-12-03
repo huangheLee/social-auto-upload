@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from patchright.async_api import Page, async_playwright, expect
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import LOCAL_CHROME_PATH
 from uploader.zhihu_uploader.constants import ZHIHU_CREATOR_URL
 
@@ -48,11 +49,14 @@ async def login_zhihu_account(account_file: str | Path, timeout: int = 600) -> d
     account_file = Path(account_file).resolve()
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
-            executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=False,
+            **web_login_launch_options(
+                executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=False,
+            ),
         )
         try:
             context = await browser.new_context(timezone_id="Asia/Shanghai")
             page = await context.new_page()
+            start_login_view(page, "zhihu")
             await page.goto(ZHIHU_CREATOR_URL, wait_until="domcontentloaded", timeout=45000)
             print("请在打开的 Chrome 中完成知乎登录；账号密码和验证码直接在网页输入。", flush=True)
             await page.locator(PROFILE_IMAGE).wait_for(state="visible", timeout=timeout * 1000)

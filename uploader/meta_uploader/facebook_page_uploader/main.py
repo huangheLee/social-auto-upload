@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from patchright.async_api import Page, Playwright, async_playwright, expect, TimeoutError as BrowserTimeoutError
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from uploader.base_video import BaseVideoUploader
 
 
@@ -42,7 +43,7 @@ async def _open_business_page(
     headless: bool,
 ):
     browser = await playwright.chromium.launch(
-        channel="chrome", headless=headless, proxy=_proxy_options(proxy)
+        **web_login_launch_options(channel="chrome", headless=headless, proxy=_proxy_options(proxy)),
     )
     try:
         context = await browser.new_context(storage_state=str(account_file))
@@ -111,13 +112,14 @@ async def meta_setup(
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
-            channel="chrome", headless=headless, proxy=_proxy_options(proxy)
+            **web_login_launch_options(channel="chrome", headless=headless, proxy=_proxy_options(proxy)),
         )
         try:
             # 已有 Facebook 登录态可作为 Business Suite 的初始 Cookie，避免重复登录。
             source = account_file
             context = await browser.new_context(storage_state=str(source) if source.is_file() else None)
             page = await context.new_page()
+            start_login_view(page, "facebook-page")
             page.set_default_timeout(30_000)
             await page.goto(META_BUSINESS_URL, wait_until="domcontentloaded", timeout=120_000)
             deadline = asyncio.get_running_loop().time() + 600

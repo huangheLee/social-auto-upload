@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from patchright.async_api import Page, async_playwright, expect
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import LOCAL_CHROME_PATH
 try:
     from conf import BROWSER_LAUNCH_ARGS
@@ -32,7 +33,7 @@ def browser_launch_kwargs(headless: bool) -> dict:
     }
     if BROWSER_LAUNCH_ARGS:
         kwargs["args"] = list(BROWSER_LAUNCH_ARGS)
-    return kwargs
+    return web_login_launch_options(**kwargs)
 
 
 # 后台首页右上角账号昵称；多个候选避免小程序/多账号后台的容器差异。
@@ -96,6 +97,7 @@ async def login_wechat_account(account_file: str | Path, timeout: int = 600) -> 
         try:
             context = await browser.new_context(timezone_id="Asia/Shanghai")
             page = await context.new_page()
+            start_login_view(page, "wechat")
             await page.goto(WECHAT_HOME_URL, wait_until="domcontentloaded", timeout=45000)
             print("请在打开的 Chrome 中用管理员微信扫码登录公众号后台；账号密码与二维码都在网页上。", flush=True)
             # 登录完成后后台会带 token 跳到 /cgi-bin/home；只等昵称元素不足以证明会话可用。

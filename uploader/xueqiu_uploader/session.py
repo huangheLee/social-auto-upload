@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from patchright.async_api import Page, async_playwright, expect
 
+from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import LOCAL_CHROME_PATH
 from uploader.xueqiu_uploader.constants import XUEQIU_HOME_URL
 
@@ -42,11 +43,14 @@ async def login_xueqiu_account(account_file: str | Path, expected_name=None, tim
     account_file = Path(account_file).resolve()
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
-            executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=False,
+            **web_login_launch_options(
+                executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=False,
+            ),
         )
         try:
             context = await browser.new_context()
             page = await context.new_page()
+            start_login_view(page, "xueqiu")
             await page.goto(XUEQIU_HOME_URL, wait_until="domcontentloaded", timeout=45000)
             print("请在 Chrome 中完成雪球登录，然后进入创作者中心；登录态将保存到本地账号文件。", flush=True)
             # 只等待已观察的创作者页头，登录表单消失或 Cookie 出现均不足以证明登录完成。
