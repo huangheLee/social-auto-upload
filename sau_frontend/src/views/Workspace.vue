@@ -41,7 +41,8 @@
             @click="tableGroup = 'all'">所有分组</button>
         </div>
       </div>
-      <el-table :data="accountTableRows" :row-key="accountRowKey" :span-method="accountCellSpan" empty-text="当前分组还没有账号">
+      <el-table class="group-accounts-table" :data="accountTableRows" :row-key="accountRowKey"
+        :span-method="accountCellSpan" empty-text="当前分组还没有账号">
         <el-table-column label="平台" min-width="120">
           <template #default="{ row }">
             <div v-if="row.addAccount" class="add-account-row">
@@ -960,17 +961,18 @@ header p, .hint { color: #5d697a; }
 .add-account-row .add-account-platform { width: min(240px, 100%); }
 .account-remark { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
 .account-remark:focus { outline: 1px solid #409eff; outline-offset: -1px; }
-.group-strip { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
-.group-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.group-strip { display: flex; align-items: end; gap: 8px; margin: 12px 0 0; border-bottom: 1px solid var(--el-border-color-light); }
+.group-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .group-filters { flex: none; flex-wrap: nowrap; margin-inline-start: auto; }
 .group-item { position: relative; max-width: 100%; }
-.group-choice, .group-add, .group-input { min-height: 32px; border: 1px solid #dcdfe6; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
-.group-choice, .group-add { padding: 4px 10px; cursor: pointer; }
-.group-choice { max-width: 100%; overflow-wrap: anywhere; }
-.group-choice[aria-pressed="true"] { color: #337ecc; border-color: #a0cfff; background: #ecf5ff; }
-.group-add { min-width: 32px; padding: 0; font-size: 18px; }
+.group-choice { min-height: 40px; max-width: 100%; padding: 6px 10px 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; color: var(--el-text-color-regular); font: inherit; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
+.group-choice:hover { color: var(--el-color-primary-dark-2); background: var(--el-color-primary-light-9); }
+.group-choice[aria-pressed="true"] { color: var(--el-color-primary-dark-2); border-bottom-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.group-add, .group-input { min-height: 32px; border: 1px solid var(--el-border-color); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+.group-add { min-width: 32px; padding: 0; color: var(--el-color-primary-dark-2); font-size: 18px; cursor: pointer; }
 .group-add:disabled { cursor: not-allowed; opacity: .55; }
 .group-input { box-sizing: border-box; width: min(160px, 100%); padding: 4px 8px; }
+.group-accounts-table { --el-table-header-bg-color: #f5f7fa; --el-table-header-text-color: #45556a; }
 .group-delete { position: absolute; inset-block-start: -6px; inset-inline-end: -5px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid #fbc4c4; border-radius: 50%; background: #fff; color: #a52d2d; font-size: 14px; line-height: 1; cursor: pointer; opacity: 0; pointer-events: none; }
 .group-item:hover .group-delete, .group-item:focus-within .group-delete { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .group-item:has(.group-choice[aria-pressed="true"]) .group-delete { opacity: 1; pointer-events: auto; } }
