@@ -20,20 +20,28 @@
         <pre><code>uv run sau tencent login --account '视频号长夜' --headed</code></pre>
       </details>
       <div class="group-strip" role="group" aria-label="账号分组">
-        <div v-for="group in groupTabs" :key="group.id" class="group-item">
-          <button type="button" class="group-choice" :aria-pressed="tableGroup === group.id"
-            @click="tableGroup = group.id">{{ group.name }}</button>
-          <button v-if="group.id !== 'all' && group.id !== 0 && !occupiedGroups.has(group.id)"
-            type="button" class="group-delete" :aria-label="`删除分组 ${group.name}`" :title="`删除分组 ${group.name}`"
-            :disabled="savingGroup" @click="deleteGroup(group)">×</button>
+        <div class="group-list">
+          <div v-for="group in maintenance.groups" :key="group.id" class="group-item">
+            <button type="button" class="group-choice" :aria-pressed="tableGroup === group.id"
+              @click="tableGroup = group.id">{{ group.name }}</button>
+            <button v-if="!occupiedGroups.has(group.id)" type="button" class="group-delete"
+              :aria-label="`删除分组 ${group.name}`" :title="`删除分组 ${group.name}`"
+              :disabled="savingGroup" @click="deleteGroup(group)">×</button>
+          </div>
+          <input v-if="addingGroup" ref="groupInput" v-model="newGroupName" class="group-input" aria-label="新分组名称"
+            placeholder="输入分组名称" maxlength="60" :disabled="savingGroup"
+            @keydown.enter="createGroup" @keydown.esc="cancelGroup">
+          <button v-else type="button" class="group-add" aria-label="新建分组" title="新建分组"
+            :disabled="loading || savingGroup" @click="startGroup">+</button>
         </div>
-        <input v-if="addingGroup" ref="groupInput" v-model="newGroupName" class="group-input" aria-label="新分组名称"
-          placeholder="输入分组名称" maxlength="60" :disabled="savingGroup"
-          @keydown.enter="createGroup" @keydown.esc="cancelGroup">
-        <button v-else type="button" class="group-add" aria-label="新建分组" title="新建分组"
-          :disabled="loading || savingGroup" @click="startGroup">+</button>
+        <div class="group-list group-filters">
+          <button v-if="occupiedGroups.has(0)" type="button" class="group-choice" :aria-pressed="tableGroup === 0"
+            @click="tableGroup = 0">未分组</button>
+          <button type="button" class="group-choice" :aria-pressed="tableGroup === 'all'"
+            @click="tableGroup = 'all'">全部分组</button>
+        </div>
       </div>
-      <el-table :data="accountTableRows" :span-method="accountCellSpan">
+      <el-table :data="accountTableRows" :span-method="accountCellSpan" empty-text="当前分组还没有账号">
         <el-table-column label="平台" min-width="120">
           <template #default="{ row }">
             <div v-if="row.addAccount" class="add-account-row">
@@ -250,7 +258,6 @@ const maintenance = ref({ groups: [], accounts: [], checking: false })
 const groups = computed(() => [{ id: 0, name: '未分组' }, ...maintenance.value.groups])
 const accountGroup = ref(0)
 const tableGroup = ref('all')
-const groupTabs = computed(() => [{ id: 'all', name: '所有分组' }, ...groups.value])
 const occupiedGroups = computed(() => new Set(maintenance.value.accounts.map(row => row.group_id)))
 const accountDialog = ref(false)
 const editingAccount = ref(null)
@@ -268,7 +275,9 @@ const groupInput = ref(null)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
 const tableAccounts = computed(() => maintenance.value.accounts.filter(row => tableGroup.value === 'all' || row.group_id === tableGroup.value))
-const accountTableRows = computed(() => [...tableAccounts.value, { addAccount: true }])
+const canAddAccount = computed(() => maintenance.value.groups.some(group => group.id === tableGroup.value))
+const accountTableRows = computed(() => canAddAccount.value
+  ? [...tableAccounts.value, { addAccount: true }] : tableAccounts.value)
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const catalog = ref([])
 const addingAccount = ref(false)
@@ -427,7 +436,9 @@ watch([platform, catalog], async ([key], _previous, onCleanup) => {
 async function refreshMaintenance(reportError = false) {
   try {
     maintenance.value = await request('/account-maintenance')
-    if (!groupTabs.value.some(group => group.id === tableGroup.value)) tableGroup.value = 'all'
+    if (tableGroup.value !== 'all' && !canAddAccount.value && !occupiedGroups.value.has(tableGroup.value)) {
+      tableGroup.value = 'all'
+    }
   } catch (error) {
     if (reportError) maintenanceError.value = error.message
   }
@@ -605,13 +616,13 @@ function newAccountAlias(platform, groupId) {
 }
 
 async function loginNewAccount(key) {
-  if (submitting.value || running.value || maintenance.value.checking) return
+  if (!canAddAccount.value || submitting.value || running.value || maintenance.value.checking) return
   const login = loginPlatforms.value.find(item => item.key === key)?.actions.find(action => action.key === 'login')
   if (!login) return
   inlineLoginPlatform.value = key
   inlineLoginStatus.value = ''
   maintenanceError.value = ''
-  const groupId = tableGroup.value === 'all' ? 0 : tableGroup.value
+  const groupId = tableGroup.value
   const alias = newAccountAlias(key, groupId)
   if (login.terminalOnly) {
     const quotedAlias = "'" + alias.replaceAll("'", "'\\''") + "'"
@@ -875,6 +886,8 @@ header p, .hint { color: #5d697a; }
 .add-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .add-account-row .add-account-platform { width: min(240px, 100%); }
 .group-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.group-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.group-filters { margin-inline-start: auto; justify-content: flex-end; }
 .group-item { position: relative; max-width: 100%; }
 .group-choice, .group-add, .group-input { min-height: 32px; border: 1px solid #dcdfe6; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
 .group-choice, .group-add { padding: 4px 10px; cursor: pointer; }
