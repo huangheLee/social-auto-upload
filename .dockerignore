@@ -14,6 +14,7 @@ logs
 utils/article_renderer/node_modules
 
 db/web_accounts.db*
+db/web_collections.db*
 
 uploads
 

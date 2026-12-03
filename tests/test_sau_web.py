@@ -365,6 +365,13 @@ class WebWorkspaceTests(unittest.TestCase):
                 (cookies / f"{platform}_{alias}.json").touch()
             video = {"kind": "video", "name": "专题", "mappings": {"douyin": "抖音专题"}}
             note = {"kind": "note", "name": "专题", "mappings": {"xiaohongshu": "图文专题"}}
+            options = endpoint + "/platform-options"
+            self.assertEqual(self.client.put(options + "/video/douyin", json={"names": []},
+                                             headers=self.headers).status_code, 200)
+            self.assertEqual(self.client.put(options + "/video/douyin", json={"names": [" 抖音更新 ", "抖音更新"]},
+                                             headers=self.headers).status_code, 200)
+            self.assertEqual(self.client.get(options).get_json(),
+                             [{"kind": "video", "platform": "douyin", "names": ["抖音更新"]}])
             saved = self.client.post(endpoint, json=video, headers=self.headers)
             self.assertEqual(saved.status_code, 201)
             collection_id = saved.get_json()["id"]

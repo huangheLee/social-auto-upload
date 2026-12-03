@@ -128,6 +128,36 @@ def list_collections():
         ])
 
 
+@web.get("/collections/platform-options")
+def list_collection_platform_options():
+    with collection_database(BASE_DIR) as connection:
+        return jsonify([
+            {"kind": row["kind"], "platform": row["platform"], "names": json.loads(row["names"])}
+            for row in connection.execute("SELECT * FROM collection_platform_options ORDER BY rowid")
+        ])
+
+
+@web.put("/collections/platform-options/<kind>/<platform>")
+def save_collection_platform_options(kind, platform):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    if kind not in ("video", "note") or platform not in collection_platforms(kind):
+        return jsonify(error="请选择支持的平台"), 400
+    body = request.get_json(silent=True)
+    names = body.get("names") if isinstance(body, dict) else None
+    if not isinstance(names, list) or any(
+        not isinstance(name, str) or not 1 <= len(name.strip()) <= 200 or "\x00" in name for name in names
+    ):
+        return jsonify(error="平台合集名称需为 1–200 个字符"), 400
+    names = list(dict.fromkeys(name.strip() for name in names))
+    with collection_database(BASE_DIR) as connection:
+        connection.execute("""
+            INSERT INTO collection_platform_options (kind, platform, names) VALUES (?, ?, ?)
+            ON CONFLICT (kind, platform) DO UPDATE SET names = excluded.names
+        """, (kind, platform, json.dumps(names, ensure_ascii=False)))
+    return jsonify(kind=kind, platform=platform, names=names)
+
+
 @web.post("/collections")
 @web.put("/collections/<int:collection_id>")
 def save_collection(collection_id=None):

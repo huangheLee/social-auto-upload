@@ -19,6 +19,14 @@ def collection_database(base):
                 UNIQUE (kind, name)
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS collection_platform_options (
+                kind TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                names TEXT NOT NULL,
+                PRIMARY KEY (kind, platform)
+            )
+        """)
         yield connection
 
 

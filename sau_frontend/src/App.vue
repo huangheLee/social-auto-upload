@@ -16,10 +16,6 @@
             text-color="#fff"
             active-text-color="#409EFF"
           >
-            <el-menu-item index="/accounts">
-              <el-icon><User /></el-icon>
-              <span>账号维护</span>
-            </el-menu-item>
             <el-menu-item index="/publish-video">
               <el-icon><VideoCamera /></el-icon>
               <span>发布视频</span>
@@ -27,6 +23,10 @@
             <el-menu-item index="/publish-note">
               <el-icon><Picture /></el-icon>
               <span>发布图文</span>
+            </el-menu-item>
+            <el-menu-item index="/accounts">
+              <el-icon><User /></el-icon>
+              <span>账号管理</span>
             </el-menu-item>
             <el-menu-item index="/collections">
               <el-icon><Collection /></el-icon>
