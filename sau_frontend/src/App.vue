@@ -10,6 +10,7 @@
           <el-menu
             :router="true"
             :default-active="activeMenu"
+            :default-openeds="['account-maintenance']"
             :collapse="isCollapse"
             class="sidebar-menu"
             background-color="#001529"
@@ -24,14 +25,24 @@
               <el-icon><Picture /></el-icon>
               <span>发布图文</span>
             </el-menu-item>
-            <el-menu-item index="/accounts">
-              <el-icon><User /></el-icon>
-              <span>账号管理</span>
-            </el-menu-item>
-            <el-menu-item index="/collections">
-              <el-icon><Collection /></el-icon>
-              <span>合集管理</span>
-            </el-menu-item>
+            <el-sub-menu index="account-maintenance">
+              <template #title>
+                <el-icon><Setting /></el-icon>
+                <span>账号维护</span>
+              </template>
+              <el-menu-item index="/accounts">
+                <el-icon><User /></el-icon>
+                <span>账号管理</span>
+              </el-menu-item>
+              <el-menu-item index="/collections">
+                <el-icon><Collection /></el-icon>
+                <span>合集管理</span>
+              </el-menu-item>
+              <el-menu-item index="/groups">
+                <el-icon><Folder /></el-icon>
+                <span>分组管理</span>
+              </el-menu-item>
+            </el-sub-menu>
             <el-menu-item index="/publish-rules">
               <el-icon><Document /></el-icon>
               <span>发布规则</span>
@@ -90,7 +101,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowDown, Collection, Connection, Document, Fold, Picture, User, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowDown, Collection, Connection, Document, Fold, Folder, Picture, Setting, User, VideoCamera } from '@element-plus/icons-vue'
 import { globalGroupId, globalGroups, updateGlobalGroups } from './stores/globalGroup'
 
 const route = useRoute()
