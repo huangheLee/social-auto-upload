@@ -156,6 +156,18 @@
               <el-input id="video-declaration" v-model="declaration" placeholder="填写抖音的声明选项原文" />
               <small v-if="!supports('declaration')" class="field-note">创作声明适用于抖音。</small>
             </label>
+            <div v-if="platforms.includes('tencent') || platforms.includes('zhihu')" class="field">
+              <span>原创标识</span>
+              <el-checkbox v-if="platforms.includes('tencent') && settings.tencent"
+                v-model="settings.tencent.claim_original" :disabled="submitting">
+                微信视频号：声明原创
+              </el-checkbox>
+              <el-select v-if="platforms.includes('zhihu') && settings.zhihu" v-model="settings.zhihu.originality"
+                aria-label="知乎原创标识" placeholder="选择知乎作品来源" :disabled="submitting">
+                <el-option label="知乎：原创" value="original" />
+                <el-option label="知乎：转载" value="reprint" />
+              </el-select>
+            </div>
             <label class="field" for="video-collection">
               <span>合集</span>
               <el-select automatic-dropdown id="video-collection" v-model="collectionId" filterable clearable
@@ -166,9 +178,9 @@
               <small v-else-if="collectionId && platforms.length" class="field-note">{{ collectionSummary }}</small>
             </label>
           </div>
-          <details v-if="platformSettings.length" class="advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
+          <details v-if="advancedPlatformSettings.length" class="advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
             <summary>其他发布设置 <span v-if="hasRequiredSettings">有平台必填项</span></summary>
-            <section v-for="item in platformSettings" :key="item.key" class="platform-settings">
+            <section v-for="item in advancedPlatformSettings" :key="item.key" class="platform-settings">
               <h3>{{ item.label }}</h3>
               <div class="settings-grid">
                 <label v-for="field in item.fields" :key="field.key" class="field" :for="`${item.key}-${field.key}`">
@@ -330,7 +342,11 @@ const platformSettings = computed(() => options.value.filter(item => platforms.v
   ...item, fields: item.video.fields.filter(field =>
     !common.has(field.key) && field.kind !== 'output' && !(collectionId.value && field.key === 'playlist')),
 })).filter(item => item.fields.length))
-const hasRequiredSettings = computed(() => platformSettings.value.some(item => item.fields.some(field => field.required)))
+const primarySettings = new Set(['claim_original', 'originality'])
+const advancedPlatformSettings = computed(() => platformSettings.value.map(item => ({
+  ...item, fields: item.fields.filter(field => !primarySettings.has(field.key)),
+})).filter(item => item.fields.length))
+const hasRequiredSettings = computed(() => advancedPlatformSettings.value.some(item => item.fields.some(field => field.required)))
 const history = computed(() => jobs.value.filter(job => job.action === 'upload-video'))
 const orderedHistory = computed(() => [
   ...history.value.filter(job => job.state === 'running'),
@@ -575,7 +591,7 @@ async function submit() {
     for (const field of item.fields) {
       const value = settings[item.key][field.key]
       if (field.required && !value && value !== 0) {
-        advancedOpen.value = true
+        if (!primarySettings.has(field.key)) advancedOpen.value = true
         error.value = `${item.label}需要填写${fieldLabels[field.key] || field.flag}`
         return
       }

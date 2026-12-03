@@ -899,7 +899,7 @@ class TencentBaseUploader(BaseVideoUploader):
     async def apply_original_statement(self, page: Page) -> None:
         # 视频号「视频标注」下拉：本项目成片经 AI 处理（TTS 配音、AI 字幕、AI 前贴片），
         # 依平台合规要求如实选「含AI生成内容」（与「内容为转载」等并列，选定即可、无需填写来源）。
-        # 注意：这与上方独立的「声明原创」复选框是两个不同字段，本项目走 AI 标注、不勾原创声明。
+        # 视频标注与独立的「声明原创」复选框分别处理。
         label_text = getattr(self, "content_label", None) or "含AI生成内容"
         try:
             entry = page.get_by_text("选择视频标注", exact=True).first
@@ -960,6 +960,34 @@ class TencentBaseUploader(BaseVideoUploader):
         except asyncio.TimeoutError:
             return "浏览器未及时返回上传进度"
 
+    async def _publish_control(self, page: Page, *, draft=False):
+        names = ("保存草稿",) if draft else ("发表", "发布")
+        for frame in page.frames:
+            actions = frame.locator(".form-btns")
+            for name in names:
+                button = actions.get_by_role("button", name=name, exact=True).filter(visible=True).first
+                if await button.count():
+                    class_name = await button.get_attribute("class", timeout=2000) or ""
+                    disabled = await button.is_disabled(timeout=2000) or "weui-desktop-btn_disabled" in class_name
+                    return button, frame, disabled
+        return None, None, False
+
+    @staticmethod
+    async def _publish_feedback(page: Page) -> str:
+        selector = '[role="alert"], .status-msg.error, .weui-desktop-form__tips_error, .weui-desktop-toast'
+        for frame in page.frames:
+            try:
+                messages = await asyncio.wait_for(
+                    frame.locator(selector).filter(visible=True).all_inner_texts(), timeout=2,
+                )
+            except (asyncio.TimeoutError, BrowserTimeoutError):
+                continue
+            for message in messages:
+                message = " ".join(message.split())
+                if message.strip("。.!！ 	") not in {"", "发布", "发表"}:
+                    return message[:180]
+        return ""
+
     async def wait_for_upload_complete(
         self, page: Page, timeout_seconds: int = 3600, max_retries: int = 3
     ) -> None:
@@ -981,17 +1009,14 @@ class TencentBaseUploader(BaseVideoUploader):
                     f"等待视频号发表按钮可用超过 {timeout_seconds} 秒。最后一次读取：{last_status}。未点击发表"
                 )
             try:
-                publish_button = page.locator('div.form-btns button:has-text("发表"):visible').first
-                if await publish_button.count():
-                    button_class = await publish_button.get_attribute("class")
-                    if (
-                        not await publish_button.is_disabled()
-                        and (not button_class or "weui-desktop-btn_disabled" not in button_class)
-                    ):
-                        tencent_logger.info(_msg("🥳", "视频上传完毕"))
-                        break
+                publish_button, _, disabled = await self._publish_control(page)
+                if publish_button is not None and not disabled:
+                    tencent_logger.info(_msg("🥳", "视频上传完毕"))
+                    break
 
                 status = await self._read_video_upload_status(page)
+                if disabled:
+                    status += "；发表按钮暂不可用"
                 now = time.monotonic()
                 elapsed_since_report = now - last_report_at
                 if elapsed_since_report >= 20 or (status != last_status and elapsed_since_report >= 5):
@@ -1023,62 +1048,57 @@ class TencentBaseUploader(BaseVideoUploader):
             except Exception:
                 await asyncio.sleep(2)
 
-    async def submit_publish(self, page: Page) -> None:
+    async def submit_publish(self, page: Page, *, ready_timeout=30, result_timeout=45) -> None:
         is_draft = getattr(self, "is_draft", False)
-        # 先等待并清理遮罩/弹窗,再等发表按钮出现
-        for wait_round in range(60):
-            await self._dismiss_switch_account_dialog(page)
-            try:
-                await page.evaluate("""() => document.querySelectorAll('.mask, .changeAccount-dialog, .common-dialog').forEach(e => e.remove())""")
-            except Exception:
-                pass
-            publish_btn = page.get_by_role("button", name="发表", exact=True).first if not is_draft else page.get_by_role("button", name="保存草稿").first
-            try:
-                if await publish_btn.count() and await publish_btn.is_visible():
-                    break
-            except Exception:
-                pass
-            await asyncio.sleep(1)
+        action = "保存草稿" if is_draft else "发表"
+        await self._dismiss_switch_account_dialog(page)
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + ready_timeout
+        tencent_logger.info(_msg("⏳", f"正在确认视频号「{action}」按钮是否可用"))
+        button_state = "未找到按钮"
+        while clock() < deadline:
+            button, frame, disabled = await self._publish_control(page, draft=is_draft)
+            if button is not None and not disabled:
+                break
+            button_state = "按钮仍为禁用状态" if disabled else "未找到按钮"
+            await asyncio.sleep(min(1, max(0, deadline - clock())))
         else:
-            tencent_logger.warning(_msg("😵", "60s 内未找到可见的发表/草稿按钮，尝试强制继续"))
-        # 点发表/草稿
-        for attempt in range(20):
-            try:
-                if await publish_btn.count():
-                    try:
-                        await publish_btn.click(timeout=4000)
-                    except Exception:
-                        await publish_btn.evaluate("el => el.click()")
-                if is_draft:
-                    await page.wait_for_url("**/post/list**", timeout=5000)
-                    tencent_logger.success(_msg("🥳", "视频草稿保存成功"))
-                else:
-                    # 发表成功后视频号可能跳 /platform（首页）、/post/list 或留在 create 页但按钮消失。
-                    # 综合判断：URL 离开 /post/create 或 发表按钮不再存在。
-                    for _ in range(10):
-                        await asyncio.sleep(1)
-                        cur = page.url
-                        if "/post/create" not in cur:
-                            tencent_logger.success(_msg("🥳", "视频发布成功"))
-                            return
-                        if not await publish_btn.count():
-                            tencent_logger.success(_msg("🥳", "视频发布成功（按钮已消失）"))
-                            return
-                    raise Exception("发表后 10s 页面未变化")
-                return
-            except Exception as exc:
-                current_url = page.url
-                if is_draft and ("post/list" in current_url or "draft" in current_url):
-                    tencent_logger.success(_msg("🥳", "视频草稿保存成功"))
+            feedback = await self._publish_feedback(page)
+            detail = f"。平台提示：{feedback}" if feedback else ""
+            raise RuntimeError(f"视频号{action}前{button_state}，未点击{action}{detail}")
+
+        initial_urls = {page.url, frame.url}
+        try:
+            await button.click(timeout=5000)
+        except BrowserTimeoutError as exc:
+            feedback = await self._publish_feedback(page)
+            detail = f"平台提示：{feedback}" if feedback else "请到视频号助手核对"
+            raise RuntimeError(f"视频号「{action}」按钮点击未得到确认，{detail}。") from exc
+        tencent_logger.info(_msg("⏳", f"已点击「{action}」，正在等待视频号确认结果"))
+
+        success_texts = ("草稿保存成功", "保存草稿成功") if is_draft else ("发布成功", "发表成功", "视频发布成功")
+        result_paths = {"/platform/post/list", "/platform/post/draft"}
+        if not is_draft:
+            result_paths.add("/platform")
+        deadline = clock() + result_timeout
+        last_feedback = ""
+        while clock() < deadline:
+            for url in {page.url, frame.url} - initial_urls:
+                destination = urlsplit(url)
+                if destination.hostname == "channels.weixin.qq.com" and destination.path.rstrip("/") in result_paths:
+                    tencent_logger.success(_msg("🥳", f"视频号{action}成功，已返回管理页面"))
                     return
-                if (not is_draft) and "/post/create" not in current_url:
-                    tencent_logger.success(_msg("🥳", "视频发布成功"))
-                    return
-                if attempt and attempt % 5 == 0:
-                    tencent_logger.warning(_msg("😵", f"发布仍未完成(第{attempt}次)，异常: {str(exc)[:60]}"))
-                tencent_logger.info(_msg("🏃", "视频正在发布中..."))
-                await asyncio.sleep(1)
-        raise RuntimeError("发布未在预期时间内完成，请检查发布页面")
+            for result_frame in page.frames:
+                for text in success_texts:
+                    if await result_frame.get_by_text(text, exact=True).filter(visible=True).count():
+                        tencent_logger.success(_msg("🥳", text))
+                        return
+            last_feedback = await self._publish_feedback(page) or last_feedback
+            if any(message in last_feedback for message in ("发表失败", "发布失败", "保存失败")):
+                raise RuntimeError(f"视频号提示：{last_feedback}")
+            await asyncio.sleep(min(1, max(0, deadline - clock())))
+        detail = f"。平台最后提示：{last_feedback}" if last_feedback else ""
+        raise RuntimeError(f"已点击视频号「{action}」，但未确认结果{detail}。请先核对作品列表，再决定是否重试")
 
 
 class TencentVideo(TencentBaseUploader):
@@ -1100,6 +1120,7 @@ class TencentVideo(TencentBaseUploader):
         debug: bool = DEBUG_MODE,
         headless: bool = LOCAL_CHROME_HEADLESS,
         collection_name: str | None = None,
+        claim_original: bool = False,
     ):
         super().__init__(
             publish_date=publish_date,
@@ -1119,6 +1140,19 @@ class TencentVideo(TencentBaseUploader):
         self.thumbnail_landscape_path = thumbnail_landscape_path
         self.thumbnail_portrait_path = thumbnail_portrait_path or thumbnail_path
         self.short_title = short_title
+        self.claim_original = claim_original
+
+    async def set_originality_claim(self, page: Page) -> None:
+        if not self.claim_original:
+            return
+        checkbox = page.get_by_role("checkbox", name="声明原创", exact=True)
+        try:
+            await checkbox.check(timeout=8000)
+            if not await checkbox.is_checked():
+                raise RuntimeError("声明原创未选中")
+        except Exception as exc:
+            raise RuntimeError("无法确认视频号的「声明原创」已选中，未点击发表") from exc
+        tencent_logger.success(_msg("🏷️", "已勾选声明原创"))
 
     async def validate_upload_args(self):
         await self.validate_base_args()
@@ -1276,6 +1310,7 @@ class TencentVideo(TencentBaseUploader):
                 await self.set_schedule_time_tencent(page, self.publish_date)
 
             await self.set_short_title(page, self.title, self.short_title)
+            await self.set_originality_claim(page)
             await self.submit_publish(page)
 
             await context.storage_state(path=self.account_file)
