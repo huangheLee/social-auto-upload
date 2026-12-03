@@ -6,52 +6,54 @@
 
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <section v-if="mode === 'accounts'" class="panel groups-panel">
-      <div class="section-heading">
+      <div class="section-heading group-heading">
         <h2>账号与分组</h2>
-        <span class="hint">{{ maintenance.checking ? '正在自动检查账号' : '每 30 分钟自动检查登录状态' }}</span>
+        <div class="group-actions">
+          <span class="hint">{{ maintenance.checking ? '正在自动检查账号' : '每 30 分钟自动检查登录状态' }}</span>
+          <el-button type="primary" :disabled="loading || running || submitting" @click="addAccount">添加账号</el-button>
+          <el-button v-show="false" :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
+        </div>
       </div>
       <el-alert v-if="maintenanceError" :title="maintenanceError" type="error" :closable="false" show-icon />
-      <div class="group-controls">
-        <el-select v-model="tableGroup" clearable placeholder="所有分组" aria-label="筛选分组">
-          <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
-        </el-select>
-        <el-input v-model.trim="newGroupName" placeholder="新分组名称" aria-label="新分组名称" @keyup.enter="createGroup" />
-        <el-button :disabled="savingGroup || !newGroupName" @click="createGroup">新建分组</el-button>
-        <el-button type="primary" :disabled="loading || running || submitting" @click="addAccount">添加账号</el-button>
-        <el-button v-show="false" :disabled="loading || running || maintenance.checking" @click="openSessionUpload()">上传会话</el-button>
-      </div>
       <details class="terminal-login">
         <summary>视频号终端登录</summary>
         <p>在有桌面的电脑上运行以下命令，用微信扫描 Chrome 窗口里的二维码。未分组账号登录后会归入同名分组。</p>
         <pre><code>uv run sau tencent login --account '视频号长夜' --headed</code></pre>
       </details>
-      <el-table :data="tableAccounts" empty-text="当前分组还没有账号">
-        <el-table-column label="平台" min-width="120">
-          <template #default="{ row }">{{ platformLabel(row.platform) }}</template>
-        </el-table-column>
-        <el-table-column prop="alias" label="账号" min-width="120" />
-        <el-table-column label="分组" min-width="140">
-          <template #default="{ row }">
-            <el-select :model-value="row.group_id" aria-label="调整账号分组" @change="moveAccount(row, $event)">
-              <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="登录状态" min-width="110">
-          <template #default="{ row }">{{ accountStatus(row) }}</template>
-        </el-table-column>
-        <el-table-column label="最近检测" min-width="155">
-          <template #default="{ row }">{{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '—' }}</template>
-        </el-table-column>
-        <el-table-column label="操作" min-width="215">
-          <template #default="{ row }">
-            <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">更新会话</el-button>
-            <el-button v-if="row.platform !== 'bilibili'" v-show="false" text size="small"
-              :disabled="running || maintenance.checking" @click="openSessionUpload(row)">上传会话</el-button>
-            <el-button text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <el-tabs v-model="tableGroup" :addable="!loading" @tab-add="createGroup">
+        <template #add-icon>
+          <span class="add-group-icon" aria-label="新建分组" title="新建分组">+</span>
+        </template>
+        <el-tab-pane v-for="group in groupTabs" :key="group.id" :label="group.name" :name="group.id" lazy>
+          <el-table v-if="tableGroup === group.id" :data="tableAccounts" empty-text="当前分组还没有账号">
+            <el-table-column label="平台" min-width="120">
+              <template #default="{ row }">{{ platformLabel(row.platform) }}</template>
+            </el-table-column>
+            <el-table-column prop="alias" label="账号" min-width="120" />
+            <el-table-column label="分组" min-width="140">
+              <template #default="{ row }">
+                <el-select :model-value="row.group_id" aria-label="调整账号分组" @change="moveAccount(row, $event)">
+                  <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="登录状态" min-width="110">
+              <template #default="{ row }">{{ accountStatus(row) }}</template>
+            </el-table-column>
+            <el-table-column label="最近检测" min-width="155">
+              <template #default="{ row }">{{ row.checked_at ? new Date(row.checked_at * 1000).toLocaleString() : '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" min-width="215">
+              <template #default="{ row }">
+                <el-button text size="small" :disabled="running || submitting" @click="updateSession(row)">更新会话</el-button>
+                <el-button v-if="row.platform !== 'bilibili'" v-show="false" text size="small"
+                  :disabled="running || maintenance.checking" @click="openSessionUpload(row)">上传会话</el-button>
+                <el-button text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
       <el-dialog v-model="sessionUploadOpen" :title="sessionUpload.replace ? '替换账号会话' : '上传本地会话'"
         width="min(510px, 94vw)" :close-on-click-modal="!uploadingSession" append-to-body>
         <el-form label-position="top" @submit.prevent="uploadSession">
@@ -228,8 +230,8 @@ const actionKeys = actionsByMode[mode]
 const maintenance = ref({ groups: [], accounts: [], checking: false })
 const groups = computed(() => [{ id: 0, name: '未分组' }, ...maintenance.value.groups])
 const accountGroup = ref(0)
-const tableGroup = ref()
-const newGroupName = ref('')
+const tableGroup = ref('all')
+const groupTabs = computed(() => [{ id: 'all', name: '所有分组' }, ...groups.value])
 const accountDialog = ref(false)
 const editingAccount = ref(null)
 const formContainer = computed(() => mode === 'accounts' ? {
@@ -242,7 +244,7 @@ const formContainer = computed(() => mode === 'accounts' ? {
 const savingGroup = ref(false)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
-const tableAccounts = computed(() => maintenance.value.accounts.filter(row => tableGroup.value == null || row.group_id === tableGroup.value))
+const tableAccounts = computed(() => maintenance.value.accounts.filter(row => tableGroup.value === 'all' || row.group_id === tableGroup.value))
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const catalog = ref([])
 const sessionUploadOpen = ref(false)
@@ -406,19 +408,37 @@ function jsonOptions(method, body) {
 }
 
 async function createGroup() {
-  if (!newGroupName.value || savingGroup.value) return
+  if (savingGroup.value) return
   savingGroup.value = true
   maintenanceError.value = ''
   try {
-    const group = await request('/account-maintenance/groups', jsonOptions('POST', { name: newGroupName.value }))
-    newGroupName.value = ''
-    await refreshMaintenance(true)
-    accountGroup.value = group.id
+    const { value } = await ElMessageBox.prompt('输入新分组名称', '新建分组', {
+      confirmButtonText: '创建',
+      cancelButtonText: '取消',
+      inputValidator: value => {
+        const name = value?.trim() || ''
+        if (!name || name.length > 60) return '分组名称需为 1–60 个字符'
+        if (groups.value.some(group => group.name === name)) return '分组名已存在'
+        return true
+      },
+    })
+    const group = await saveAccountGroup(value.trim())
+    tableGroup.value = group.id
   } catch (error) {
-    maintenanceError.value = error.message
+    if (error instanceof Error) maintenanceError.value = error.response?.data?.error || error.message
   } finally {
     savingGroup.value = false
   }
+}
+
+async function saveAccountGroup(name) {
+  const { data: group } = await axios.post(api + '/account-maintenance/groups', { name }, {
+    headers: { 'X-SAU-Web': '1' },
+  })
+  if (!maintenance.value.groups.some(item => item.id === group.id)) {
+    maintenance.value.groups.push(group)
+  }
+  return group
 }
 
 async function resolveSelectedGroup() {
@@ -426,12 +446,7 @@ async function resolveSelectedGroup() {
   const name = typeof accountGroup.value === 'string' ? accountGroup.value.trim() : ''
   if (!name || name.length > 60) throw new Error('分组名称需为 1–60 个字符')
   try {
-    const { data: group } = await axios.post(api + '/account-maintenance/groups', { name }, {
-      headers: { 'X-SAU-Web': '1' },
-    })
-    if (!maintenance.value.groups.some(item => item.id === group.id)) {
-      maintenance.value.groups.push(group)
-    }
+    const group = await saveAccountGroup(name)
     return group.id
   } catch (error) {
     if (error.response?.status !== 409) throw error
@@ -463,7 +478,7 @@ function accountStatus(row) {
 function openSessionUpload(row) {
   sessionUpload.value = {
     platform: row?.platform || 'tencent', alias: row?.alias || '',
-    group_id: row?.group_id ?? tableGroup.value ?? 0, replace: !!row,
+    group_id: row?.group_id ?? (tableGroup.value === 'all' ? 0 : tableGroup.value), replace: !!row,
   }
   sessionUploadKey.value++
   sessionUploadError.value = ''
@@ -497,7 +512,7 @@ async function uploadSession() {
 
 function addAccount() {
   editingAccount.value = null
-  accountGroup.value = tableGroup.value ?? selectedGroupId.value ?? 0
+  accountGroup.value = tableGroup.value === 'all' ? selectedGroupId.value ?? 0 : tableGroup.value
   submitError.value = ''
   accountDialog.value = true
 }
@@ -725,7 +740,11 @@ header p, .hint { color: #5d697a; }
 .selectors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .legacy-controls { display: flex; gap: 8px; margin-top: 8px; width: 100%; }
 .groups-panel { margin-bottom: 20px; }
-.group-controls { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 10px; margin-bottom: 12px; }
+.group-heading { flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.group-heading h2 { margin-bottom: 0; }
+.group-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.group-actions .hint { margin-top: 0; }
+.add-group-icon { font-size: 18px; line-height: 1; }
 .selectors .el-select { width: 100%; }
 .fields { margin: 18px 0; }
 .el-select, .el-input { width: 100%; }
@@ -742,5 +761,5 @@ input[type='file'], input[type='datetime-local'] { max-width: 100%; font: inheri
 .login-qr img { width: 200px; max-width: 100%; height: auto; image-rendering: pixelated; }
 .login-qr p { margin: 6px 0; color: #5d697a; }
 @media (max-width: 1060px) { .workspace-grid { grid-template-columns: 1fr; } }
-@media (max-width: 570px) { .group-controls { grid-template-columns: 1fr 1fr; } .selectors { grid-template-columns: 1fr; } .panel { padding: 14px; } }
+@media (max-width: 570px) { .selectors { grid-template-columns: 1fr; } .panel { padding: 14px; } }
 </style>
