@@ -107,14 +107,14 @@
             </el-form-item>
           </div>
 
-          <p v-if="command?.help" class="hint">{{ command.help }}</p>
+          <p v-if="command?.help && !isXiaohongshuLogin" class="hint">{{ command.help }}</p>
           <el-alert v-if="command?.terminalOnly" type="info" :closable="false" show-icon
             title="哔哩哔哩登录需要本机终端。请运行 sau bilibili login --account 账号别名，完成后回到工作台。" />
-          <el-alert v-else-if="command?.webBrowserLogin" type="info" :closable="false" show-icon
+          <el-alert v-else-if="command?.webBrowserLogin && !isXiaohongshuLogin" type="info" :closable="false" show-icon
             title="启动登录后，服务器浏览器会自动显示在任务记录中。" />
-          <el-alert v-else-if="command?.webQrLogin" type="info" :closable="false" show-icon
+          <el-alert v-else-if="command?.webQrLogin && !isXiaohongshuLogin" type="info" :closable="false" show-icon
             :title="`启动登录后，在任务记录中使用${qrScanner(platform)}扫码。已有有效会话时会直接完成。`" />
-          <el-alert v-else-if="operation === 'login'" type="info" :closable="false" show-icon
+          <el-alert v-else-if="operation === 'login' && !isXiaohongshuLogin" type="info" :closable="false" show-icon
             title="这个平台需要在后端电脑的图形浏览器里完成登录。无桌面的服务器可使用已有会话。" />
           <el-alert v-if="publishAction && ['douyin', 'kuaishou'].includes(platform)"
             type="warning" :closable="false" show-icon title="此操作会提交发布。填写定时时间时会提交定时发布。" />
@@ -124,24 +124,18 @@
           </p>
           <div :key="platform + operation" class="fields">
             <template v-for="field in visibleFields" :key="field.key">
-              <el-form-item :label="fieldLabel(field)" :required="field.required" :for="'field-' + field.key">
+              <el-form-item :label="fieldLabel(field)" :required="field.required && (field.key !== 'account' || mode !== 'accounts')" :for="'field-' + field.key">
                 <template v-if="field.key === 'account'">
-                  <div class="account-pickers">
-                    <el-select v-if="mode === 'note'" v-model="accountGroup" aria-label="账号分组">
-                      <el-option v-for="group in formGroups" :key="group.id" :value="group.id" :label="group.name" />
-                    </el-select>
-                    <el-select v-if="mode === 'accounts'" v-model="values.account" id="field-account" filterable :disabled="!!editingAccount" :allow-create="operation === 'login'"
-                      :default-first-option="operation === 'login'"
-                      :placeholder="operation === 'login' ? '选择账号或输入新别名' : '选择分组中的账号'">
-                      <el-option v-for="name in accounts" :key="name" :value="name" :label="name" />
-                    </el-select>
-                  </div>
+                  <el-select v-if="mode === 'note'" v-model="accountGroup" id="field-account" aria-label="账号分组">
+                    <el-option v-for="group in formGroups" :key="group.id" :value="group.id" :label="group.name" />
+                  </el-select>
+                  <output v-else id="field-account">{{ accountAlias }}</output>
                   <p v-if="mode === 'note' && accounts.length" class="hint">发布至 {{ accounts.length }} 个账号</p>
                   <div v-if="oldAccounts.length && !editingAccount" class="legacy-controls">
                     <el-select v-model="legacyAccount" placeholder="选择旧版账号" aria-label="旧版账号" clearable>
                       <el-option v-for="item in oldAccounts" :key="item.id" :label="item.name" :value="item.id" />
                     </el-select>
-                    <el-button native-type="button" :disabled="!legacyAccount || running" :loading="importing"
+                    <el-button native-type="button" :disabled="!legacyAccount || !accountAlias || running" :loading="importing"
                       @click="importAccount">迁移会话</el-button>
                   </div>
                 </template>
@@ -321,7 +315,15 @@ const formGroups = computed(() => mode === 'accounts' ? groups.value : groups.va
 const selectedGroupId = computed(() => typeof accountGroup.value === 'string'
   ? groups.value.find(group => group.name === accountGroup.value.trim())?.id
   : accountGroup.value)
+const accountAlias = computed(() => {
+  if (editingAccount.value) return editingAccount.value.alias
+  const groupName = typeof accountGroup.value === 'string' ? accountGroup.value.trim()
+    : groups.value.find(group => group.id === accountGroup.value)?.name
+  if (!groupName || !platform.value) return ''
+  return (platformLabel(platform.value) + groupName).replace(/[\\\/<>:"|?*\x00-\x1f]|\.+$/g, '_')
+})
 const operation = computed(() => operations.value[0]?.key || '')
+const isXiaohongshuLogin = computed(() => platform.value === 'xiaohongshu' && operation.value === 'login')
 const visibleJobs = computed(() => jobs.value.filter(job => actionKeys.includes(job.action)))
 const command = computed(() => operations.value.find(item => item.key === operation.value))
 const visibleFields = computed(() => command.value?.fields.filter(field => field.kind !== 'output') || [])
@@ -381,12 +383,6 @@ watch(eligiblePlatforms, available => {
   if (!available.some(item => item.key === platform.value)) platform.value = available[0]?.key || ''
 })
 
-watch(platform, () => {
-  values.value.account = ''
-})
-watch(accountGroup, () => {
-  if (mode === 'note') values.value.account = ''
-})
 watch(formGroups, available => {
   if (mode === 'note' && !available.some(group => group.id === accountGroup.value)) {
     accountGroup.value = available[0]?.id
@@ -508,17 +504,14 @@ async function uploadSession() {
 function addAccount() {
   editingAccount.value = null
   accountGroup.value = tableGroup.value ?? selectedGroupId.value ?? 0
-  values.value.account = ''
   submitError.value = ''
   accountDialog.value = true
 }
 
-async function updateSession(row) {
+function updateSession(row) {
   editingAccount.value = row
   platform.value = row.platform
   accountGroup.value = row.group_id
-  await nextTick()
-  values.value.account = row.alias
   submitError.value = ''
   accountDialog.value = true
 }
@@ -550,15 +543,12 @@ async function checkAccount(row) {
   }
 }
 
-watch(command, (next, previous) => {
-  const alias = next?.fields.some(field => field.key === 'account') &&
-    previous?.fields.some(field => field.key === 'account') ? values.value.account : ''
+watch(command, next => {
   values.value = Object.fromEntries(next?.fields.map(field => [
     field.key, field.kind === 'browser'
       ? (operation.value === 'login' ? ((next.webBrowserLogin || next.webQrLogin) ? 'headless' : 'headed') : (field.default === false ? 'headed' : 'headless'))
       : field.default ?? '',
   ]) || [])
-  if (alias) values.value.account = alias
   files.value = {}
   legacyMaterial.value = undefined
   directConnection.value = false
@@ -602,7 +592,7 @@ async function importAccount() {
   if (importing.value || !legacyAccount.value) return
   const key = platform.value
   const row = oldAccounts.value.find(item => item.id === legacyAccount.value)
-  const alias = values.value.account?.trim() || row.name.trim()
+  const alias = accountAlias.value
   importing.value = true
   submitError.value = ''
   try {
@@ -617,7 +607,6 @@ async function importAccount() {
         platform: key, alias, group_id: groupId,
       }))
       await refreshMaintenance(true)
-      values.value.account = alias
       legacyAccount.value = undefined
     }
   } catch (error) {
@@ -641,7 +630,7 @@ async function submit() {
   }
   for (const field of visibleFields.value) {
     if (mode === 'note' && field.key === 'account') continue
-    const value = values.value[field.key]
+    const value = field.key === 'account' ? accountAlias.value : values.value[field.key]
     if (field.key === 'proxy' && directConnection.value) {
       data.append(field.key, '')
     } else if (field.key === 'file' && legacyMaterial.value) {
@@ -669,7 +658,7 @@ async function submit() {
     if (operation.value === 'login') data.append('account_group', await resolveSelectedGroup())
     if (publishAction.value || operation.value === 'delete') {
       await ElMessageBox.confirm(
-        `确认在${platformLabel(platform.value)}执行「${submitLabel.value}」？账号：${publishAccounts.join('、') || values.value.account}`,
+        `确认在${platformLabel(platform.value)}执行「${submitLabel.value}」？账号：${publishAccounts.join('、') || accountAlias.value}`,
         '确认操作', { confirmButtonText: '执行', cancelButtonText: '取消', type: 'warning' },
       )
       data.append('confirmed', '1')
@@ -743,8 +732,6 @@ header p, .hint { color: #5d697a; }
 .legacy-controls { display: flex; gap: 8px; margin-top: 8px; width: 100%; }
 .groups-panel { margin-bottom: 20px; }
 .group-controls { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 10px; margin-bottom: 12px; }
-.account-pickers { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; width: 100%; }
-.account-pickers > :only-child { grid-column: 1 / -1; }
 .selectors .el-select { width: 100%; }
 .fields { margin: 18px 0; }
 .el-select, .el-input { width: 100%; }
