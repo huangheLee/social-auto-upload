@@ -94,9 +94,16 @@
         <el-form v-if="operations.length" label-position="top" @submit.prevent="submit">
           <div class="selectors">
             <el-form-item label="平台">
-              <el-select v-model="platform" filterable aria-label="平台">
+              <el-select v-model="platform" filterable aria-label="平台" :disabled="!!editingAccount || submitting">
                 <el-option v-for="item in eligiblePlatforms" :key="item.key" :value="item.key" :label="item.label" />
               </el-select>
+            </el-form-item>
+            <el-form-item v-if="mode === 'accounts'" label="分组">
+              <el-select v-model="accountGroup" filterable allow-create default-first-option
+                aria-label="账号分组" placeholder="选择分组或输入新分组名" :disabled="!!editingAccount || submitting">
+                <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
+              </el-select>
+              <small v-if="!editingAccount" class="hint">输入新分组名后按回车。</small>
             </el-form-item>
           </div>
 
@@ -120,7 +127,7 @@
               <el-form-item :label="fieldLabel(field)" :required="field.required" :for="'field-' + field.key">
                 <template v-if="field.key === 'account'">
                   <div class="account-pickers">
-                    <el-select v-model="accountGroup" :disabled="!!editingAccount" aria-label="账号分组">
+                    <el-select v-if="mode === 'note'" v-model="accountGroup" aria-label="账号分组">
                       <el-option v-for="group in formGroups" :key="group.id" :value="group.id" :label="group.name" />
                     </el-select>
                     <el-select v-if="mode === 'accounts'" v-model="values.account" id="field-account" filterable :disabled="!!editingAccount" :allow-create="operation === 'login'"
@@ -258,7 +265,7 @@ const sessionPlatforms = computed(() => catalog.value.filter(item =>
   item.key !== 'bilibili' && item.actions.some(action => action.key === 'login')))
 const requiresIdentity = computed(() => ['dayu', 'wechat', 'xueqiu', 'zhihu'].includes(sessionUpload.value.platform))
 const accounts = computed(() => maintenance.value.accounts
-  .filter(row => row.platform === platform.value && row.group_id === accountGroup.value)
+  .filter(row => row.platform === platform.value && row.group_id === selectedGroupId.value)
   .map(row => row.alias))
 const oldAccounts = ref([])
 const oldMaterials = ref([])
@@ -311,6 +318,9 @@ const operations = computed(() => (eligiblePlatforms.value.find(item => item.key
   .filter(action => actionKeys.includes(action.key)))
 const formGroups = computed(() => mode === 'accounts' ? groups.value : groups.value.filter(group =>
   maintenance.value.accounts.some(row => row.platform === platform.value && row.group_id === group.id)))
+const selectedGroupId = computed(() => typeof accountGroup.value === 'string'
+  ? groups.value.find(group => group.name === accountGroup.value.trim())?.id
+  : accountGroup.value)
 const operation = computed(() => operations.value[0]?.key || '')
 const visibleJobs = computed(() => jobs.value.filter(job => actionKeys.includes(job.action)))
 const command = computed(() => operations.value.find(item => item.key === operation.value))
@@ -374,7 +384,9 @@ watch(eligiblePlatforms, available => {
 watch(platform, () => {
   values.value.account = ''
 })
-watch(accountGroup, () => { values.value.account = '' })
+watch(accountGroup, () => {
+  if (mode === 'note') values.value.account = ''
+})
 watch(formGroups, available => {
   if (mode === 'note' && !available.some(group => group.id === accountGroup.value)) {
     accountGroup.value = available[0]?.id
@@ -416,6 +428,27 @@ async function createGroup() {
     maintenanceError.value = error.message
   } finally {
     savingGroup.value = false
+  }
+}
+
+async function resolveSelectedGroup() {
+  if (selectedGroupId.value != null) return selectedGroupId.value
+  const name = typeof accountGroup.value === 'string' ? accountGroup.value.trim() : ''
+  if (!name || name.length > 60) throw new Error('分组名称需为 1–60 个字符')
+  try {
+    const { data: group } = await axios.post(api + '/account-maintenance/groups', { name }, {
+      headers: { 'X-SAU-Web': '1' },
+    })
+    if (!maintenance.value.groups.some(item => item.id === group.id)) {
+      maintenance.value.groups.push(group)
+    }
+    return group.id
+  } catch (error) {
+    if (error.response?.status !== 409) throw error
+    await refreshMaintenance()
+    const existing = groups.value.find(group => group.name === name)
+    if (!existing) throw error
+    return existing.id
   }
 }
 
@@ -474,7 +507,7 @@ async function uploadSession() {
 
 function addAccount() {
   editingAccount.value = null
-  accountGroup.value = tableGroup.value ?? accountGroup.value
+  accountGroup.value = tableGroup.value ?? selectedGroupId.value ?? 0
   values.value.account = ''
   submitError.value = ''
   accountDialog.value = true
@@ -573,6 +606,7 @@ async function importAccount() {
   importing.value = true
   submitError.value = ''
   try {
+    const groupId = await resolveSelectedGroup()
     await request('/legacy/accounts/' + key, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-SAU-Web': '1' },
@@ -580,14 +614,14 @@ async function importAccount() {
     })
     if (platform.value === key) {
       await request('/account-maintenance/membership', jsonOptions('PUT', {
-        platform: key, alias, group_id: accountGroup.value,
+        platform: key, alias, group_id: groupId,
       }))
       await refreshMaintenance(true)
       values.value.account = alias
       legacyAccount.value = undefined
     }
   } catch (error) {
-    if (platform.value === key) submitError.value = error.message
+    if (platform.value === key) submitError.value = error.response?.data?.error || error.message
   } finally {
     importing.value = false
   }
@@ -599,7 +633,6 @@ async function submit() {
   const data = new FormData()
   data.append('platform', platform.value)
   data.append('action', operation.value)
-  if (operation.value === 'login') data.append('account_group', accountGroup.value)
   const publishAccounts = mode === 'note' ? [...accounts.value] : []
   if (mode === 'note') {
     if (!publishAccounts.length) return
@@ -633,6 +666,7 @@ async function submit() {
   }
   submitting.value = true
   try {
+    if (operation.value === 'login') data.append('account_group', await resolveSelectedGroup())
     if (publishAction.value || operation.value === 'delete') {
       await ElMessageBox.confirm(
         `确认在${platformLabel(platform.value)}执行「${submitLabel.value}」？账号：${publishAccounts.join('、') || values.value.account}`,
@@ -710,6 +744,8 @@ header p, .hint { color: #5d697a; }
 .groups-panel { margin-bottom: 20px; }
 .group-controls { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 10px; margin-bottom: 12px; }
 .account-pickers { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; width: 100%; }
+.account-pickers > :only-child { grid-column: 1 / -1; }
+.selectors .el-select { width: 100%; }
 .fields { margin: 18px 0; }
 .el-select, .el-input { width: 100%; }
 .el-alert { margin-bottom: 12px; }
