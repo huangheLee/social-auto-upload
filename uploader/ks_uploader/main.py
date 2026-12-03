@@ -530,6 +530,21 @@ class KSBaseUploader(BaseVideoUploader):
             await asyncio.sleep(0.5)
 
 
+def validate_kuaishou_video_cover(file_path: str | Path) -> Path:
+    from cv2 import IMREAD_UNCHANGED, imdecode
+    from numpy import frombuffer, uint8
+
+    path = BaseVideoUploader.validate_image_file(file_path)
+    data = path.read_bytes()
+    image = imdecode(frombuffer(data, dtype=uint8), IMREAD_UNCHANGED) if data else None
+    if image is None:
+        raise ValueError("无法读取快手封面图片，请更换有效图片")
+    height, width = image.shape[:2]
+    if width <= 400 or height <= 400:
+        raise ValueError(f"快手封面宽和高都必须大于 400 px，当前为 {width} × {height} px")
+    return path
+
+
 class KSVideo(KSBaseUploader):
     def __init__(
         self,
@@ -604,7 +619,7 @@ class KSVideo(KSBaseUploader):
             raise ValueError("快手视频上传时，title 是必须的")
         self.file_path = str(self.validate_video_file(self.file_path))
         if self.thumbnail_path:
-            self.thumbnail_path = str(self.validate_image_file(self.thumbnail_path))
+            self.thumbnail_path = str(validate_kuaishou_video_cover(self.thumbnail_path))
 
     async def handle_upload_error(self, page: Page):
         kuaishou_logger.warning(_msg("😵", "视频上传摔了一跤，马上重新上传"))

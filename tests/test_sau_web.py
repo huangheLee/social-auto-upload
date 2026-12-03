@@ -348,12 +348,21 @@ class WebWorkspaceTests(unittest.TestCase):
                     "targets": selected, "shared": {"title": "标题", "collection": "合集"},
                 }
 
-                def data():
+                from cv2 import imencode
+                from numpy import zeros
+
+                def data(width=401, height=401):
+                    _, cover = imencode(".png", zeros((height, width, 3), dtype="uint8"))
                     return {"config": json.dumps(config), "confirmed": "1",
                             "video": (io.BytesIO(b"video"), "video.mp4"),
-                            "cover": (io.BytesIO(b"image"), "cover.png")}
+                            "cover": (io.BytesIO(cover.tobytes()), "cover.png")}
 
                 with patch("sau_web.execute_cli", side_effect=[0, 1]) as execute:
+                    for width, height in ((400, 401), (401, 400)):
+                        rejected = self.client.post("/web/video-batches", data=data(width, height), headers=self.headers)
+                        self.assertEqual(rejected.status_code, 400)
+                        self.assertIn(f"{width} × {height} px", rejected.get_json()["error"])
+                    execute.assert_not_called()
                     response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                     self.assertEqual(response.status_code, 202, response.get_json())
                     url = "/web/jobs/" + response.get_json()["id"]

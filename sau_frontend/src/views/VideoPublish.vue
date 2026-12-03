@@ -103,7 +103,7 @@
                     :aria-label="`选择第 ${index + 1} 条视频的封面文件`"
                     @change="selectRowCover(row, $event.target.files[0])" />
                   <div v-if="row.cover" class="media-preview">
-                    <img :src="row.coverPreview" alt="封面预览" class="row-preview" />
+                    <img :src="row.coverPreview" alt="封面预览" class="row-preview" @load="readCoverSize(row, $event)" />
                     <div class="media-preview-actions">
                       <label class="media-replace" :for="`video-cover-${row.id}-upload`">更换封面</label>
                       <el-button size="small" text @click="clearRowCover(row)">移除封面</el-button>
@@ -119,8 +119,10 @@
                   <el-input :id="`video-cover-${row.id}-url`" v-model="row.coverUrl" class="media-url"
                     placeholder="粘贴封面图片直链" />
                   <img v-if="previewUrl(row.coverUrl)" :src="previewUrl(row.coverUrl)"
-                    alt="封面预览" class="row-preview" loading="lazy" />
+                    alt="封面预览" class="row-preview" loading="lazy" @load="readCoverSize(row, $event)" />
                 </template>
+                <small v-if="kuaishouCoverError(row)" class="missing" role="status">{{ kuaishouCoverError(row) }}</small>
+                <small v-else-if="platforms.includes('kuaishou')" class="field-note">快手自定义封面的宽和高都须大于 400 px。</small>
               </div>
             </div>
             <div v-if="rows.length > 1" class="row-actions">
@@ -284,7 +286,7 @@ const previewOrientation = ref('landscape')
 let nextRowId = 0
 function newRow() {
   return { id: nextRowId++, source: 'upload', url: '', title: '', author: '', description: '', file: null, cover: null,
-    preview: '', coverSource: 'upload', coverUrl: '', coverPreview: '', previewError: false, duration: null }
+    preview: '', coverSource: 'upload', coverUrl: '', coverPreview: '', coverSize: null, previewError: false, duration: null }
 }
 const rows = ref([newRow()])
 const selectedRows = ref(new Set())
@@ -331,7 +333,7 @@ watch(availablePlatforms, available => {
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const missingPlatforms = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
 const canSubmit = computed(() => !loading.value && !submitting.value && targets.value.length > 0
-  && !missingPlatforms.value.length && rows.value.length > 0 && rows.value.every(hasVideoSource))
+  && !missingPlatforms.value.length && rows.value.length > 0 && rows.value.every(row => hasVideoSource(row) && !kuaishouCoverError(row)))
 const selectedCollection = computed(() => collections.value.find(item => item.id === collectionId.value))
 const mappedPlatforms = computed(() => platforms.value.filter(key => selectedCollection.value?.mappings[key]))
 const collectionSummary = computed(() => platforms.value.map(key => {
@@ -462,10 +464,24 @@ function clearRowCover(row) {
   document.getElementById(`video-cover-${row.id}-upload`).value = ''
 }
 
+function readCoverSize(row, event) {
+  const image = event.currentTarget
+  row.coverSize = { source: image.getAttribute('src'), width: image.naturalWidth, height: image.naturalHeight }
+}
+
+function kuaishouCoverError(row) {
+  const size = row.coverSize
+  const source = row.coverSource === 'url' ? previewUrl(row.coverUrl) : row.coverPreview
+  if (!platforms.value.includes('kuaishou') || !size || size.source !== source) return ''
+  if (size.width > 400 && size.height > 400) return ''
+  return `快手封面宽和高都须大于 400 px，当前为 ${size.width} × ${size.height} px。`
+}
+
 function selectRowCover(row, file) {
   if (row.coverPreview) URL.revokeObjectURL(row.coverPreview)
   row.cover = file || null
   row.coverPreview = file ? URL.createObjectURL(file) : ''
+  row.coverSize = null
 }
 
 function readRowDuration(row, event) {
@@ -578,6 +594,11 @@ async function submit() {
     }
     if (platforms.value.includes('bilibili') && !row.description.trim()) {
       error.value = prefix + '哔哩哔哩需要填写介绍'
+      return
+    }
+    const coverError = kuaishouCoverError(row)
+    if (coverError) {
+      error.value = prefix + coverError
       return
     }
     if (platforms.value.includes('dayu') && !(row.coverSource === 'url' ? row.coverUrl.trim() : row.cover)) {

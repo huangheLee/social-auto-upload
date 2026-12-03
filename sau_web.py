@@ -34,6 +34,7 @@ from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
+from uploader.ks_uploader.main import validate_kuaishou_video_cover
 from utils.video_url import download_cover_url, download_video_url
 from utils.login_browser_view import (
     LOGIN_BROWSER_ENV, LOGIN_DOMAINS, LOGIN_KEYS, TASK_BROWSER_ENV, TASK_BROWSER_FRAME,
@@ -1119,8 +1120,6 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
     video_url = config.get("video_url", "")
     if not isinstance(video_url, str) or uploaded == bool(video_url.strip()):
         raise ValueError("请选择上传视频或填写视频直链")
-    video_path = (save_file(video, directory / "video") if uploaded
-                  else download_video_url(video_url, directory / "video"))
     cover = request.files.get(f"cover{media_suffix}")
     cover_url = config.get("cover_url", "")
     uploaded_cover = bool(cover and cover.filename)
@@ -1131,6 +1130,10 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
         cover_path = save_file(cover, directory / "cover")
     elif cover_url.strip():
         cover_path = download_cover_url(cover_url, directory / "cover")
+    if cover_path and "kuaishou" in keys:
+        validate_kuaishou_video_cover(cover_path)
+    video_path = (save_file(video, directory / "video") if uploaded
+                  else download_video_url(video_url, directory / "video"))
     by_platform = {}
     for platform in dict.fromkeys(keys):
         selected = commands[platform].choices["upload-video"]
