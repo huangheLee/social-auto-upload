@@ -14,6 +14,9 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     SAU_WEB_CONTAINER=1 \
     PYTHONUNBUFFERED=1
 
+ARG PIP_INDEX_URL
+RUN python -m pip install --no-cache-dir 'setuptools==80.9.0' 'wheel==0.45.1'
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/*
@@ -26,9 +29,10 @@ COPY . .
 COPY --from=builder /frontend/dist /app/sau_frontend/dist
 
 RUN cp conf.example.py conf.py \
-    && pip install --no-cache-dir '.[web]' 'gunicorn==23.0.0' \
-    && patchright install --with-deps chromium \
-    && python sau_cli.py article setup
+    && python -m pip install --no-cache-dir --no-build-isolation '.[web]' 'gunicorn==23.0.0'
+
+RUN patchright install --with-deps chromium
+RUN python sau_cli.py article setup
 
 EXPOSE 5409
 
