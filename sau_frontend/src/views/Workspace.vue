@@ -67,9 +67,16 @@
         <el-table-column label="备注" min-width="170">
           <template #default="{ row }">
             <span v-if="row.loginState">{{ accountRemark(row) }}</span>
-            <input v-else class="account-remark" :value="accountRemark(row)" :aria-label="`账号备注 ${row.alias}`"
-              :title="row.alias" maxlength="120" :disabled="savingRemarks.has(accountRowKey(row))"
-              @change="saveAccountRemark(row, $event)" @keydown.enter="finishRemarkEdit" />
+            <div v-else class="account-remark-field">
+              <input class="account-remark" :value="accountRemark(row)" :aria-label="`账号备注 ${row.alias}`"
+                :title="row.alias" maxlength="120" :disabled="savingRemarks.has(accountRowKey(row))"
+                @change="saveAccountRemark(row, $event)" @keydown.enter="finishRemarkEdit" />
+              <a v-if="platformWorks(row.platform)" class="account-works-link" :href="platformWorks(row.platform)"
+                target="_blank" rel="noopener noreferrer" :title="accountWorksLabel(row)"
+                :aria-label="accountWorksLabel(row)">
+                <el-icon><Link /></el-icon>
+              </a>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="分组" min-width="140">
@@ -268,7 +275,9 @@ import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { updateGlobalGroups, usePageGroupIds } from '../stores/globalGroup'
+import { Link } from '@element-plus/icons-vue'
 import { useListOrder } from '../utils/listOrder'
+import { platformWorks, platformWorksMenu } from '../utils/platformLinks'
 
 const { mode } = defineProps({ mode: { type: String, required: true } })
 const actionsByMode = { accounts: ['login', 'check'], note: ['upload-note', 'upload-article'] }
@@ -613,6 +622,11 @@ function accountRowKey(row) {
 function defaultAccountRemark(platform, groupId) {
   const name = groups.value.find(group => group.id === groupId)?.name || '未分组'
   return platformLabel(platform) + name
+}
+
+function accountWorksLabel(row) {
+  const menu = platformWorksMenu(row.platform)
+  return `查看${accountRemark(row)}的作品${menu ? `（${menu}）` : ''}，在新标签页打开`
 }
 
 function accountRemark(row) {
@@ -989,6 +1003,10 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .add-account-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .add-account-row .add-account-platform { width: min(240px, 100%); }
 .account-remark { box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 10px; border: 1px solid #dcdfe6; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
+.account-remark-field { display: flex; align-items: center; gap: 6px; }
+.account-remark-field .account-remark { min-width: 0; }
+.account-works-link { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; height: 30px; color: var(--el-color-primary-dark-2); border-radius: 4px; }
+.account-works-link:hover, .account-works-link:focus-visible { background: var(--el-color-primary-light-9); }
 .account-remark:focus { outline: 1px solid #409eff; outline-offset: -1px; }
 .group-strip { display: flex; align-items: end; gap: 8px; margin: 12px 0 0; border-bottom: 1px solid var(--el-border-color-light); }
 .group-list { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }

@@ -53,7 +53,12 @@
           </template>
           <template #default="{ row }">
             <div v-if="row.id !== 'new'" class="collection-name">
-              <span :class="{ 'unlinked-collection': !row.mappings[platform] }">{{ row.mappings[platform] || '未关联' }}</span>
+              <a v-if="collectionLinks[platform]" class="platform-collection-link"
+                :href="collectionLinks[platform].href" target="_blank" rel="noopener noreferrer"
+                :title="collectionLinkLabel(platform)" :aria-label="`${row.mappings[platform] || '未关联'}，${collectionLinkLabel(platform)}`">
+                <span>{{ row.mappings[platform] || '未关联' }}</span><el-icon><Link /></el-icon>
+              </a>
+              <span v-else :class="{ 'unlinked-collection': !row.mappings[platform] }">{{ row.mappings[platform] || '未关联' }}</span>
               <button type="button" class="collection-icon collection-edit"
                 :aria-label="`修改${row.name}的${platformLabel(platform)}合集关联`"
                 title="修改合集关联" :disabled="unavailable" @click="editLink(row, platform)">
@@ -119,11 +124,12 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { EditPen } from '@element-plus/icons-vue'
+import { EditPen, Link } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import OrderHandle from '../components/OrderHandle.vue'
 import { useListOrder } from '../utils/listOrder'
+import { platformCollectionLink } from '../utils/platformLinks'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/collections'
@@ -165,6 +171,9 @@ const platformOrder = useListOrder(() => `collection-platforms:${kind.value}`, c
   ...visibleCollections.value.flatMap(row => Object.keys(row.mappings)),
 ])]))
 const columns = platformOrder.items
+const collectionLinks = computed(() => Object.fromEntries(
+  columns.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
+))
 const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !columns.value.includes(platform.key)))
 const showAddColumn = computed(() => addingColumn.value || availablePlatforms.value.length)
 
@@ -174,6 +183,11 @@ function collectionCellSpan({ row, columnIndex }) {
 
 function platformLabel(key) {
   return catalog.value.find(platform => platform.key === key)?.label || key
+}
+
+function collectionLinkLabel(platform) {
+  const { menu } = collectionLinks.value[platform]
+  return `打开${platformLabel(platform)}合集列表${menu ? `（${menu}）` : ''}，在新标签页打开`
 }
 
 function knownNames(platform) {
@@ -425,6 +439,8 @@ onMounted(async () => {
 .collection-name:hover .collection-icon, .collection-name:focus-within .collection-icon { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .collection-name .collection-icon { opacity: 1; pointer-events: auto; } }
 .dialog-actions { display: flex; justify-content: flex-end; }
+.platform-collection-link { display: inline-flex; align-items: center; gap: 4px; color: var(--el-color-primary-dark-2); }
+.platform-collection-link:hover { text-decoration: underline; }
 .unlinked-collection { color: #66758a; }
 .dialog-actions { margin: 16px 0 0; }
 </style>
