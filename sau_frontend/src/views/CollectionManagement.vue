@@ -18,6 +18,9 @@
               <button v-else type="button" class="collection-icon collection-add" aria-label="添加合集"
                 title="添加合集" :disabled="unavailable" @click="addRow">+</button>
             </div>
+            <el-input v-else-if="nameDraft?.id === row.id" ref="nameInput" v-model="nameDraft.name"
+              aria-label="修改本地合集名称" maxlength="80" :disabled="saving"
+              @keydown.enter="saveName(row, $event)" @keydown.esc="cancelNameEdit" />
             <div v-else class="collection-name">
               <span>{{ row.name }}</span>
               <button type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${row.name}`"
@@ -57,7 +60,7 @@
         </el-table-column>
         <el-table-column v-if="showAddColumn" key="new-platform" :width="addingColumn ? 210 : 64">
           <template #header>
-            <el-select v-if="addingColumn" ref="newColumnSelect" filterable
+            <el-select v-if="addingColumn" ref="newColumnSelect" filterable automatic-dropdown
               aria-label="新平台列" placeholder="选择平台" :disabled="saving"
               @change="saveColumn" @keydown.esc="cancelColumn">
               <el-option v-for="platform in availablePlatforms" :key="platform.key"
@@ -69,20 +72,6 @@
         </el-table-column>
       </el-table>
     </section>
-
-    <el-dialog v-model="nameOpen" title="修改本地合集名称"
-      width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
-      <el-form label-position="top" :disabled="saving" @submit.prevent="saveName">
-        <el-form-item label="本地合集名称">
-          <el-input v-model="nameDraft.name" maxlength="80" />
-        </el-form-item>
-        <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
-        <div class="dialog-actions">
-          <el-button :disabled="saving" @click="nameOpen = false">取消</el-button>
-          <el-button type="primary" native-type="submit" :loading="saving">保存</el-button>
-        </div>
-      </el-form>
-    </el-dialog>
 
     <el-dialog v-model="platformOpen" title="维护平台合集选项"
       width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
@@ -124,9 +113,9 @@ const loading = ref(true)
 const saving = ref(false)
 const loadError = ref('')
 const actionError = ref('')
-const nameOpen = ref(false)
 const platformOpen = ref(false)
-const nameDraft = ref({})
+const nameDraft = ref(null)
+const nameInput = ref(null)
 const platformDraft = ref({})
 const newRow = ref(null)
 const newColumn = ref(null)
@@ -166,10 +155,15 @@ function knownNames(platform) {
   ])]
 }
 
-function editName(row) {
-  nameDraft.value = { ...row }
-  actionError.value = ''
-  nameOpen.value = true
+async function editName(row) {
+  nameDraft.value = { id: row.id, name: row.name }
+  await nextTick()
+  nameInput.value?.focus()
+  nameInput.value?.select()
+}
+
+function cancelNameEdit() {
+  if (!saving.value) nameDraft.value = null
 }
 
 function editPlatform(platform) {
@@ -246,20 +240,27 @@ async function saveRow(row) {
     .sort((first, second) => first.name.localeCompare(second.name, 'zh-CN'))
 }
 
-async function saveName() {
-  if (saving.value) return
-  if (!nameDraft.value.name.trim()) {
-    actionError.value = '请填写本地合集名称'
+async function saveName(row, event) {
+  if (saving.value || event.isComposing || event.keyCode === 229) return
+  const name = nameDraft.value.name.trim()
+  if (!name) {
+    ElMessage.warning('请填写本地合集名称')
+    return
+  }
+  if (name === row.name) {
+    cancelNameEdit()
     return
   }
   saving.value = true
   try {
-    await saveRow(nameDraft.value)
-    nameOpen.value = false
+    await saveRow({ ...row, name })
+    nameDraft.value = null
   } catch (cause) {
-    actionError.value = cause.response?.data?.error || '保存合集失败'
+    ElMessage.error(cause.response?.data?.error || '保存合集失败')
   } finally {
     saving.value = false
+    await nextTick()
+    nameInput.value?.focus()
   }
 }
 
