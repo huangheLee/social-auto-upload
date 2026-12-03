@@ -158,6 +158,23 @@ def save_collection_platform_options(kind, platform):
     return jsonify(kind=kind, platform=platform, names=names)
 
 
+@web.delete("/collections/platform-options/<kind>/<platform>")
+def delete_collection_platform_options(kind, platform):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    if kind not in ("video", "note") or platform not in collection_platforms(kind):
+        return jsonify(error="请选择支持的平台"), 400
+    with collection_database(BASE_DIR) as connection:
+        connection.execute("DELETE FROM collection_platform_options WHERE kind = ? AND platform = ?", (kind, platform))
+        for row in connection.execute("SELECT * FROM collections WHERE kind = ?", (kind,)).fetchall():
+            mappings = collection_record(row)["mappings"]
+            if platform in mappings:
+                del mappings[platform]
+                connection.execute("UPDATE collections SET mappings = ? WHERE id = ?",
+                                   (json.dumps(mappings, ensure_ascii=False), row["id"]))
+    return jsonify(ok=True)
+
+
 @web.post("/collections")
 @web.put("/collections/<int:collection_id>")
 def save_collection(collection_id=None):

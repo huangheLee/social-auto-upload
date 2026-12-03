@@ -15,16 +15,30 @@
               <el-input v-if="addingRow" ref="newRowInput" v-model="newRow.name" maxlength="80"
                 aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
                 @keydown.enter="submitRow" @keydown.esc="cancelRow" />
-              <el-button v-else type="primary" plain :disabled="unavailable" @click="addRow">添加合集</el-button>
+              <button v-else type="button" class="collection-icon collection-add" aria-label="添加合集"
+                title="添加合集" :disabled="unavailable" @click="addRow">+</button>
             </div>
-            <span v-else>{{ row.name }}</span>
+            <div v-else class="collection-name">
+              <span>{{ row.name }}</span>
+              <button type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${row.name}`"
+                title="修改合集名称" :disabled="unavailable" @click="editName(row)">
+                <el-icon><EditPen /></el-icon>
+              </button>
+              <button type="button" class="collection-icon collection-remove" :aria-label="`删除合集 ${row.name}`"
+                title="删除合集" :disabled="unavailable" @click="remove(row)">×</button>
+            </div>
           </template>
         </el-table-column>
         <el-table-column v-for="platform in columns" :key="platform" :min-width="210">
           <template #header>
-            <div class="platform-heading">
+            <div class="collection-name">
               <span>{{ platformLabel(platform) }}</span>
-              <el-button link type="primary" :disabled="unavailable" @click="editPlatform(platform)">维护选项</el-button>
+              <button type="button" class="collection-icon collection-edit" :aria-label="`修改${platformLabel(platform)}合集选项`"
+                title="修改平台合集选项" :disabled="unavailable" @click="editPlatform(platform)">
+                <el-icon><EditPen /></el-icon>
+              </button>
+              <button type="button" class="collection-icon collection-remove" :aria-label="`删除${platformLabel(platform)}平台列`"
+                title="删除平台列" :disabled="unavailable" @click="removePlatform(platform)">×</button>
             </div>
           </template>
           <template #default="{ row }">
@@ -41,7 +55,7 @@
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column v-if="showAddColumn" key="new-platform" :width="addingColumn ? 210 : 116">
+        <el-table-column v-if="showAddColumn" key="new-platform" :width="addingColumn ? 210 : 64">
           <template #header>
             <el-select v-if="addingColumn" ref="newColumnSelect" filterable
               aria-label="新平台列" placeholder="选择平台" :disabled="saving"
@@ -49,15 +63,8 @@
               <el-option v-for="platform in availablePlatforms" :key="platform.key"
                 :label="platform.label" :value="platform.key" />
             </el-select>
-            <el-button v-else plain size="small" :disabled="unavailable" @click="addColumn">关联平台</el-button>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="122">
-          <template #default="{ row }">
-            <template v-if="row.id !== 'new'">
-              <el-button link type="primary" :disabled="unavailable" @click="editName(row)">改名</el-button>
-              <el-button link type="danger" :disabled="unavailable" @click="remove(row)">删除</el-button>
-            </template>
+            <button v-else type="button" class="collection-icon collection-add" aria-label="关联平台"
+              title="关联平台" :disabled="unavailable" @click="addColumn">+</button>
           </template>
         </el-table-column>
       </el-table>
@@ -102,6 +109,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
+import { EditPen } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 
@@ -144,7 +152,7 @@ const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platfor
 const showAddColumn = computed(() => addingColumn.value || availablePlatforms.value.length)
 
 function collectionCellSpan({ row, columnIndex }) {
-  if (row.id === 'new') return columnIndex === 0 ? [1, columns.value.length + (showAddColumn.value ? 3 : 2)] : [0, 0]
+  if (row.id === 'new') return columnIndex === 0 ? [1, columns.value.length + (showAddColumn.value ? 2 : 1)] : [0, 0]
 }
 
 function platformLabel(key) {
@@ -314,6 +322,29 @@ async function remove(row) {
   }
 }
 
+async function removePlatform(platform) {
+  const selectedKind = kind.value
+  try {
+    await ElMessageBox.confirm(`删除「${platformLabel(platform)}」平台列及该列的所有合集关联？`, '删除平台列', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  saving.value = true
+  try {
+    await axios.delete(`${endpoint}/platform-options/${selectedKind}/${platform}`, config)
+    platformOptions.value = platformOptions.value.filter(row => row.kind !== selectedKind || row.platform !== platform)
+    for (const row of collections.value) {
+      if (row.kind === selectedKind) delete row.mappings[platform]
+    }
+  } catch (cause) {
+    ElMessage.error(cause.response?.data?.error || '删除平台列失败')
+  } finally {
+    saving.value = false
+  }
+}
+
 onMounted(async () => {
   try {
     const [platforms, saved, options] = await Promise.all([
@@ -335,8 +366,19 @@ onMounted(async () => {
 h1 { margin: 0 0 12px; font-size: clamp(28px, 3vw, 42px); }
 .collection-panel { padding: 16px; border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
 .add-collection-row .el-input { width: min(240px, 100%); }
+.collection-name { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.collection-name span { overflow-wrap: anywhere; }
+.collection-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #337ecc; font: inherit; cursor: pointer; }
+.collection-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.collection-icon:disabled { cursor: not-allowed; opacity: .45; }
+.collection-add { border-color: #c6e2ff; background: #ecf5ff; font-size: 19px; }
+.collection-add:hover:not(:disabled), .collection-edit:hover:not(:disabled) { background: #d9ecff; }
+.collection-remove { color: #b23b3b; font-size: 17px; }
+.collection-remove:hover:not(:disabled) { background: #fef0f0; }
+.collection-name .collection-icon { width: 26px; height: 26px; opacity: 0; pointer-events: none; }
+.collection-name:hover .collection-icon, .collection-name:focus-within .collection-icon { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .collection-name .collection-icon { opacity: 1; pointer-events: auto; } }
 .dialog-actions { display: flex; justify-content: flex-end; }
-.platform-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .empty-options { padding: 10px; text-align: center; }
 .dialog-actions { margin: 16px 0 0; }
 </style>

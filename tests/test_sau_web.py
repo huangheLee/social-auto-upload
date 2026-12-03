@@ -424,6 +424,12 @@ class WebWorkspaceTests(unittest.TestCase):
                         self.assertIn("--collection=抖音更新", commands["douyin"])
                         self.assertIn("--playlist=YouTube 播放列表", commands["youtube"])
                         self.assertFalse(any(arg.startswith("--collection=") for arg in commands["kuaishou"]))
+                    removed = self.client.delete(options + "/video/douyin", headers=self.headers)
+                    self.assertEqual(removed.status_code, 200)
+                    self.assertEqual(self.client.get(options).get_json(), [])
+                    rows = {row["id"]: row for row in self.client.get(endpoint).get_json()}
+                    self.assertEqual(rows[collection_id]["mappings"], {"youtube": "YouTube 播放列表"})
+                    self.assertEqual(rows[note_id]["mappings"], note["mappings"])
                     self.assertEqual(self.client.delete(f"{endpoint}/{collection_id}", headers=self.headers).status_code, 204)
                     self.assertEqual(submit(collection_id).status_code, 400)
                 finally:
