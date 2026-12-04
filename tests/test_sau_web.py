@@ -107,11 +107,12 @@ class WebWorkspaceTests(unittest.TestCase):
             {"width": 1600, "height": 1000},
             {"width": 1600, "height": 1000, "outerWidth": 1600, "outerHeight": 1000, "scale": 1},
         ])
+        windows = Mock(returncode=0, communicate=AsyncMock(return_value=(b"41\n42\n", None)))
         query = Mock(returncode=0, communicate=AsyncMock(return_value=(
             b"WINDOW=42\nWIDTH=1600\nHEIGHT=1000\n", None,
         )))
         mouse = Mock(wait=AsyncMock(return_value=0))
-        with patch("utils.login_browser_view.asyncio.create_subprocess_exec", side_effect=[query, mouse]) as spawn:
+        with patch("utils.login_browser_view.asyncio.create_subprocess_exec", side_effect=[windows, query, mouse]) as spawn:
             result = asyncio.run(apply_login_input(page, {"x": 0.25, "y": 0.5}, focus_page=True, native_window=True))
         self.assertEqual(result, "x11")
         self.assertEqual(spawn.await_args.args[:8], ("xdotool", "windowfocus", "42", "mousemove", "--window", "42", "400", "500"))
@@ -122,7 +123,7 @@ class WebWorkspaceTests(unittest.TestCase):
             {"width": 1042, "height": 889, "outerWidth": 1050, "outerHeight": 980, "scale": 1},
         ])
         query.communicate.return_value = (b"WINDOW=42\nWIDTH=1050\nHEIGHT=980\n", None)
-        with patch("utils.login_browser_view.asyncio.create_subprocess_exec", side_effect=[query, mouse]) as spawn:
+        with patch("utils.login_browser_view.asyncio.create_subprocess_exec", side_effect=[windows, query, mouse]) as spawn:
             result = asyncio.run(apply_login_input(page, {"x": 0.25, "y": 0.5}, focus_page=True, native_window=True))
         self.assertEqual(result, "x11")
         self.assertEqual(spawn.await_args.args[6:8], ("264", "531"))

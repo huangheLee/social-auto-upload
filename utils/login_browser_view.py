@@ -86,15 +86,22 @@ async def native_douyin_click(page, event, viewport):
         return False
     query = await asyncio.create_subprocess_exec(
         "xdotool", "search", "--onlyvisible", "--class", f"^{DOUYIN_WINDOW_CLASS}$",
-        "getwindowgeometry", "--shell", "%1",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
-    raw, _ = await query.communicate()
-    fields = dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
+    windows, _ = await query.communicate()
     if query.returncode:
         print("抖音容器鼠标不可用：未找到抖音登录的 X11 窗口", flush=True)
         return False
+    focused = await asyncio.create_subprocess_exec(
+        "xdotool", "getwindowfocus", "getwindowgeometry", "--shell", "%1",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    raw, _ = await focused.communicate()
+    fields = dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
     window_id = fields.get("WINDOW", "")
+    if focused.returncode or window_id.encode() not in windows.split():
+        print("抖音容器鼠标不可用：登录窗口未取得桌面焦点", flush=True)
+        return False
     window_width, window_height = fields.get("WIDTH", ""), fields.get("HEIGHT", "")
     if not all(value.isdecimal() for value in (window_id, window_width, window_height)):
         print("抖音容器鼠标不可用：未读取到有效的 X11 窗口编号", flush=True)

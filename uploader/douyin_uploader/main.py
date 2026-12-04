@@ -297,6 +297,8 @@ async def _verify_douyin_login_in_context(page: Page) -> bool:
     probe = None
     try:
         probe = await asyncio.wait_for(page.context.new_page(), timeout=5)
+        if os.environ.get(LOGIN_BROWSER_ENV):
+            await asyncio.wait_for(page.bring_to_front(), timeout=3)
         response = await probe.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
         if response is not None and response.status >= 400:
             douyin_logger.warning(_msg("⚠️", f"创作者中心返回 HTTP {response.status}"))
