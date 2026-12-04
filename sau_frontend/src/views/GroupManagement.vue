@@ -2,9 +2,11 @@
   <main class="groups-workspace">
     <section v-loading="loading" class="groups-panel" aria-label="账号分组">
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-      <form class="group-form" @submit.prevent="addGroup">
+      <form v-if="canManageSharedSettings" class="group-form" @submit.prevent="addGroup">
         <el-input v-model="name" aria-label="分组名称" placeholder="输入分组名称"
           maxlength="60" :disabled="loading || saving" />
+        <el-input v-model="remark" aria-label="分组备注" placeholder="备注（选填）"
+          maxlength="120" :disabled="loading || saving" />
         <el-button type="primary" native-type="submit" :loading="saving === 'add'" :disabled="loading || !!saving || !name.trim()">
           新建分组
         </el-button>
@@ -23,7 +25,8 @@
         <el-table-column label="账号数" width="110">
           <template #default="{ row }">{{ counts.get(row.id) || 0 }}</template>
         </el-table-column>
-        <el-table-column label="操作" min-width="150">
+        <el-table-column label="备注" prop="remark" min-width="180" />
+        <el-table-column v-if="canManageSharedSettings" label="操作" min-width="150">
           <template #default="{ row }">
             <el-button v-if="row.id" type="danger" text size="small" :loading="saving === row.id"
               :disabled="!!saving || !!counts.get(row.id)" :aria-label="`删除分组 ${row.name}`"
@@ -42,6 +45,7 @@ import { computed, onActivated, ref } from 'vue'
 import axios from 'axios'
 import { ElMessageBox } from 'element-plus'
 import OrderHandle from '../components/OrderHandle.vue'
+import { canManageSharedSettings } from '../stores/workspaceAccess'
 import { updateGlobalGroups } from '../stores/globalGroup'
 import { useListOrder } from '../utils/listOrder'
 
@@ -50,6 +54,7 @@ const config = { headers: { 'X-SAU-Web': '1' } }
 const groups = ref([])
 const accounts = ref([])
 const name = ref('')
+const remark = ref('')
 const loading = ref(true)
 const saving = ref(null)
 const error = ref('')
@@ -72,7 +77,7 @@ async function refreshGroups() {
     const { data } = await axios.get(endpoint)
     groups.value = data.groups
     accounts.value = data.accounts
-    updateGlobalGroups(groups.value, accounts.value)
+    updateGlobalGroups(groups.value, accounts.value, data.allow_ungrouped)
   } catch (cause) {
     error.value = cause.response?.data?.error || '加载账号分组失败'
   } finally {
@@ -86,10 +91,11 @@ async function addGroup() {
   saving.value = 'add'
   error.value = ''
   try {
-    const { data } = await axios.post(endpoint + '/groups', { name: label }, config)
+    const { data } = await axios.post(endpoint + '/groups', { name: label, remark: remark.value.trim() }, config)
     groups.value = [...groups.value, data]
     updateGlobalGroups(groups.value, accounts.value)
     name.value = ''
+    remark.value = ''
   } catch (cause) {
     error.value = cause.response?.data?.error || '新建分组失败'
   } finally {

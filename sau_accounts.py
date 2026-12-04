@@ -20,6 +20,23 @@ def account_database(base):
                 id INTEGER PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE
             );
+            CREATE TABLE IF NOT EXISTS account_group_remarks (
+                group_id INTEGER PRIMARY KEY REFERENCES account_groups(id) ON DELETE CASCADE,
+                remark TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS workspace_users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                menus TEXT NOT NULL,
+                allow_ungrouped INTEGER NOT NULL DEFAULT 0,
+                session_version INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE IF NOT EXISTS workspace_user_groups (
+                user_id INTEGER NOT NULL REFERENCES workspace_users(id) ON DELETE CASCADE,
+                group_id INTEGER NOT NULL REFERENCES account_groups(id) ON DELETE CASCADE,
+                PRIMARY KEY (user_id, group_id)
+            );
             CREATE TABLE IF NOT EXISTS accounts (
                 platform TEXT NOT NULL,
                 alias TEXT NOT NULL,

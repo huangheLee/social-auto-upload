@@ -23,14 +23,14 @@
               @keydown="groupOrder.keyboard($event, group.id, true)" />
             <button type="button" class="group-choice" :aria-pressed="accountPageGroupIds.includes(group.id)"
               @click="tableGroup = group.id">{{ group.name }}</button>
-            <button v-if="!occupiedGroups.has(group.id)" type="button" class="group-delete"
+            <button v-if="canManageSharedSettings && !occupiedGroups.has(group.id)" type="button" class="group-delete"
               :aria-label="`删除分组 ${group.name}`" :title="`删除分组 ${group.name}`"
               :disabled="savingGroup" @click="deleteGroup(group)">×</button>
           </div>
           <input v-if="addingGroup" ref="groupInput" v-model="newGroupName" class="group-input" aria-label="新分组名称"
             placeholder="输入分组名称" maxlength="60" :disabled="savingGroup"
             @keydown.enter="createGroup" @keydown.esc="cancelGroup">
-          <button v-else type="button" class="group-add" aria-label="新建分组" title="新建分组"
+          <button v-else-if="canManageSharedSettings" type="button" class="group-add" aria-label="新建分组" title="新建分组"
             :disabled="loading || savingGroup" @click="startGroup">+</button>
         </div>
         <div class="group-list group-filters">
@@ -175,7 +175,7 @@
               </el-select>
             </el-form-item>
             <el-form-item v-if="mode === 'accounts'" label="分组">
-              <el-select automatic-dropdown v-model="accountGroup" filterable allow-create default-first-option
+              <el-select automatic-dropdown v-model="accountGroup" filterable :allow-create="canManageSharedSettings" default-first-option
                 aria-label="账号分组" placeholder="选择分组或输入新分组名" :disabled="!!editingAccount || submitting">
                 <el-option v-for="group in groups" :key="group.id" :value="group.id" :label="group.name" />
               </el-select>
@@ -299,6 +299,7 @@ import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
 import OrderHandle from '../components/OrderHandle.vue'
+import { canManageSharedSettings } from '../stores/workspaceAccess'
 import { updateGlobalGroups, usePageGroupIds } from '../stores/globalGroup'
 import { EditPen, Link, Plus } from '@element-plus/icons-vue'
 import { useListOrder } from '../utils/listOrder'
@@ -310,7 +311,10 @@ const actionKeys = actionsByMode[mode]
 const maintenance = ref({ groups: [], accounts: [], checking: false })
 const groupOrder = useListOrder('account-groups', computed(() => maintenance.value.groups), group => group.id)
 const orderedGroups = groupOrder.items
-const groups = computed(() => [{ id: 0, name: '未分组' }, ...orderedGroups.value])
+const groups = computed(() => [
+  ...(maintenance.value.allow_ungrouped === false ? [] : [{ id: 0, name: '未分组' }]),
+  ...orderedGroups.value,
+])
 const accountGroup = ref(0)
 const occupiedGroups = computed(() => new Set(maintenance.value.accounts.map(row => row.group_id)))
 const accountFilters = computed(() => groups.value.filter(group => group.id !== 0 || occupiedGroups.value.has(0)))
@@ -523,7 +527,7 @@ async function refreshMaintenance(reportError = false) {
     const updated = await request('/account-maintenance')
     if (revision !== maintenanceRevision) return
     maintenance.value = updated
-    updateGlobalGroups(updated.groups, updated.accounts)
+    updateGlobalGroups(updated.groups, updated.accounts, updated.allow_ungrouped)
   } catch (error) {
     if (reportError) maintenanceError.value = error.message
   }

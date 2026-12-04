@@ -17,45 +17,49 @@
             text-color="#fff"
             active-text-color="#409EFF"
           >
-            <el-sub-menu index="content">
+            <el-sub-menu v-if="accessReady && hasMenu(['/publish-video', '/publish-note', '/api-sync'])" index="content">
               <template #title>
                 <el-icon><Files /></el-icon>
                 <span>内容</span>
               </template>
-              <el-menu-item index="/publish-video">
+              <el-menu-item v-if="canOpenWorkspaceMenu('/publish-video')" index="/publish-video">
                 <el-icon><VideoCamera /></el-icon>
                 <span>发布视频</span>
               </el-menu-item>
-              <el-menu-item index="/publish-note">
+              <el-menu-item v-if="canOpenWorkspaceMenu('/publish-note')" index="/publish-note">
                 <el-icon><Picture /></el-icon>
                 <span>发布图文</span>
               </el-menu-item>
-              <el-menu-item index="/api-sync">
+              <el-menu-item v-if="canOpenWorkspaceMenu('/api-sync')" index="/api-sync">
                 <el-icon><Connection /></el-icon>
                 <span>接口对接</span>
               </el-menu-item>
             </el-sub-menu>
-            <el-sub-menu index="account-maintenance">
+            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/collections', '/groups'])" index="account-maintenance">
               <template #title>
                 <el-icon><Setting /></el-icon>
                 <span>账号维护</span>
               </template>
-              <el-menu-item index="/accounts">
+              <el-menu-item v-if="canOpenWorkspaceMenu('/accounts')" index="/accounts">
                 <el-icon><User /></el-icon>
                 <span>账号管理</span>
               </el-menu-item>
-              <el-menu-item index="/collections">
+              <el-menu-item v-if="canOpenWorkspaceMenu('/collections')" index="/collections">
                 <el-icon><Collection /></el-icon>
                 <span>合集管理</span>
               </el-menu-item>
-              <el-menu-item index="/groups">
+              <el-menu-item v-if="canOpenWorkspaceMenu('/groups')" index="/groups">
                 <el-icon><Folder /></el-icon>
                 <span>分组管理</span>
               </el-menu-item>
             </el-sub-menu>
-            <el-menu-item index="/publish-rules">
+            <el-menu-item v-if="accessReady && canOpenWorkspaceMenu('/publish-rules')" index="/publish-rules">
               <el-icon><Document /></el-icon>
               <span>发布规则</span>
+            </el-menu-item>
+            <el-menu-item v-if="accessReady && canOpenWorkspaceMenu('/users')" index="/users">
+              <el-icon><UserFilled /></el-icon>
+              <span>用户管理</span>
             </el-menu-item>
           </el-menu>
         </div>
@@ -65,10 +69,10 @@
           <div class="header-content">
             <div class="header-left">
               <el-icon class="toggle-sidebar" @click="toggleSidebar"><Fold /></el-icon>
-              <h1 v-if="route.meta.title" class="page-title">{{ route.meta.title }}</h1>
+              <h1 v-if="accessReady && canOpenWorkspaceMenu(route.path) && route.meta.title" class="page-title">{{ route.meta.title }}</h1>
             </div>
             <div class="header-right">
-              <el-dropdown trigger="click" @command="globalGroupId = $event">
+              <el-dropdown v-if="globalGroupLabel" trigger="click" @command="globalGroupId = $event">
                 <button type="button" class="global-group-button" :title="globalGroupLabel"
                   :aria-label="`全局分组：${globalGroupLabel}`">
                   <span>{{ globalGroupLabel }}</span>
@@ -93,9 +97,12 @@
           </router-link>
         </nav>
         <el-main>
-          <router-view v-slot="{ Component, route: currentRoute }">
+          <el-alert v-if="accessError" :title="accessError" type="error" :closable="false" show-icon />
+          <el-empty v-if="accessReady && workspaceRole === 'member' && !workspaceMenus.length"
+            description="尚未分配菜单权限，请联系管理员" />
+          <router-view v-if="accessReady" v-slot="{ Component, route: currentRoute }">
             <KeepAlive>
-              <component :is="Component" :key="currentRoute.path" />
+              <component v-if="canOpenWorkspaceMenu(currentRoute.path)" :is="Component" :key="currentRoute.path" />
             </KeepAlive>
           </router-view>
         </el-main>
@@ -106,19 +113,33 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { ArrowDown, Collection, Connection, Document, Files, Fold, Folder, Picture, Setting, User, VideoCamera } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowDown, Collection, Connection, Document, Files, Fold, Folder, Picture, Setting, User, UserFilled, VideoCamera } from '@element-plus/icons-vue'
 import { globalGroupId, globalGroups, updateGlobalGroups } from './stores/globalGroup'
+import { canOpenWorkspaceMenu, workspaceMenus, workspaceRole } from './stores/workspaceAccess'
 
 const route = useRoute()
+const router = useRouter()
 const openTabs = ref([])
-
-watch(() => route.path, path => {
-  const title = route.meta.title
-  if (title && !openTabs.value.some(tab => tab.path === path)) openTabs.value.push({ path, title })
-}, { immediate: true })
+const accessReady = ref(false)
+const accessError = ref('')
 const hasSession = ref(false)
 const globalGroupLabel = computed(() => globalGroups.value.find(group => group.id === globalGroupId.value)?.name)
+
+function hasMenu(paths) {
+  return paths.some(canOpenWorkspaceMenu)
+}
+
+watch([() => route.path, accessReady], ([path, ready]) => {
+  if (!ready) return
+  if (!canOpenWorkspaceMenu(path)) {
+    const firstMenu = workspaceRole.value === 'member' ? workspaceMenus.value[0] : '/accounts'
+    if (firstMenu) router.replace(firstMenu)
+    return
+  }
+  const title = route.meta.title
+  if (title && !openTabs.value.some(tab => tab.path === path)) openTabs.value.push({ path, title })
+})
 
 onMounted(async () => {
   const base = import.meta.env.VITE_API_BASE_URL || ''
@@ -128,14 +149,18 @@ onMounted(async () => {
       window.location.replace('/sign-in')
       return
     }
+    if (!response.ok) throw new Error('无法读取工作台访问权限')
     hasSession.value = response.headers.get('X-SAU-Session') === 'active'
+    workspaceRole.value = response.headers.get('X-SAU-Role') || 'local'
+    if (workspaceRole.value === 'member') workspaceMenus.value = JSON.parse(response.headers.get('X-SAU-Menus') || '[]')
+    accessReady.value = true
     const maintenance = await fetch(base + '/web/account-maintenance')
     if (maintenance.ok) {
-      const { groups, accounts } = await maintenance.json()
-      updateGlobalGroups(groups, accounts)
+      const { groups, accounts, allow_ungrouped } = await maintenance.json()
+      updateGlobalGroups(groups, accounts, allow_ungrouped)
     }
   } catch {
-    // The workspace still loads when the status request is interrupted.
+    if (!accessReady.value) accessError.value = '无法读取工作台访问权限，请刷新页面重试'
   }
 })
 

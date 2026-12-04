@@ -150,6 +150,86 @@ class WebWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.client.get("/web/catalog", headers={"Origin": "https://example.com"}).status_code, 403)
         self.assertEqual(self.client.post("/web/jobs", data={"platform": "article", "action": "themes"}).status_code, 403)
 
+    def test_managed_users_are_scoped_to_granted_menus_groups_and_jobs(self):
+        with TemporaryDirectory() as directory, patch("sau_backend.BASE_DIR", Path(directory)), patch(
+            "sau_web.BASE_DIR", Path(directory),
+        ), patch.dict(os.environ, {"SAU_WEB_USERNAME": "admin", "SAU_WEB_PASSWORD": "admin-password"}):
+            base = Path(directory)
+            cookies = base / "cookies"
+            cookies.mkdir()
+            (cookies / "douyin_allowed.json").touch()
+            (cookies / "douyin_private.json").touch()
+            admin = app.test_client()
+            first = app.test_client()
+            self.assertEqual(admin.post("/sign-in", data={"username": "admin", "password": "admin-password"}).status_code, 303)
+            root = "/web/account-maintenance"
+            visible = admin.post(root + "/groups", json={"name": "允许分组", "remark": "运营分组"}, headers=self.headers).get_json()
+            hidden = admin.post(root + "/groups", json={"name": "受限分组"}, headers=self.headers).get_json()
+            self.assertEqual(visible["remark"], "运营分组")
+            for group, alias in [(visible, "allowed"), (hidden, "private")]:
+                self.assertEqual(admin.put(root + "/membership", headers=self.headers, json={
+                    "platform": "douyin", "alias": alias, "group_id": group["id"],
+                }).status_code, 200)
+
+            grants = {
+                "username": "publisher", "password": "member-password",
+                "menus": ["/publish-video", "/accounts", "/groups", "/collections"], "group_ids": [visible["id"]],
+            }
+            response = admin.post("/web/users", json=grants, headers=self.headers)
+            self.assertEqual(response.status_code, 201, response.get_json())
+            user = response.get_json()
+            self.assertNotIn("password", user)
+            self.assertNotIn("password_hash", admin.get("/web/users").get_json()["users"][0])
+            self.assertEqual(first.post("/sign-in", data={"username": grants["username"], "password": grants["password"]}).status_code, 303)
+            self.assertEqual(first.get("/web/access").headers["X-SAU-Role"], "member")
+            self.assertEqual(json.loads(first.get("/web/access").headers["X-SAU-Menus"]), grants["menus"])
+            self.assertEqual(first.get("/web/users").status_code, 403)
+            self.assertEqual(first.get("/getAccounts").status_code, 403)
+            self.assertEqual(first.get("/web/legacy/accounts/douyin").status_code, 403)
+            self.assertEqual(first.post("/web/collections", headers=self.headers, json={}).status_code, 403)
+            self.assertEqual(first.post(root + "/groups", headers=self.headers, json={"name": "另一个组"}).status_code, 403)
+            self.assertEqual(first.post("/web/note-batches", headers=self.headers).status_code, 403)
+            self.assertEqual(first.get("/web/accounts/douyin").get_json(), ["allowed"])
+            maintenance = first.get(root).get_json()
+            self.assertEqual(maintenance["groups"], [visible])
+            self.assertFalse(maintenance["allow_ungrouped"])
+            self.assertEqual([account["alias"] for account in maintenance["accounts"]], ["allowed"])
+            self.assertEqual(first.put(root + "/membership", headers=self.headers, json={
+                "platform": "douyin", "alias": "allowed", "group_id": hidden["id"],
+            }).status_code, 403)
+            self.assertEqual(first.put(root + "/remark", headers=self.headers, json={
+                "platform": "douyin", "alias": "private", "remark": "不得修改",
+            }).status_code, 403)
+            self.assertEqual(first.post("/web/video-batches", headers=self.headers, data={
+                "confirmed": "1", "config": json.dumps({"groups": [hidden["id"]]}),
+            }).status_code, 403)
+            with patch("sau_web.jobs", {
+                "owned": {"action": "upload-video", "platform": "batch", "state": "queued", "code": None,
+                          "temp": SimpleNamespace(name=directory), "log": deque(["private"]),
+                          "owner_id": user["id"], "group_ids": [visible["id"]]},
+                "other": {"action": "upload-video", "platform": "batch", "state": "queued", "code": None,
+                          "temp": SimpleNamespace(name=directory), "log": deque(["unrelated"])},
+            }):
+                self.assertEqual([job["id"] for job in first.get("/web/jobs").get_json()], ["owned"])
+                self.assertEqual(first.get("/web/jobs/other").status_code, 404)
+                self.assertEqual(first.get("/web/jobs/owned").status_code, 200)
+                self.assertEqual(first.get("/web/jobs/other/task-browser").status_code, 404)
+                self.assertEqual(first.get("/web/video-batches/other/video").status_code, 404)
+                endpoint = f"/web/users/{user['id']}"
+                self.assertEqual(admin.put(endpoint, headers=self.headers, json={
+                    **grants, "password": "", "group_ids": [],
+                }).status_code, 200)
+                self.assertEqual(first.get("/web/jobs/owned").status_code, 404)
+            self.assertEqual(admin.put(endpoint, headers=self.headers, json={
+                **grants, "password": "changed-password",
+            }).status_code, 200)
+            self.assertEqual(first.get("/web/access").status_code, 401)
+            self.assertEqual(first.post("/sign-in", data={
+                "username": "publisher", "password": "changed-password",
+            }).status_code, 303)
+            self.assertEqual(admin.delete(endpoint, headers=self.headers).status_code, 204)
+            self.assertEqual(first.get("/web/access").status_code, 401)
+
     def test_local_reverse_proxy_can_forward_public_domain(self):
         host = "publish.zijing.org.cn"
         with patch.dict(os.environ, {"SAU_WEB_USERNAME": "", "SAU_WEB_PASSWORD": ""}):

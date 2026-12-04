@@ -339,7 +339,10 @@ async function refresh() {
   try {
     const [maintenance, history] = await Promise.all([axios.get(api + '/account-maintenance'), axios.get(api + '/jobs')])
     accounts.value = maintenance.data.accounts
-    groups.value = [{ id: 0, name: '未分组' }, ...maintenance.data.groups]
+    groups.value = [
+      ...(maintenance.data.allow_ungrouped === false ? [] : [{ id: 0, name: '未分组' }]),
+      ...maintenance.data.groups,
+    ]
     jobs.value = history.data
     await refreshDetail()
     loadError.value = ''

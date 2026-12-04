@@ -29,12 +29,12 @@
                 <span :title="account.alias">{{ account.label }}</span>
                 <small>{{ account.alias ? platformLabel(account.platform) : '暂无账号' }}</small>
               </div>
-              <button type="button" class="collection-icon collection-edit"
+              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit"
                 :aria-label="`修改${platformLabel(account.platform)}合集选项`"
                 title="修改平台共有的合集选项" :disabled="unavailable" @click="editPlatform(account.platform)">
                 <el-icon><EditPen /></el-icon>
               </button>
-              <button v-if="configuredPlatforms.includes(account.platform)" type="button"
+              <button v-if="canManageSharedSettings && configuredPlatforms.includes(account.platform)" type="button"
                 class="collection-icon collection-remove" :aria-label="`清除${platformLabel(account.platform)}合集配置`"
                 title="清除平台合集配置" :disabled="unavailable" @click="removePlatform(account.platform)">×</button>
             </div>
@@ -52,11 +52,11 @@
                 :data-order-key="item.id" @dragstart="collectionOrder.start($event, item.id, 'column')"
                 @dragend="collectionOrder.end" @keydown="collectionOrder.keyboard($event, item.id, true)" />
               <span>{{ item.name }}</span>
-              <button type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${item.name}`"
+              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${item.name}`"
                 title="修改合集名称" :disabled="unavailable" @click="editName(item)">
                 <el-icon><EditPen /></el-icon>
               </button>
-              <button type="button" class="collection-icon collection-remove" :aria-label="`删除合集 ${item.name}`"
+              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-remove" :aria-label="`删除合集 ${item.name}`"
                 title="删除合集" :disabled="unavailable" @click="remove(item)">×</button>
             </div>
           </template>
@@ -71,7 +71,7 @@
               <span v-else :class="{ 'unlinked-collection': !item.mappings[account.platform] }">
                 {{ item.mappings[account.platform] || '未关联' }}
               </span>
-              <button type="button" class="collection-icon collection-edit"
+              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit"
                 :aria-label="`修改${item.name}的${account.label}合集关联`"
                 title="修改平台共有的合集关联" :disabled="unavailable" @click="editLink(item, account.platform)">
                 <el-icon><EditPen /></el-icon>
@@ -79,7 +79,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column key="new-collection" :width="addingRow ? 210 : 64">
+        <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="addingRow ? 210 : 64">
           <template #header>
             <el-input v-if="addingRow" ref="newRowInput" v-model="newRow.name" maxlength="80"
               aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
@@ -138,6 +138,7 @@ import { EditPen, Link } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import OrderHandle from '../components/OrderHandle.vue'
+import { canManageSharedSettings } from '../stores/workspaceAccess'
 import { useListOrder } from '../utils/listOrder'
 import { platformCollectionLink } from '../utils/platformLinks'
 
@@ -164,7 +165,7 @@ const platformPicker = ref(null)
 const newRowInput = ref(null)
 const newPlatformSelect = ref(null)
 
-const unavailable = computed(() => loading.value || saving.value || !!loadError.value)
+const unavailable = computed(() => !canManageSharedSettings.value || loading.value || saving.value || !!loadError.value)
 const collectionOrder = useListOrder(() => `collections:${kind.value}`,
   computed(() => collections.value.filter(row => row.kind === kind.value)), row => row.id)
 const visibleCollections = collectionOrder.items
@@ -198,7 +199,7 @@ const collectionLinks = computed(() => Object.fromEntries(
   platformOrder.items.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
 ))
 const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !platformOrder.items.value.includes(platform.key)))
-const accountTableRows = computed(() => availablePlatforms.value.length
+const accountTableRows = computed(() => canManageSharedSettings.value && availablePlatforms.value.length
   ? [...orderedAccounts.value, { id: 'add-platform', addPlatform: true }]
   : orderedAccounts.value)
 

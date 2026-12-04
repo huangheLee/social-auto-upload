@@ -581,7 +581,10 @@ async function refresh() {
     ])
     accounts.value = maintenance.accounts
     checking.value = maintenance.checking
-    groups.value = [{ id: 0, name: '未分组' }, ...maintenance.groups]
+    groups.value = [
+      ...(maintenance.allow_ungrouped === false ? [] : [{ id: 0, name: '未分组' }]),
+      ...maintenance.groups,
+    ]
     if (current === revision) {
       jobs.value = list
       await refreshJobDetails(current)

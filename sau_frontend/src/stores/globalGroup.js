@@ -15,24 +15,26 @@ function storedGroupId() {
 const preferredGroupId = ref(storedGroupId())
 const namedGroups = ref([])
 const hasUngroupedAccounts = ref(false)
+const allowUngrouped = ref(true)
 const ungrouped = { id: 0, name: '未分组' }
 const { items: orderedGroups } = useListOrder('account-groups', namedGroups, group => group.id)
 
-export const globalGroups = computed(() => hasUngroupedAccounts.value || !orderedGroups.value.length
+export const globalGroups = computed(() => allowUngrouped.value && (hasUngroupedAccounts.value || !orderedGroups.value.length)
   ? [...orderedGroups.value, ungrouped] : orderedGroups.value)
 
 export const globalGroupId = computed({
   get: () => {
     const preferred = globalGroups.value.find(group => group.id === preferredGroupId.value)
     const defaultGroup = orderedGroups.value.find(group => group.name === '紫荆') || globalGroups.value[0]
-    return (preferred || defaultGroup).id
+    return (preferred || defaultGroup)?.id
   },
   set: id => {
     if (globalGroups.value.some(group => group.id === id)) preferredGroupId.value = id
   },
 })
 
-export function updateGlobalGroups(groups, accounts) {
+export function updateGlobalGroups(groups, accounts, ungroupedAllowed = true) {
+  allowUngrouped.value = ungroupedAllowed
   namedGroups.value = groups
   hasUngroupedAccounts.value = accounts.some(account => account.group_id === 0)
   if (preferredGroupId.value !== null && !globalGroups.value.some(group => group.id === preferredGroupId.value)) {

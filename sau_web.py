@@ -21,7 +21,8 @@ from time import time
 from uuid import uuid4
 from zipfile import ZipFile
 
-from flask import Blueprint, abort, jsonify, request, send_file
+from flask import Blueprint, abort, g, has_request_context, jsonify, request, send_file
+from werkzeug.exceptions import Forbidden
 
 from conf import BASE_DIR
 from sau_cli import build_parser
@@ -70,6 +71,77 @@ jobs = {}
 JOB_HISTORY_LIMIT = 12
 jobs_lock = Lock()
 account_check_lock = Lock()
+
+
+ACCOUNT_ACTION_MENUS = {"login": "/accounts", "check": "/accounts", "upload-video": "/publish-video",
+                        "upload-note": "/publish-note", "upload-article": "/publish-note", "publish-note": "/publish-note"}
+
+
+def workspace_member():
+    return getattr(g, "workspace_user", None) if has_request_context() else None
+
+
+def require_menu(*menus):
+    member = workspace_member()
+    if member is not None and not set(menus).intersection(member["menus"]):
+        abort(403, description="没有此菜单的操作权限")
+
+
+def require_groups(group_ids):
+    member = workspace_member()
+    if member is not None and (not isinstance(group_ids, (list, tuple))
+                               or any(type(group) is not int or group not in member["group_ids"] for group in group_ids)):
+        abort(403, description="没有所选账号分组的权限")
+
+
+def require_account(platform, alias):
+    if workspace_member() is not None:
+        require_groups([account_group_id(BASE_DIR, platform, alias)])
+
+
+def job_visibility(job):
+    member = workspace_member()
+    if member is None:
+        return True
+    return (job.get("owner_id") == member["id"]
+            and ACCOUNT_ACTION_MENUS.get(job["action"]) in member["menus"]
+            and set(job.get("group_ids", [])).issubset(member["group_ids"]))
+
+
+def job_owner(group_ids):
+    member = workspace_member()
+    return {"owner_id": member["id"], "group_ids": list(group_ids)} if member is not None else {}
+
+
+@web.before_request
+def enforce_member_endpoints():
+    if workspace_member() is None:
+        return
+    endpoint = request.endpoint.removeprefix("sau_web.")
+    permissions = {
+        "list_collections": ("/collections", "/publish-video"),
+        "list_collection_platform_options": ("/collections",),
+        "accounts": ("/accounts",),
+        "edit_account_remark": ("/accounts",),
+        "upload_account_session": ("/accounts",),
+        "move_account": ("/accounts",),
+        "submit_note_batch": ("/publish-note",),
+        "submit_video_batch": ("/publish-video",),
+        "cancel_video_target": ("/publish-video",),
+        "preview_batch_video": ("/publish-video",),
+    }
+    if endpoint in permissions:
+        require_menu(*permissions[endpoint])
+    elif endpoint not in {
+        "catalog", "account_maintenance", "job_collection", "job_details", "cancel_publish_batch",
+        "login_qrcode", "task_browser", "login_browser", "download",
+    }:
+        abort(403, description="此功能需要管理员权限")
+
+
+@web.errorhandler(403)
+def web_forbidden(error):
+    return jsonify(error=error.description if error.description != Forbidden.description else "没有操作权限"), 403
 
 
 class WebArgumentParser(argparse.ArgumentParser):
@@ -306,7 +378,11 @@ def catalog():
 def accounts(platform):
     if platform not in command_catalog()[1] or platform == "article":
         abort(404)
-    return jsonify(account_aliases(platform))
+    aliases = account_aliases(platform)
+    member = workspace_member()
+    if member is not None:
+        aliases = [alias for alias in aliases if account_group_id(BASE_DIR, platform, alias) in member["group_ids"]]
+    return jsonify(aliases)
 
 
 def account_aliases(platform):
@@ -341,7 +417,10 @@ def migrate_flat_cookies(app):
 @web.get("/account-maintenance")
 def account_maintenance():
     with account_database(BASE_DIR) as connection:
-        groups = [dict(row) for row in connection.execute("SELECT id, name FROM account_groups ORDER BY id")]
+        groups = [dict(row) for row in connection.execute("""
+            SELECT g.id, g.name, COALESCE(r.remark, '') AS remark
+            FROM account_groups AS g LEFT JOIN account_group_remarks AS r ON r.group_id = g.id ORDER BY g.id
+        """)]
         states = {
             (row["platform"], row["alias"]): dict(row)
             for row in connection.execute("SELECT * FROM accounts")
@@ -358,7 +437,13 @@ def account_maintenance():
             "remark": remarks.get((platform, alias), ""),
             "state": saved.get("state", "unchecked"), "checked_at": saved.get("checked_at"),
         })
-    return jsonify(groups=groups, accounts=result, checking=account_check_lock.locked())
+    member = workspace_member()
+    allowed = member["group_ids"] if member is not None else None
+    if allowed is not None:
+        groups = [group for group in groups if group["id"] in allowed]
+        result = [account for account in result if account["group_id"] in allowed]
+    return jsonify(groups=groups, accounts=result, checking=account_check_lock.locked(),
+                   allow_ungrouped=allowed is None or 0 in allowed)
 
 
 @web.put("/account-maintenance/remark")
@@ -375,7 +460,8 @@ def edit_account_remark():
     if not isinstance(remark, str) or len(remark.strip()) > 120 or "\x00" in remark:
         return jsonify(error="备注最多 120 个字符"), 400
     remark = remark.strip()
-    with account_database(BASE_DIR) as connection:
+    with jobs_lock, account_database(BASE_DIR) as connection:
+        require_account(platform, alias)
         if remark:
             connection.execute("""
                 INSERT INTO account_remarks (platform, alias, remark) VALUES (?, ?, ?)
@@ -394,11 +480,17 @@ def add_account_group():
     name = body.get("name") if isinstance(body, dict) else None
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 60 or name.strip() == "未分组":
         return jsonify(error="分组名需为 1–60 个字符，不能使用「未分组」"), 400
-    name = name.strip()
+    remark = body.get("remark", "")
+    if not isinstance(remark, str) or len(remark.strip()) > 120 or "\x00" in remark:
+        return jsonify(error="分组备注最多 120 个字符"), 400
+    name, remark = name.strip(), remark.strip()
     try:
         with account_database(BASE_DIR) as connection:
             cursor = connection.execute("INSERT INTO account_groups (name) VALUES (?)", (name,))
-            return jsonify(id=cursor.lastrowid, name=name), 201
+            group_id = cursor.lastrowid
+            if remark:
+                connection.execute("INSERT INTO account_group_remarks (group_id, remark) VALUES (?, ?)", (group_id, remark))
+            return jsonify(id=group_id, name=name, remark=remark), 201
     except sqlite3.IntegrityError:
         return jsonify(error="分组名已存在"), 409
 
@@ -442,6 +534,7 @@ def upload_account_session():
     replace = request.form.get("replace") == "1"
     if platform not in command_catalog()[1] or platform in {"article", "bilibili"} or not account_name(alias) or group_id is None:
         return jsonify(error="请选择平台和分组，并填写有效的账号别名"), 400
+    require_groups([group_id])
     try:
         state = uploaded_session_json("cookie")
         if not isinstance(state, dict) or not all(isinstance(state.get(key), list) for key in ("cookies", "origins")):
@@ -458,6 +551,8 @@ def upload_account_session():
         if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
             return jsonify(error="请等待当前任务完成后再上传会话"), 409
         exists = alias in account_aliases(platform)
+        if exists:
+            require_account(platform, alias)
         if exists != replace or (exists and account_group_id(BASE_DIR, platform, alias) != group_id):
             return jsonify(error="账号或分组已变化，请刷新后从对应账号行上传"), 409
         try:
@@ -508,7 +603,9 @@ def move_account():
     if not isinstance(alias, str) or alias not in account_aliases(platform) or type(group_id) is not int:
         return jsonify(error="账号或分组无效"), 400
     with jobs_lock:
-        if account_check_lock.locked() or any(job["state"] == "running" for job in jobs.values()):
+        require_account(platform, alias)
+        require_groups([group_id])
+        if account_check_lock.locked() or any(job["state"] in {"queued", "running"} for job in jobs.values()):
             return jsonify(error="请等待当前任务完成后再移动账号"), 409
         try:
             with account_database(BASE_DIR) as connection:
@@ -999,7 +1096,7 @@ def snapshot(job_id, job, include_log=True):
 def job_collection():
     if request.method == "GET":
         with jobs_lock:
-            return jsonify([snapshot(key, job, include_log=False) for key, job in reversed(jobs.items())])
+            return jsonify([snapshot(key, job, include_log=False) for key, job in reversed(jobs.items()) if job_visibility(job)])
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
     platform = request.form.get("platform")
@@ -1007,6 +1104,12 @@ def job_collection():
     parser, platforms = command_catalog()
     if platform not in platforms or operation not in platforms[platform].choices:
         return jsonify(error="未知的平台或操作"), 400
+    if workspace_member() is not None:
+        if operation not in {"login", "check", "upload-video", "upload-note", "upload-article"} or platform == "article":
+            abort(403, description="没有执行此任务的权限")
+        require_menu(ACCOUNT_ACTION_MENUS[operation])
+        if request.form.get("legacy_material"):
+            abort(403, description="旧版素材只允许管理员使用")
     group_id = None
     group_publish = operation in {"upload-note", "upload-article"} and "account_group" in request.form
     aliases = request.form.getlist("publish_account") if group_publish else []
@@ -1021,6 +1124,23 @@ def job_collection():
         with account_database(BASE_DIR) as connection:
             if group_id and not connection.execute("SELECT 1 FROM account_groups WHERE id = ?", (group_id,)).fetchone():
                 return jsonify(error="账号分组不存在"), 400
+    def authorized_job_groups():
+        alias = request.form.get("account")
+        if group_publish:
+            require_groups([group_id])
+            return [group_id]
+        if operation == "login" and workspace_member() is not None:
+            if group_id is None or (platform == "tencent" and group_id == 0):
+                abort(403, description="请选择有权限的账号分组")
+            require_groups([group_id])
+            if alias in account_aliases(platform):
+                require_account(platform, alias)
+            return [group_id]
+        group = account_group_id(BASE_DIR, platform, alias)
+        require_groups([group])
+        return [group]
+
+    authorized_job_groups()
     if (platform, operation) == ("bilibili", "login"):
         return jsonify(error="请在本机终端运行 sau bilibili login --account 账号别名"), 400
     with jobs_lock:
@@ -1052,6 +1172,11 @@ def job_collection():
         return jsonify(error=str(exc)), 400
 
     with jobs_lock:
+        try:
+            group_ids = authorized_job_groups()
+        except Exception:
+            temp.cleanup()
+            raise
         if account_check_lock.locked():
             temp.cleanup()
             return jsonify(error="正在自动检查账号，请稍后提交"), 409
@@ -1069,6 +1194,7 @@ def job_collection():
             return jsonify(error="视频排队任务已满"), 409
         job_id = uuid4().hex
         job = {
+            **job_owner(group_ids),
             "platform": platform, "action": operation, "state": "running",
             "account": request.form.get("account"), "group_id": group_id,
             "code": None, "log": deque(["服务器已接收任务，正在启动 CLI。\n"], maxlen=250), "temp": temp,
@@ -1084,6 +1210,7 @@ def job_collection():
 
 
 def batch_targets(platform_keys, group_ids):
+    require_groups(group_ids)
     with account_database(BASE_DIR) as connection:
         existing_groups = {row["id"] for row in connection.execute("SELECT id FROM account_groups")}
         membership = {(row["platform"], row["alias"]): row["group_id"] or 0
@@ -1390,6 +1517,7 @@ def submit_note_batch():
             raise ValueError("请选择账号分组")
         if "platforms" not in config:
             raise ValueError("请选择发布平台")
+        require_groups(config["groups"])
         temp = GroupedUploadDirectory(BASE_DIR, config["groups"])
         parser, catalog = command_catalog()
         commands = note_batch_commands(parser, catalog, config, Path(temp.name))
@@ -1399,11 +1527,17 @@ def submit_note_batch():
             temp.cleanup()
         return jsonify(error=str(exc)), 400
     with jobs_lock:
+        if workspace_member() is not None and any(
+            account_group_id(BASE_DIR, platform, alias) not in config["groups"] for platform, alias, _ in commands
+        ):
+            temp.cleanup()
+            return jsonify(error="账号分组已变化，请刷新后重新确认"), 409
         if not make_job_history_space():
             temp.cleanup()
             return jsonify(error="任务队列已满"), 409
         job_id = uuid4().hex
         job = {
+            **job_owner(config["groups"]),
             "platform": "batch", "action": "publish-note", "state": "queued", "code": None,
             "title": config["title"].strip(), "commands": commands, "attachments": [], "temp": temp,
             "targets": [{"platform": platform, "alias": alias, "state": "queued"}
@@ -1428,6 +1562,7 @@ def submit_video_batch():
         config = json.loads(request.form.get("config", ""))
         if not isinstance(config, dict) or not isinstance(config.get("groups"), list) or not config["groups"]:
             raise ValueError("批量发布配置无效")
+        require_groups(config["groups"])
         rows = config.get("rows")
         if rows is not None and (
             not isinstance(rows, list) or not 1 <= len(rows) <= JOB_HISTORY_LIMIT
@@ -1460,6 +1595,7 @@ def submit_video_batch():
             duration = video_duration(row.get("duration", config.get("duration")), video_path)
             temp.link_other_groups()
             prepared.append({
+                **job_owner(config["groups"]),
                 "platform": "batch", "action": "upload-video", "state": "queued", "code": None,
                 "title": video_config["shared"]["title"], "author": author.strip(),
                 "description": video_config["shared"].get("desc", ""),
@@ -1476,6 +1612,13 @@ def submit_video_batch():
         prefix = f"第 {row_number} 行：" if row_number is not None else ""
         return jsonify(error=f"{prefix}{exc}"), 400
     with jobs_lock:
+        if workspace_member() is not None and any(
+            account_group_id(BASE_DIR, target["platform"], target["alias"]) not in config["groups"]
+            for job in prepared for target in job["targets"]
+        ):
+            for directory in directories:
+                directory.cleanup()
+            return jsonify(error="账号分组已变化，请刷新后重新确认"), 409
         if not make_job_history_space(len(prepared)):
             for directory in directories:
                 directory.cleanup()
@@ -1510,7 +1653,7 @@ def cancel_video_target(job_id):
         return jsonify(error="发布账号无效"), 400
     with jobs_lock:
         job = jobs.get(job_id)
-        if not job or job["action"] != "upload-video" or "targets" not in job:
+        if not job or not job_visibility(job) or job["action"] != "upload-video" or "targets" not in job:
             abort(404)
         target = next((item for item in job["targets"]
                        if (item["platform"], item["alias"]) == (body["platform"], body["alias"])), None)
@@ -1532,7 +1675,7 @@ def cancel_publish_batch(job_id, action):
         abort(403)
     with jobs_lock:
         job = jobs.get(job_id)
-        if job is None or "targets" not in job or job["action"] != action:
+        if job is None or not job_visibility(job) or "targets" not in job or job["action"] != action:
             abort(404)
         if job["state"] != "queued":
             return jsonify(error="只有排队中的任务可以取消"), 409
@@ -1544,7 +1687,7 @@ def cancel_publish_batch(job_id, action):
 def preview_batch_video(job_id):
     with jobs_lock:
         job = jobs.get(job_id)
-        if not job or job["state"] == "cancelled" or "video_path" not in job:
+        if not job or not job_visibility(job) or job["state"] == "cancelled" or "video_path" not in job:
             abort(404)
         path = job["video_path"]
         mimetype = guess_type(path.name)[0] or "video/mp4"
@@ -1561,16 +1704,17 @@ def preview_batch_video(job_id):
 @web.get("/jobs/<job_id>")
 def job_details(job_id):
     with jobs_lock:
-        if job_id not in jobs:
+        job = jobs.get(job_id)
+        if not job or not job_visibility(job):
             abort(404)
-        return jsonify(snapshot(job_id, jobs[job_id]))
+        return jsonify(snapshot(job_id, job))
 
 
 @web.get("/jobs/<job_id>/login-qrcode")
 def login_qrcode(job_id):
     with jobs_lock:
         job = jobs.get(job_id)
-        if not job or job["state"] != "running":
+        if not job or not job_visibility(job) or job["state"] != "running":
             abort(404)
         path = login_qrcode_path(job)
         if not path.is_file():
@@ -1584,7 +1728,7 @@ def login_qrcode(job_id):
 def task_browser(job_id):
     with jobs_lock:
         job = jobs.get(job_id)
-        if not job or job["state"] != "running" or not job_has_browser_preview(job):
+        if not job or not job_visibility(job) or job["state"] != "running" or not job_has_browser_preview(job):
             abort(404)
         directory = Path(job["temp"].name)
         (directory / TASK_BROWSER_HEARTBEAT).touch()
@@ -1603,7 +1747,7 @@ def task_browser(job_id):
 def login_browser(job_id):
     with jobs_lock:
         job = jobs.get(job_id)
-        if not job or (job["state"], job["action"]) != ("running", "login") or job["platform"] not in LOGIN_DOMAINS:
+        if not job or not job_visibility(job) or (job["state"], job["action"]) != ("running", "login") or job["platform"] not in LOGIN_DOMAINS:
             abort(404)
         directory = Path(job["temp"].name)
         frame = directory / "browser.jpg"
@@ -1665,7 +1809,7 @@ def login_browser(job_id):
 def download(job_id, name):
     with jobs_lock:
         job = jobs.get(job_id)
-        if not job or name not in snapshot(job_id, job)["artifacts"]:
+        if not job or not job_visibility(job) or name not in snapshot(job_id, job)["artifacts"]:
             abort(404)
         directory = Path(job["temp"].name)
         path = directory / name

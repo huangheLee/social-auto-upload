@@ -1,6 +1,7 @@
 import asyncio
 from hmac import compare_digest, digest
 import ipaddress
+import json
 import os
 from secrets import token_bytes
 import sqlite3
@@ -9,13 +10,14 @@ import uuid
 from pathlib import Path
 from queue import Empty, Queue
 from dotenv import dotenv_values
-from flask import Flask, request, jsonify, Response, make_response, redirect, render_template, send_from_directory, url_for
+from flask import Flask, abort, g, request, jsonify, Response, make_response, redirect, render_template, send_from_directory, url_for
 from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.utils import secure_filename
 import conf
 from conf import BASE_DIR
 from db.createTable import initialize_legacy_database
 from sau_accounts import group_folder_names
+from sau_users import authenticate_user, delete_user, has_managed_users, load_session_user, save_user, user_directory
 from sau_web import account_name, legacy_path, migrate_flat_cookies, start_account_scheduler, web
 
 app = Flask(__name__)
@@ -43,12 +45,16 @@ def session_stamp(username, password):
     return digest(web_session_key, f"{username}\0{password}".encode(), "sha256").hex()
 
 
-def has_web_session(username, password):
+def workspace_session(username, password):
     try:
         stamp = web_sessions.loads(request.cookies.get(WEB_SESSION_COOKIE, ""), max_age=WEB_SESSION_SECONDS)
     except BadData:
-        return False
-    return isinstance(stamp, str) and compare_digest(stamp, session_stamp(username, password))
+        return None
+    if isinstance(stamp, str) and username and password and compare_digest(stamp, session_stamp(username, password)):
+        return {"username": username, "admin": True}
+    if isinstance(stamp, dict):
+        return load_session_user(BASE_DIR, stamp)
+    return None
 
 
 @app.before_request
@@ -75,23 +81,61 @@ def protect_local_requests():
     if host == public_host:
         if not expected_user or not expected_password:
             return jsonify(error="管理员尚未配置 Web 登录账号和密码"), 503
+    login_required = bool(expected_user or expected_password) or has_managed_users(BASE_DIR)
     if expected_user or expected_password:
         if not expected_user or not expected_password:
             return jsonify(error="Web 登录账号和密码必须同时配置"), 503
-        if request.endpoint == "web_health" and peer.is_loopback and host in {"localhost", "127.0.0.1"}:
-            return None
-        if request.endpoint not in {"web_sign_in", "web_sign_out"} and not has_web_session(expected_user, expected_password):
+    health_probe = request.endpoint == "web_health" and peer.is_loopback and host in {"localhost", "127.0.0.1"}
+    if login_required and not health_probe:
+        g.workspace_identity = workspace_session(expected_user, expected_password)
+        if request.endpoint not in {"web_sign_in", "web_sign_out"} and not g.workspace_identity:
             if request.endpoint == "index":
                 return redirect(url_for("web_sign_in")), 302, {"Cache-Control": "no-store"}
             return jsonify(error="请登录工作台"), 401, {"Cache-Control": "no-store"}
+        if g.workspace_identity and not g.workspace_identity.get("admin"):
+            g.workspace_user = g.workspace_identity
+            if request.blueprint != "sau_web" and request.endpoint not in {
+                "index", "custom_static", "static", "favicon", "vite_svg",
+                "web_access", "web_sign_in", "web_sign_out",
+            }:
+                return jsonify(error="此功能需要管理员权限"), 403
     if request.blueprint != "sau_web":
         request.max_content_length = 160 * 1024 * 1024
 
 
 @app.get("/web/access")
 def web_access():
-    username, password = web_credentials()
-    return "", 204, {"Cache-Control": "no-store", "X-SAU-Session": "active" if username and password else "disabled"}
+    identity = getattr(g, "workspace_identity", None)
+    headers = {"Cache-Control": "no-store", "X-SAU-Session": "active" if identity else "disabled"}
+    if identity:
+        headers["X-SAU-Role"] = "admin" if identity.get("admin") else "member"
+        if not identity.get("admin"):
+            headers["X-SAU-Menus"] = json.dumps(identity["menus"])
+    return "", 204, headers
+
+
+@app.route("/web/users", methods=["GET", "POST"])
+@app.route("/web/users/<int:user_id>", methods=["PUT", "DELETE"])
+def manage_users(user_id=None):
+    identity = getattr(g, "workspace_identity", None)
+    if not identity or not identity.get("admin"):
+        abort(403)
+    if request.method == "GET":
+        return jsonify(user_directory(BASE_DIR)), 200, {"Cache-Control": "no-store"}
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    if request.method == "DELETE":
+        if not delete_user(BASE_DIR, user_id):
+            return jsonify(error="用户不存在"), 404
+        return "", 204
+    request.max_content_length = 16 * 1024
+    try:
+        user = save_user(BASE_DIR, request.get_json(silent=True), identity["username"], user_id)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    except LookupError as exc:
+        return jsonify(error=str(exc)), 404
+    return jsonify(user), (201 if user_id is None else 200)
 
 
 @app.get("/web/health")
@@ -102,17 +146,21 @@ def web_health():
 @app.route("/sign-in", methods=["GET", "POST"])
 def web_sign_in():
     username, password = web_credentials()
-    if not username or has_web_session(username, password):
+    if getattr(g, "workspace_identity", None) or (not username and not has_managed_users(BASE_DIR)):
         return redirect("/"), 303, {"Cache-Control": "no-store"}
     error = None
     if request.method == "POST":
         request.max_content_length = 8 * 1024
         username_ok = compare_digest(request.form.get("username", "").encode(), username.encode())
         password_ok = compare_digest(request.form.get("password", "").encode(), password.encode())
-        if username_ok and password_ok:
+        if username and password and username_ok and password_ok:
+            credentials = session_stamp(username, password)
+        else:
+            credentials = authenticate_user(BASE_DIR, request.form.get("username", ""), request.form.get("password", ""))
+        if credentials:
             response = redirect("/", 303)
             response.set_cookie(
-                WEB_SESSION_COOKIE, web_sessions.dumps(session_stamp(username, password)),
+                WEB_SESSION_COOKIE, web_sessions.dumps(credentials),
                 max_age=WEB_SESSION_SECONDS, httponly=True, samesite="Lax",
                 secure=request.is_secure or request.headers.get("X-Forwarded-Proto") == "https",
             )
