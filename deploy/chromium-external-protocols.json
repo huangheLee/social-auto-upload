@@ -1,9 +1,15 @@
 {
-  "URLBlocklist": [
-    "snssdk1128:*",
-    "douyin:*",
-    "aweme:*",
-    "sslocal:*",
-    "intent:*"
+  "URLBlocklist": ["*"],
+  "URLAllowlist": [
+    "https://*",
+    "http://*",
+    "about:*",
+    "blob:*",
+    "data:*",
+    "file://*",
+    "chrome://*",
+    "chrome-extension://*",
+    "chrome-untrusted://*",
+    "devtools://*"
   ]
 }

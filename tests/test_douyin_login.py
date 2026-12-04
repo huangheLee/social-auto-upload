@@ -6,10 +6,19 @@ from uploader.douyin_uploader import main as douyin
 
 class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
     async def test_container_login_sets_fullscreen_before_capturing_scan_page(self):
-        session = Mock(send=AsyncMock(side_effect=[{"windowId": 17}, None]), detach=AsyncMock())
-        page = Mock()
+        from utils.login_browser_view import LoginScreen
+
+        session = Mock(send=AsyncMock(side_effect=[{"windowId": 17}, None, None, None, None]), detach=AsyncMock())
+        page = Mock(bring_to_front=AsyncMock())
         page.context.new_cdp_session = AsyncMock(return_value=session)
-        await douyin._fit_douyin_login_window(page)
+        with patch.object(douyin, "focused_douyin_window", AsyncMock(side_effect=[
+            LoginScreen("42", 0, 0, 1050, 980, 1600, 1000),
+            LoginScreen("42", 0, 0, 1600, 1000, 1600, 1000),
+        ])):
+            self.assertTrue(await douyin._fit_douyin_login_window(page))
+        session.send.assert_any_await("Browser.setWindowBounds", {
+            "windowId": 17, "bounds": {"left": 0, "top": 0, "width": 1600, "height": 1000},
+        })
         session.send.assert_awaited_with("Browser.setWindowBounds", {
             "windowId": 17, "bounds": {"windowState": "fullscreen"},
         })

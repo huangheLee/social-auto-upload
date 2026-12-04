@@ -22,7 +22,7 @@ from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
 from utils.login_browser_view import (
     DOUYIN_INPUT_OBSERVER, DOUYIN_WINDOW_CLASS, LOGIN_BROWSER_ENV,
-    start_login_view, web_login_launch_options, start_task_browser_view,
+    focused_douyin_window, start_login_view, web_login_launch_options, start_task_browser_view,
 )
 from utils.login_qrcode import WEB_LOGIN_QR_ENV, build_login_qrcode_path
 from utils.login_qrcode import decode_qrcode_from_path
@@ -497,12 +497,35 @@ async def _wait_for_douyin_login(
 
 
 async def _fit_douyin_login_window(page):
+    def covers_screen(screen):
+        return bool(screen and screen.x <= 0 and screen.y <= 0
+                    and screen.x + screen.window_width >= screen.width
+                    and screen.y + screen.window_height >= screen.height)
+
+    await page.bring_to_front()
     session = await page.context.new_cdp_session(page)
     try:
         window = await session.send("Browser.getWindowForTarget")
+        window_id = window["windowId"]
         await session.send("Browser.setWindowBounds", {
-            "windowId": window["windowId"], "bounds": {"windowState": "fullscreen"},
+            "windowId": window_id, "bounds": {"windowState": "fullscreen"},
         })
+        await asyncio.sleep(0.25)
+        screen = await focused_douyin_window()
+        if covers_screen(screen):
+            return True
+        if screen is None:
+            return False
+        # Some X11 windows report fullscreen before the window manager applies
+        # the dimensions. Give the client the actual desktop bounds explicitly.
+        for bounds in (
+            {"windowState": "normal"},
+            {"left": 0, "top": 0, "width": screen.width, "height": screen.height},
+            {"windowState": "fullscreen"},
+        ):
+            await session.send("Browser.setWindowBounds", {"windowId": window_id, "bounds": bounds})
+        await asyncio.sleep(0.5)
+        return covers_screen(await focused_douyin_window())
     finally:
         await session.detach()
 
@@ -541,13 +564,16 @@ async def douyin_cookie_gen(
         result = _build_login_result(False, "failed", "抖音登录失败", account_file)
         try:
             page = await context.new_page()
+            await page.goto("https://creator.douyin.com/", wait_until="domcontentloaded", timeout=45000)
             if native_window:
+                fitted = False
                 try:
-                    await asyncio.wait_for(_fit_douyin_login_window(page), timeout=5)
-                except (PlaywrightError, TimeoutError):
+                    fitted = await asyncio.wait_for(_fit_douyin_login_window(page), timeout=5)
+                except (OSError, PlaywrightError, TimeoutError):
+                    pass
+                if not fitted:
                     douyin_logger.warning(_msg("⚠️", "抖音登录窗口未能切换全屏，将继续捕获虚拟屏幕"))
             start_login_view(page, "douyin")
-            await page.goto("https://creator.douyin.com/", wait_until="domcontentloaded", timeout=45000)
             qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_callback=qrcode_callback)
             qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
             douyin_logger.info(_msg("🧍", "请扫码，正在等待登录完成"))
