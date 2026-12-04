@@ -303,6 +303,24 @@ function clearCover() {
   coverUrl.value = ''
   cover.value = undefined
 }
+function clearInlineImages() {
+  for (const asset of inlineImages.values()) URL.revokeObjectURL(asset.url)
+  inlineImages.clear()
+}
+function resetNoteDraft() {
+  title.value = ''
+  editor.value?.commands.clearContent()
+  clearCover()
+  clearInlineImages()
+  images.value = []
+  original.value = undefined
+  attachments.value = []
+  platforms.value = []
+  groupIds.value = null
+  advancedOpen.value = false
+  for (const key of Object.keys(settings)) delete settings[key]
+  for (const key of Object.keys(platformFiles)) delete platformFiles[key]
+}
 function pickInlineImage() { inlinePicker.value.click() }
 function insertInlineImage(event) {
   const file = event.target.files[0]
@@ -345,10 +363,6 @@ function documentContent() {
 }
 async function exportHtml() {
   const { html, text, files } = documentContent()
-  if (wechatCoverRequired.value && !cover.value) {
-    error.value = '微信公众号发表必须选择封面'
-    return
-  }
   if (!text) return ElMessage.info('请先填写正文')
   const doc = document.createElement('template')
   doc.innerHTML = html
@@ -407,6 +421,10 @@ async function refresh() {
 async function submit() {
   if (submitting.value || !targets.value.length || missing.value.length) return
   error.value = ''
+  if (wechatCoverRequired.value && !cover.value) {
+    error.value = '微信公众号发表必须选择封面'
+    return
+  }
   const { html, text, files } = documentContent()
   if (!title.value.trim() || (!text && (hasImageNotes.value || !original.value))) {
     error.value = '请填写标题和正文，文章平台也可提供长文原稿'
@@ -466,6 +484,7 @@ async function submit() {
     const submitted = Array.isArray(response.data) ? response.data : [response.data]
     const ids = new Set(submitted.map(job => job.id))
     jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
+    resetNoteDraft()
     notifyPublishQueued(router, 'note')
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
@@ -493,7 +512,7 @@ onUnmounted(() => {
   disposed = true
   clearInterval(timer)
   clearCover()
-  for (const asset of inlineImages.values()) URL.revokeObjectURL(asset.url)
+  clearInlineImages()
 })
 </script>
 
