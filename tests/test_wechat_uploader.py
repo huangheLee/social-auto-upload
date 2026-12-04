@@ -78,6 +78,30 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "查找指定声明选项.*内容来源声明、原创声明"):
             await set_wechat_source_declaration(page, "个人观点，仅供参考")
 
+    async def test_source_declaration_opens_creation_source_with_unset_text_and_icon(self):
+        page = Mock()
+        visible_text = page.get_by_text.return_value.filter.return_value
+        visible_text.count = AsyncMock(return_value=0)
+        visible_text.first.wait_for = AsyncMock(side_effect=BrowserTimeoutError("选项加载超时"))
+        trigger_selector = Mock()
+        trigger = trigger_selector.filter.return_value
+        trigger.count = AsyncMock(return_value=1)
+        trigger.click = AsyncMock()
+        page.locator.side_effect = lambda selector: (
+            trigger_selector if selector == "button, a, [role='button'], [role='combobox']" else Mock(
+                **{"filter.return_value.count": AsyncMock(return_value=0),
+                   "filter.return_value.all_text_contents": AsyncMock(return_value=[])}
+            )
+        )
+        with patch("uploader.wechat_uploader.article.expect") as expect:
+            expect.return_value.to_have_count = AsyncMock()
+            with self.assertRaisesRegex(RuntimeError, "查找指定声明选项"):
+                await set_wechat_source_declaration(page, "个人观点，仅供参考")
+        pattern = trigger_selector.filter.call_args.kwargs["has_text"]
+        self.assertIsNotNone(pattern.fullmatch("创作来源 未添加 icon"))
+        self.assertIsNone(pattern.fullmatch("原创设置 未添加 icon"))
+        trigger.click.assert_awaited_once()
+
     async def test_cover_upload_keeps_waiting_after_first_poll_times_out(self):
         library = Mock()
         library.get_by_text.return_value.filter.return_value.count = AsyncMock(return_value=0)

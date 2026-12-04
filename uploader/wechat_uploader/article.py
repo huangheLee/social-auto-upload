@@ -290,7 +290,10 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
     option_name = re.compile(r"^" + re.escape(declaration).replace("，", r"[，,]\s*")
                              .replace("AI", r"\s*AI\s*").replace("/", r"\s*[/／]\s*") + r"$")
     option = page.get_by_text(option_name).filter(visible=True)
-    label = r"(?:内容来源(?:声明)?|创作来源声明|来源声明|内容声明|创作声明|内容标注)"
+    label = r"(?:内容来源(?:声明)?|创作来源(?:声明)?|来源声明|内容声明|创作声明|内容标注)"
+    trigger_text = re.compile(
+        rf"^(?:添加|设置|选择)?{label}\s*[：:]?\s*(?:未添加|未声明|未设置)?\s*(?:icon)?$", re.I,
+    )
     step = "定位声明设置"
     try:
         native = page.locator("select:visible").filter(has=page.locator("option").filter(has_text=option_name))
@@ -301,8 +304,10 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
                 step = "打开声明选项"
                 heading = page.get_by_text(re.compile(rf"^{label}\s*[：:]?$")).filter(visible=True)
                 trigger = page.locator("button, a, [role='button'], [role='combobox']").filter(
-                    has_text=re.compile(rf"^(?:添加|设置|选择)?{label}\s*[：:]?$"), visible=True,
+                    has_text=trigger_text, visible=True,
                 )
+                if not await trigger.count():
+                    trigger = page.get_by_text(trigger_text).filter(visible=True)
                 if not await trigger.count() and await heading.count() == 1:
                     row = heading.locator(
                         "xpath=ancestor::*[contains(@class, 'form__control-group') or "
@@ -311,7 +316,7 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
                     if not await row.count():
                         row = heading.locator("xpath=../..")
                     trigger = row.get_by_text(re.compile(
-                        r"^(?:添加|设置|选择|编辑|修改|声明|去声明|未声明|未设置|"
+                        r"^(?:添加|设置|选择|编辑|修改|声明|去声明|未添加|未声明|未设置|"
                         r"请选(?:择|填)(?:内容来源(?:声明)?|声明)?|(?:添加|设置|选择)声明)$"
                     )).filter(visible=True)
                     if not await trigger.count():
