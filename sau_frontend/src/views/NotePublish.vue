@@ -4,13 +4,13 @@
       <section class="writing" aria-label="作品信息">
         <input id="note-title" v-model="title" class="document-title" aria-label="标题" placeholder="输入标题">
         <span id="note-body-label" class="visually-hidden">正文</span>
-        <div class="editor-frame">
+        <div class="editor-frame" v-file-drop="submitting ? null : dropInlineImages">
           <div class="toolbar">
             <div class="format-actions" role="group" aria-label="正文格式">
               <button v-for="tool in tools" :key="tool.label" type="button" @mousedown.prevent
                 :aria-pressed="editor?.isActive(tool.active, tool.attributes)"
                 @click="tool.run(editor.chain().focus()).run()">{{ tool.label }}</button>
-              <button type="button" @mousedown.prevent @click="pickInlineImage">插图</button>
+              <button type="button" title="选择插图，或将图片拖入正文" @mousedown.prevent @click="pickInlineImage">插图</button>
             </div>
             <div class="editor-actions">
               <el-button text native-type="button" @click="copyRichText">复制富文本</el-button>
@@ -61,12 +61,13 @@
           <small v-for="hint in sharedFieldHints" :key="hint.key" class="hint">{{ hint.text }}</small>
         </section>
 
-        <section class="surface artwork" aria-labelledby="note-cover-label">
+        <section class="surface artwork" aria-labelledby="note-cover-label"
+          v-file-drop="submitting ? null : files => setCover(files[0])">
           <h2 id="note-cover-label">封面</h2>
           <div v-if="coverUrl" class="cover-preview"><img :src="coverUrl" alt="封面预览"></div>
           <label v-else for="note-cover" class="cover-picker">
             <el-icon><Picture /></el-icon>
-            <span>选择封面</span>
+            <span>拖入封面图片，或点击选择</span>
             <small>JPG · PNG · WebP · GIF</small>
           </label>
           <input id="note-cover" class="visually-hidden" type="file" :accept="imageAccept" @change="updateCover">
@@ -79,8 +80,11 @@
         <details v-if="hasImageNotes || hasArticles || settingsPlatforms.length" class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
           <summary>更多设置</summary>
           <div class="advanced-fields">
-            <label v-if="hasImageNotes">追加图片
-              <input type="file" :accept="imageAccept" multiple @change="images = [...$event.target.files]">
+            <label v-if="hasImageNotes" class="additional-images" v-file-drop="submitting ? null : setAdditionalImages">
+              追加图片
+              <input type="file" :accept="imageAccept" :disabled="submitting" multiple
+                @change="setAdditionalImages([...$event.target.files]); $event.target.value = ''">
+              <small>{{ images.length ? images.map(file => file.name).join('、') : '拖入图片，或点击选择' }}</small>
             </label>
             <template v-if="hasArticles">
               <label>长文原稿（文章平台优先使用）
@@ -139,6 +143,7 @@ import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { usePageGroupIds } from '../stores/globalGroup'
+import { vFileDrop } from '../utils/fileDrop'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const router = useRouter()
@@ -161,7 +166,7 @@ const editor = useEditor({
       return fragment.innerHTML
     },
     handlePaste(_view, event) {
-      const files = [...(event.clipboardData?.files || [])].filter(file => imageAccept.split(',').includes(file.type))
+      const files = [...(event.clipboardData?.files || [])].filter(imageExtension)
       files.forEach(addInlineImage)
       return files.length > 0
     },
@@ -235,11 +240,30 @@ watch(selectedPlatforms, list => {
 }, { flush: 'sync' })
 
 function platformLabel(key) { return catalog.value.find(item => item.key === key)?.label || key }
+function imageExtension(file) {
+  const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }
+  if (extensions[file.type]) return extensions[file.type]
+  return !file.type && file.name.match(/\.(jpe?g|png|webp|gif)$/i)?.[1].toLowerCase()
+}
+function validImages(files) {
+  const accepted = files.filter(imageExtension)
+  if (accepted.length !== files.length) ElMessage.warning('请选择 JPG、PNG、WebP 或 GIF 图片')
+  return accepted
+}
 function updateCover(event) {
-  clearCover()
-  cover.value = event.target.files[0]
-  if (cover.value) coverUrl.value = URL.createObjectURL(cover.value)
+  setCover(event.target.files[0])
   event.target.value = ''
+}
+function setCover(file) {
+  if (submitting.value || !file || !validImages([file]).length) return
+  clearCover()
+  cover.value = file
+  coverUrl.value = URL.createObjectURL(file)
+}
+function setAdditionalImages(files) {
+  if (submitting.value) return
+  const accepted = validImages(files)
+  if (accepted.length) images.value = accepted
 }
 function clearCover() {
   if (coverUrl.value) URL.revokeObjectURL(coverUrl.value)
@@ -250,11 +274,19 @@ function pickInlineImage() { inlinePicker.value.click() }
 function insertInlineImage(event) {
   const file = event.target.files[0]
   event.target.value = ''
-  addInlineImage(file)
+  if (file && !submitting.value) validImages([file]).forEach(addInlineImage)
+}
+function dropInlineImages(files, event) {
+  if (!editor.value) return
+  const accepted = validImages(files)
+  if (!accepted.length) return
+  const point = editor.value.view.posAtCoords({ left: event.clientX, top: event.clientY })
+  if (point) editor.value.commands.setTextSelection(point.pos)
+  accepted.forEach(addInlineImage)
 }
 function addInlineImage(file) {
-  if (!file || !editor.value || !imageAccept.split(',').includes(file.type)) return
-  const key = `image-${++inlineId}.${{ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[file.type]}`
+  if (!editor.value || submitting.value) return
+  const key = `image-${++inlineId}.${imageExtension(file)}`
   const url = URL.createObjectURL(file)
   inlineImages.set(url, { key, file, url })
   editor.value.chain().focus().setImage({ src: url, alt: file.name }).run()
@@ -475,6 +507,8 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .hint, small { margin: 0; color: #596d82; font-size: 13px; }
 summary { font-weight: 650; }
 .advanced-fields { display: grid; gap: 14px; margin-top: 16px; }
+.additional-images { display: grid; gap: 5px; padding: 8px; overflow-wrap: anywhere; }
+.is-file-over { outline: 2px dashed #6499d2; outline-offset: -2px; background: #eaf2fc; }
 fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 15px; border: 1px solid #dfe7f0; border-radius: 9px; min-width: 0; }
 fieldset .el-select { width: 100%; }
 legend { padding: 0 8px; font-weight: 650; }

@@ -57,7 +57,7 @@
                   placeholder="填写视频介绍" />
               </label>
 
-              <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'video')">
+              <div class="field row-media" v-file-drop="submitting ? null : files => selectRowVideo(row, files[0])">
                 <div class="media-heading">
                   <label :for="`video-file-${row.id}`">视频 <b>*</b></label>
                   <el-radio-group v-model="row.source" size="small" :aria-label="`视频 ${index + 1} 来源`">
@@ -89,7 +89,7 @@
                   <video v-if="previewUrl(row.url)" class="row-preview" :src="previewUrl(row.url)" controls preload="none" />
                 </template>
               </div>
-              <div class="field row-media" @dragover.prevent @drop.prevent="dropRowMedia(row, $event, 'cover')">
+              <div class="field row-media" v-file-drop="submitting ? null : files => selectRowCover(row, files[0])">
                 <div class="media-heading">
                   <label :for="`video-cover-${row.id}-${row.coverSource}`">封面 <b v-if="platforms.includes('dayu')">*</b></label>
                   <el-radio-group v-model="row.coverSource" size="small" :aria-label="`视频 ${index + 1} 封面来源`">
@@ -189,8 +189,11 @@
                     <el-option v-for="choice in field.choices" :key="choice" :label="String(choice)" :value="choice" />
                   </el-select>
                   <template v-else-if="field.kind === 'file'">
-                    <input :key="rows[0].id" type="file" accept="image/*" class="setting-file" :id="`${item.key}-${field.key}`"
-                      @change="setPlatformFile(item.key, field.key, $event.target.files[0])" />
+                    <span class="setting-dropzone" v-file-drop="submitting ? null : files => setPlatformFile(item.key, field.key, files[0])">
+                      <input :key="rows[0].id" type="file" accept="image/*" class="setting-file" :id="`${item.key}-${field.key}`"
+                        :disabled="submitting" @change="setPlatformFile(item.key, field.key, $event.target.files[0])" />
+                      <small class="field-note">{{ extraFiles[`file.${item.key}.${field.key}`]?.name || '拖入或选择图片' }}</small>
+                    </span>
                     <small v-if="extraCoverErrors[`file.${item.key}.${field.key}`]" class="missing" role="status">
                       {{ extraCoverErrors[`file.${item.key}.${field.key}`] }}
                     </small>
@@ -237,6 +240,7 @@ import OrderHandle from '../components/OrderHandle.vue'
 import { notifyPublishQueued } from '../utils/publishQueueNotice'
 import { fieldRuleHint, publishTextError } from '../utils/publishRules'
 import { useDragOrder } from '../utils/listOrder'
+import { vFileDrop } from '../utils/fileDrop'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const router = useRouter()
@@ -406,31 +410,21 @@ function removeRow(index) {
 }
 
 function selectRowVideo(row, file) {
+  if (!file) return
+  if (!file.type.startsWith('video/') && !/\.(mp4|mov|mkv|webm|m4v|avi|mpeg|mpg)$/i.test(file.name)) {
+    ElMessage.warning('请选择视频文件')
+    return
+  }
+  row.source = 'upload'
   if (row.preview) URL.revokeObjectURL(row.preview)
-  row.file = file || null
-  row.preview = file ? URL.createObjectURL(file) : ''
+  row.file = file
+  row.preview = URL.createObjectURL(file)
   row.previewError = false
   row.duration = null
 }
 
-function dropRowMedia(row, event, type) {
-  const file = event.dataTransfer.files[0]
-  if (!file || submitting.value) return
-  if (type === 'video') {
-    if (!file.type.startsWith('video/') && !/\.(mp4|mov|mkv|webm|m4v|avi|mpeg|mpg)$/i.test(file.name)) {
-      ElMessage.warning('请拖入视频文件')
-      return
-    }
-    row.source = 'upload'
-    selectRowVideo(row, file)
-  } else {
-    if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif)$/i.test(file.name)) {
-      ElMessage.warning('请拖入封面图片')
-      return
-    }
-    row.coverSource = 'upload'
-    selectRowCover(row, file)
-  }
+function isImage(file) {
+  return file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(file.name)
 }
 
 function clearRowCover(row) {
@@ -461,6 +455,11 @@ function videoCoverError(row) {
 }
 
 function selectRowCover(row, file) {
+  if (file && !isImage(file)) {
+    ElMessage.warning('请选择封面图片')
+    return
+  }
+  if (file) row.coverSource = 'upload'
   if (row.coverPreview) URL.revokeObjectURL(row.coverPreview)
   row.cover = file || null
   row.coverPreview = file ? URL.createObjectURL(file) : ''
@@ -482,10 +481,15 @@ function hasVideoSource(row) {
 }
 
 async function setPlatformFile(platform, key, file) {
+  if (!file) return
+  if (!isImage(file)) {
+    ElMessage.warning('请选择图片文件')
+    return
+  }
   const fileKey = `file.${platform}.${key}`
   extraFiles[fileKey] = file
   delete extraCoverErrors[fileKey]
-  if (!file || !['thumbnail', 'thumbnail_landscape', 'thumbnail_portrait'].includes(key)) return
+  if (!['thumbnail', 'thumbnail_landscape', 'thumbnail_portrait'].includes(key)) return
 
   const url = URL.createObjectURL(file)
   try {
@@ -683,6 +687,8 @@ onUnmounted(() => {
 .row-description { grid-template-rows: auto 1fr; }
 .row-description :deep(.el-textarea__inner) { height: 100%; box-sizing: border-box; padding-block: 10px; resize: none; }
 .row-media { align-content: start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafb; }
+.setting-dropzone { display: grid; gap: 4px; }
+.is-file-over { outline: 2px dashed var(--accent); outline-offset: -2px; background: #edf7f7; }
 .media-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; min-height: 28px; font-size: 13px; font-weight: 650; }
 .media-dropzone { position: relative; box-sizing: border-box; display: grid; align-content: center; justify-items: center; gap: 6px; min-height: 132px; padding: 12px; border: 1px dashed #8eafb7; border-radius: 8px; background: #fff; color: var(--accent); text-align: center; cursor: pointer; }
 .media-dropzone:hover, .media-dropzone:focus-within { border-color: var(--accent); background: #edf7f7; }
