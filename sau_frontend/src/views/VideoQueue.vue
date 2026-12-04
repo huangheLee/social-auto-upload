@@ -33,7 +33,7 @@
         <div class="queue-card-actions">
           <template v-if="kind === 'video'">
             <el-button v-for="target in job.targets?.filter(item => item.state === 'queued' && item.alias) || []"
-              :key="cancelTargetKey(job, target)" type="danger" text size="small"
+              :key="cancelTargetKey(job, target)" type="danger" plain size="small"
               :loading="cancelling === cancelTargetKey(job, target)"
               :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
               @click="cancelTarget(job, target)">
@@ -43,9 +43,7 @@
           <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
             :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
           <CopyLogButton :text="jobDetails[job.id]?.log" />
-        </div>
-        <div class="queue-card-status">
-          <el-button v-if="job.state === 'failed'" type="primary" size="small" text
+          <el-button v-if="job.state === 'failed'" type="primary" size="small" plain
             :loading="retrying.has(job.id)" :disabled="!job.can_retry"
             :title="job.can_retry ? '重新加入发布队列' : '此任务没有可重试的发布参数'"
             @click="openRetry(job)">重试</el-button>
@@ -431,7 +429,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; overflow: hidden; }
 .queue-card-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(max-content, 0.65fr) minmax(0, 1fr) 120px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(max-content, 0.65fr) minmax(0, 244px);
   column-gap: clamp(10px, 1.8cqw, 24px);
   align-items: center;
   padding: 14px 16px;
@@ -444,9 +442,23 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
 .queue-card-accounts span { overflow-wrap: anywhere; }
 .queue-card-accounts small { color: var(--muted); }
-.queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.queue-card-actions :deep(.el-button),
+.queue-card-actions :deep(.el-tag) {
+  min-width: 76px;
+  max-width: 100%;
+  min-height: 28px;
+  height: auto;
+  padding: 5px 8px;
+  border-radius: 5px;
+  box-sizing: border-box;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .queue-card-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.queue-card-status { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .retry-settings { display: grid; gap: 12px; max-height: 60vh; min-height: 48px; overflow: auto; padding: 2px; }
 .retry-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 0 16px; min-width: 0; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .retry-plan + .retry-plan { margin-top: 12px; }
@@ -465,6 +477,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 @container (max-width: 700px) {
   .queue-card-header { grid-template-columns: minmax(0, 1fr) max-content; gap: 6px 16px; }
   .queue-card-title { grid-column: 1 / -1; }
+  .queue-card-actions { grid-column: 1 / -1; }
   .queue-card-content.with-browser { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

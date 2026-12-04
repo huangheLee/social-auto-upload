@@ -9,7 +9,7 @@ from patchright.async_api import TimeoutError as BrowserTimeoutError
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
     COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
-    dismiss_wechat_editor_guide, open_wechat_cover_library, wait_for_wechat_publish_button,
+    dismiss_wechat_editor_guide, open_wechat_cover_library, wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
@@ -58,6 +58,15 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cover_upload_keeps_waiting_after_first_poll_times_out(self):
+        library = Mock()
+        library.get_by_text.return_value.filter.return_value.count = AsyncMock(return_value=0)
+        ready = Mock()
+        ready.first.wait_for = AsyncMock(side_effect=[BrowserTimeoutError("仍在上传"), None])
+        with patch("uploader.wechat_uploader.article.asyncio.sleep", new_callable=AsyncMock):
+            await wait_for_wechat_cover_upload(library, ready)
+        self.assertEqual(ready.first.wait_for.await_count, 2)
+
     async def test_publish_uses_the_actionable_editor_button_and_checks_for_overlays(self):
         page = Mock(evaluate=AsyncMock())
         buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
@@ -141,6 +150,7 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
     async def test_cover_library_uploads_the_local_file_when_no_name_matches(self):
         page = Mock()
         library = page.locator.return_value
+        library.get_by_text.return_value.filter.return_value.count = AsyncMock(return_value=0)
         title = library.get_by_title.return_value
         matches = title.or_.return_value.or_.return_value.or_.return_value.filter.return_value
         matches.first.wait_for = AsyncMock(side_effect=BrowserTimeoutError("没有同名封面"))

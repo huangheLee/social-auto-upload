@@ -233,6 +233,33 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
     raise RuntimeError(f"微信公众号未开始发表：{reason}{detail}" + (f"。页面提示：{hints[:240]}" if hints else ""))
 
 
+async def wait_for_wechat_cover_upload(library, ready, timeout: int = 180) -> None:
+    started = monotonic()
+    last_report = 0
+    progress = library.get_by_text(
+        re.compile(r"^(?:正在上传(?:图片)?|上传中)(?:[.。… ]|\d{1,3}%)*$")
+    ).filter(visible=True)
+    errors = library.get_by_text(
+        re.compile(r"^(?:图片上传失败|上传失败|图片大小超限|图片格式不支持)(?:[：:].*)?$")
+    ).filter(visible=True)
+    while (remaining := timeout - (monotonic() - started)) > 0:
+        try:
+            await ready.first.wait_for(state="visible", timeout=min(10000, max(1, int(remaining * 1000))))
+            if not await progress.count():
+                return
+        except BrowserTimeoutError:
+            pass
+        if await errors.count():
+            raise RuntimeError(f"微信公众号封面上传失败：{await errors.first.inner_text(timeout=1500)}")
+        elapsed = int(monotonic() - started)
+        if elapsed >= last_report + 10:
+            status = "页面显示正在上传" if await progress.count() else "尚未出现可选中的封面"
+            print(f"正在等待微信公众号封面上传（{elapsed}/{timeout} 秒，{status}）。", flush=True)
+            last_report = elapsed
+        await asyncio.sleep(min(1, max(0, timeout - (monotonic() - started))))
+    raise RuntimeError(f"微信公众号等待封面上传超时（{timeout} 秒），未发现可选中的本次上传图片")
+
+
 def build_article_url(token: str) -> str:
     """用当前会话 token 构造新建图文地址。"""
     return (f"https://mp.weixin.qq.com{WECHAT_ARTICLE_PATH}"
@@ -436,8 +463,8 @@ class WechatArticle:
                 new_images = await self.upload_cover_to_library(page, library)
                 uploaded = True
                 step = "等待本次上传的图片"
-                await named_images.or_(new_images).or_(selected_confirm).first.wait_for(
-                    state="visible", timeout=30000,
+                await wait_for_wechat_cover_upload(
+                    library, named_images.or_(new_images).or_(selected_confirm),
                 )
                 if not await named_images.count() and not await selected_confirm.count():
                     await expect(new_images).to_have_count(1, timeout=5000)
