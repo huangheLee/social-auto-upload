@@ -67,40 +67,50 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         await set_wechat_source_declaration(page, "个人观点，仅供参考")
         select.select_option.assert_awaited_once_with(label="个人观点，仅供参考", timeout=5000)
 
-    async def test_source_declaration_reports_the_missing_option_and_visible_controls(self):
+    async def test_source_declaration_reports_missing_radio_and_visible_controls(self):
         page = Mock()
-        visible_text = page.get_by_text.return_value.filter.return_value
-        visible_text.count = AsyncMock(return_value=1)
-        visible_text.first.wait_for = AsyncMock(side_effect=BrowserTimeoutError("选项不可见"))
-        control = page.locator.return_value.filter.return_value
-        control.count = AsyncMock(return_value=0)
-        control.all_text_contents = AsyncMock(return_value=["内容来源声明", "原创声明"])
-        with self.assertRaisesRegex(RuntimeError, "查找指定声明选项.*内容来源声明、原创声明"):
-            await set_wechat_source_declaration(page, "个人观点，仅供参考")
+        selectors = page.locator.return_value.filter.return_value
+        selectors.count = AsyncMock(side_effect=[0, 1])
+        selectors.all_text_contents = AsyncMock(return_value=["创作来源", "原创声明"])
+        with patch("uploader.wechat_uploader.article.expect") as expect:
+            expect.return_value.to_have_count = AsyncMock(side_effect=AssertionError("单选项不可见"))
+            with self.assertRaisesRegex(RuntimeError, "查找声明类型单选项.*创作来源、原创声明"):
+                await set_wechat_source_declaration(page, "个人观点，仅供参考")
 
-    async def test_source_declaration_opens_creation_source_with_unset_text_and_icon(self):
+    async def test_source_declaration_opens_dialog_checks_exact_radio_and_confirms(self):
         page = Mock()
-        visible_text = page.get_by_text.return_value.filter.return_value
-        visible_text.count = AsyncMock(return_value=0)
-        visible_text.first.wait_for = AsyncMock(side_effect=BrowserTimeoutError("选项加载超时"))
-        trigger_selector = Mock()
-        trigger = trigger_selector.filter.return_value
+        dialog = Mock(count=AsyncMock(return_value=0), wait_for=AsyncMock())
+        option = Mock(click=AsyncMock())
+        radio = Mock(is_checked=AsyncMock(return_value=False))
+        option.locator.return_value = radio
+        confirm = Mock(click=AsyncMock())
+        dialog.locator.side_effect = [Mock(**{"filter.return_value": option}), Mock(**{"get_by_role.return_value": confirm})]
+        opener = Mock()
+        trigger = opener.filter.return_value
         trigger.count = AsyncMock(return_value=1)
-        trigger.click = AsyncMock()
-        page.locator.side_effect = lambda selector: (
-            trigger_selector if selector == "button, a, [role='button'], [role='combobox']" else Mock(
-                **{"filter.return_value.count": AsyncMock(return_value=0),
-                   "filter.return_value.all_text_contents": AsyncMock(return_value=[])}
-            )
-        )
+        status = trigger.get_by_text.return_value.filter.return_value
+        status.count = AsyncMock(return_value=1)
+        status.click = AsyncMock()
+        content = Mock()
+        page.locator.side_effect = {
+            ".weui-desktop-dialog:visible": Mock(**{"filter.return_value": dialog}),
+            "form.claim-source_dialog_panel": Mock(),
+            "select:visible": Mock(**{"filter.return_value.count": AsyncMock(return_value=0)}),
+            "option": Mock(),
+            "button, a, [role='button'], [role='combobox']": opener,
+            ".weui-desktop-form__check-content": content,
+        }.__getitem__
         with patch("uploader.wechat_uploader.article.expect") as expect:
             expect.return_value.to_have_count = AsyncMock()
-            with self.assertRaisesRegex(RuntimeError, "查找指定声明选项"):
-                await set_wechat_source_declaration(page, "个人观点，仅供参考")
-        pattern = trigger_selector.filter.call_args.kwargs["has_text"]
-        self.assertIsNotNone(pattern.fullmatch("创作来源 未添加 icon"))
-        self.assertIsNone(pattern.fullmatch("原创设置 未添加 icon"))
-        trigger.click.assert_awaited_once()
+            expect.return_value.to_be_checked = AsyncMock()
+            await set_wechat_source_declaration(page, "个人观点，仅供参考")
+        self.assertIsNotNone(opener.filter.call_args.kwargs["has_text"].fullmatch("创作来源 未添加 icon"))
+        self.assertIsNotNone(content.filter.call_args.kwargs["has_text"].fullmatch("个人观点，仅供参考"))
+        status.click.assert_awaited_once()
+        option.click.assert_awaited_once()
+        expect.return_value.to_be_checked.assert_awaited_once()
+        confirm.click.assert_awaited_once()
+        dialog.wait_for.assert_awaited_once_with(state="hidden", timeout=8000)
 
     async def test_cover_upload_keeps_waiting_after_first_poll_times_out(self):
         library = Mock()

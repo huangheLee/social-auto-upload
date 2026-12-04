@@ -76,6 +76,8 @@ ARTIFACTS = ("sau-rendered.html", "article.zip", "result.json", "note-results.zi
 VIDEO_SHARED_FIELDS = {"account", "file", "thumbnail", "title", "desc", "declaration", "collection"}
 jobs = {}
 JOB_HISTORY_LIMIT = 12
+account_activities = {}
+ACCOUNT_ACTIVITY_LIMIT = 40
 jobs_lock = Lock()
 account_check_lock = Lock()
 
@@ -111,7 +113,7 @@ def job_visibility(job):
     member = workspace_member()
     if member is None:
         return True
-    return (job.get("owner_id") == member["id"]
+    return ((job.get("origin") == "automatic" or job.get("owner_id") == member["id"])
             and ACCOUNT_ACTION_MENUS.get(job["action"]) in member["menus"]
             and set(job.get("group_ids", [])).issubset(member["group_ids"]))
 
@@ -669,6 +671,22 @@ def uploaded_session_json(field):
     return json.loads(upload.read().decode("utf-8-sig"))
 
 
+def remember_account_activity(platform, alias, action, group_id, origin):
+    """Called with jobs_lock held. Keep account checks out of the publish history limit."""
+    if len(account_activities) >= ACCOUNT_ACTIVITY_LIMIT:
+        oldest = next(key for key, entry in account_activities.items() if entry["state"] != "running")
+        account_activities.pop(oldest)["temp"].cleanup()
+    job_id = uuid4().hex
+    job = {
+        **job_owner([group_id]), "group_ids": [group_id], "group_id": group_id,
+        "platform": platform, "account": alias, "action": action, "origin": origin,
+        "state": "running", "code": None, "created_at": time(), "log": deque(maxlen=TASK_LOG_LINES),
+        "temp": TemporaryDirectory(prefix="sau-account-log-"),
+    }
+    account_activities[job_id] = job
+    return job_id, job
+
+
 @web.post("/account-maintenance/session")
 def upload_account_session():
     if request.headers.get("X-SAU-Web") != "1":
@@ -701,6 +719,8 @@ def upload_account_session():
             require_account(platform, alias)
         if exists != replace or (exists and account_group_id(BASE_DIR, platform, alias) != group_id):
             return jsonify(error="账号或分组已变化，请刷新后从对应账号行上传"), 409
+        job_id, job = remember_account_activity(platform, alias, "login", group_id, "import")
+        job["log"].append(task_debug_line("会话 JSON 格式校验通过，正在写入账号分组并登记登录状态。"))
         try:
             target = (resolve_cookie_path(BASE_DIR, platform, alias) if exists
                       else grouped_cookie_path(BASE_DIR, platform, alias, group_id))
@@ -730,10 +750,17 @@ def upload_account_session():
                             destination.unlink(missing_ok=True)
                     raise
         except ValueError as exc:
+            job.update(state="failed", code=1)
+            job["log"].append(task_debug_line(redact_task_output(str(exc))))
             return jsonify(error=str(exc)), 400
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error) as exc:
+            job.update(state="failed", code=1)
+            job["log"].append(task_debug_line(f"保存会话失败 · {type(exc).__name__}，已尝试恢复原会话。"))
             return jsonify(error="保存会话失败"), 500
-    return jsonify(alias=alias, group_id=group_id, state="pending"), 200 if replace else 201
+        job.update(state="finished", code=0)
+        job["log"].append(task_debug_line("会话文件和账号记录已保存，等待自动检测登录状态。"))
+        activity = snapshot(job_id, job)
+    return jsonify(alias=alias, group_id=group_id, state="pending", job=activity), 200 if replace else 201
 
 
 @web.put("/account-maintenance/membership")
@@ -835,17 +862,24 @@ def check_account_in_background(platform, alias):
     argv = [platform, "check", f"--account={alias}"]
     if any("--headless" in action.option_strings for action in fields(command)):
         argv.append("--headless")
-
+    with jobs_lock:
+        group_id = account_group_id(BASE_DIR, platform, alias)
+        _, job = remember_account_activity(platform, alias, "check", group_id, "automatic")
+        job["log"].append(task_debug_line("自动检测已启动，正在加载会话并检查平台登录状态。"))
+    output = ""
+    detail = ""
+    code = 1
     try:
         with subprocess.Popen(
-            [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
+            [sys.executable, "-u", str(ROOT / "sau_cli.py"), *debug_task_arguments(argv)],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
             start_new_session=os.name == "posix",
+            env={**os.environ, TASK_DEBUG_ENV: "1"},
         ) as process:
             try:
                 output, _ = process.communicate(timeout=75)
-                state = check_state(process.returncode, output)
+                code = process.returncode
             except subprocess.TimeoutExpired:
                 if os.name == "posix":
                     try:
@@ -854,11 +888,25 @@ def check_account_in_background(platform, alias):
                         pass
                 else:
                     process.kill()
-                process.communicate()
-                state = "error"
-    except OSError:
+                output, _ = process.communicate()
+                detail = "自动检测超过 75 秒，浏览器已结束。"
+    except OSError as exc:
+        detail = f"启动检测进程失败 · {type(exc).__name__}"
+    state = "error" if detail else check_state(code, output)
+    try:
+        record_check(BASE_DIR, platform, alias, state)
+    except (OSError, sqlite3.Error):
+        detail = "检测已结束，保存账号状态失败。"
         state = "error"
-    record_check(BASE_DIR, platform, alias, state)
+        raise
+    finally:
+        with jobs_lock:
+            job["log"].extend(redact_task_output(line)[-8000:] for line in output.splitlines(keepends=True))
+            if detail:
+                job["log"].append(task_debug_line(detail))
+            result = {"valid": "登录有效", "invalid": "登录失效", "error": "检测出错"}[state]
+            job["log"].append(task_debug_line(f"自动检测完成 · {result} · 用时 {time() - job['created_at']:.1f} 秒"))
+            job.update(state="finished" if state == "valid" else "failed", code=code if state != "error" else 1)
 
 
 def start_account_scheduler(app):
@@ -1140,6 +1188,13 @@ def job_has_browser_preview(job):
     return job["action"] == "publish-note" or job["action"].startswith("upload-")
 
 
+def debug_task_arguments(argv):
+    command = command_catalog()[1][argv[0]].choices[argv[1]]
+    if "--debug" not in argv and any("--debug" in action.option_strings for action in fields(command)):
+        return [*argv, "--debug"]
+    return argv
+
+
 def execute_cli(job, argv, environment=None):
     preview = job_has_browser_preview(job)
     stoppable = job["action"] in {"login", "publish-note", "upload-note", "upload-article"}
@@ -1149,10 +1204,7 @@ def execute_cli(job, argv, environment=None):
                 return -signal.SIGINT
     environment = dict(os.environ if environment is None else environment)
     environment[TASK_DEBUG_ENV] = "1"
-    command = command_catalog()[1][argv[0]].choices[argv[1]]
-    supports_debug = any("--debug" in action.option_strings for action in fields(command))
-    if supports_debug and "--debug" not in argv:
-        argv = [*argv, "--debug"]
+    argv = debug_task_arguments(argv)
     started = time()
     if preview:
         environment.pop(LOGIN_BROWSER_ENV, None)
@@ -1230,6 +1282,13 @@ def run_job(job, argv):
         environment[LOGIN_BROWSER_ENV] = job["temp"].name
     if job["action"] == "login" and job.get("group_id") is not None:
         environment[LOGIN_GROUP_ENV] = str(job["group_id"])
+    if job["action"] in {"login", "check"}:
+        route = ("工作台浏览器" if LOGIN_BROWSER_ENV in environment else
+                 "客户端扫码" if WEB_LOGIN_QR_ENV in environment else "平台会话")
+        with jobs_lock:
+            job["log"].append(task_debug_line(
+                f"{'准备添加或更新账号' if job['action'] == 'login' else '准备手动检测账号'} · {route}"
+            ))
     code = execute_cli(job, argv, environment)
     # Several article commands print the result used by their verify command.
     if code == 0 and job["action"].startswith("upload-"):
@@ -1254,7 +1313,11 @@ def run_job(job, argv):
     if job.get("account") and job["action"] in {"check", "login"}:
         try:
             if job["action"] == "check":
-                record_check(BASE_DIR, job["platform"], job["account"], check_state(code, "".join(job["log"])))
+                state = check_state(code, "".join(job["log"]))
+                record_check(BASE_DIR, job["platform"], job["account"], state)
+                result = {"valid": "登录有效", "invalid": "登录失效", "error": "检测出错"}[state]
+                with jobs_lock:
+                    job["log"].append(task_debug_line(f"手动检测结果已保存 · {result}"))
             elif code == 0:
                 platform, account, group_id = job["platform"], job["account"], job["group_id"]
                 if platform != "tencent" or group_id:
@@ -1266,6 +1329,8 @@ def run_job(job, argv):
                         account_file = record_login_in_alias_group(BASE_DIR, platform, account)
                     with jobs_lock:
                         job["log"].append(f"视频号登录会话路径：{account_file}\n")
+                with jobs_lock:
+                    job["log"].append(task_debug_line("账号会话已保存，已登记到账号集成。"))
         except (OSError, ValueError, sqlite3.Error):
             with jobs_lock:
                 job["log"].append("会话操作已结束，保存账号维护记录失败。\n")
@@ -1329,6 +1394,8 @@ def snapshot(job_id, job, include_log=True):
         "state": job["state"], "code": job["code"], "artifacts": artifacts,
         "created_at": job.get("created_at"),
     }
+    if job.get("origin"):
+        response["origin"] = job["origin"]
     if job.get("cancel_requested") and job["state"] == "running":
         response["stopping"] = True
     if job["state"] == "failed" and (job.get("retry_commands") or job.get("retry_argv")):
@@ -1361,7 +1428,8 @@ def snapshot(job_id, job, include_log=True):
 def job_collection():
     if request.method == "GET":
         with jobs_lock:
-            return jsonify([snapshot(key, job, include_log=False) for key, job in reversed(jobs.items()) if job_visibility(job)])
+            history = [*reversed(jobs.items()), *reversed(account_activities.items())]
+            return jsonify([snapshot(key, job, include_log=False) for key, job in history if job_visibility(job)])
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
     platform = request.form.get("platform")
@@ -1486,12 +1554,14 @@ def clear_account_jobs():
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
     with jobs_lock:
-        completed = [job_id for job_id, job in jobs.items()
-                     if job["action"] in {"check", "login"} and job_visibility(job)
-                     and job["state"] not in {"running", "queued"}]
-        for job_id in completed:
-            jobs[job_id]["temp"].cleanup()
-            del jobs[job_id]
+        completed = []
+        for history in (jobs, account_activities):
+            ids = [job_id for job_id, job in history.items()
+                   if job["action"] in {"check", "login"} and job_visibility(job)
+                   and job["state"] not in {"running", "queued"}]
+            for job_id in ids:
+                history.pop(job_id)["temp"].cleanup()
+            completed.extend(ids)
     return jsonify(removed=completed)
 
 
@@ -1698,6 +1768,9 @@ def run_publish_batch(job, commands):
             target["state"] = "running"
             executed += 1
             job["log"].append(f"开始处理 {PLATFORM_NAMES[platform]} · {alias}\n")
+            if argv is not None:
+                materials = sum(arg in {"--file", "--thumbnail", "--cover", "--images", "--content-file"} for arg in argv)
+                job["log"].append(task_debug_line(f"已确认发布账号和平台参数 · 素材字段 {materials} 项"))
         if argv is None:
             with jobs_lock:
                 job["log"].append("该平台当前的图文发布入口需要图片，本次正文未发送到该平台。\n")
@@ -1717,6 +1790,8 @@ def run_publish_batch(job, commands):
             job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
                               f"{'命令完成' if code == 0 else f'失败（退出码 {code}）'}\n")
     try:
+        with jobs_lock:
+            job["log"].append(task_debug_line("平台命令已退出，正在整理任务结果和素材。"))
         if job["action"] == "publish-note":
             directory = Path(job["temp"].name)
             results = list((directory / "results").glob("*/result.json"))
@@ -2366,7 +2441,7 @@ def preview_batch_video(job_id):
 @web.get("/jobs/<job_id>")
 def job_details(job_id):
     with jobs_lock:
-        job = jobs.get(job_id)
+        job = jobs.get(job_id) or account_activities.get(job_id)
         if not job or not job_visibility(job):
             abort(404)
         return jsonify(snapshot(job_id, job))

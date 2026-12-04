@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Iterable
 from conf import BASE_DIR
 from sau_accounts import LOGIN_GROUP_ENV, grouped_cookie_path, resolve_cookie_path
+from utils.task_diagnostics import TASK_DEBUG_ENV, task_debug_line
 
 SCHEDULE_FORMAT = "%Y-%m-%d %H:%M"
 
@@ -22,6 +23,9 @@ def resolve_account_file(platform: str, account_name: str) -> Path:
     if login_group is not None and not account_file.exists():
         account_file = grouped_cookie_path(base, platform, account_name, int(login_group))
     account_file.parent.mkdir(parents=True, exist_ok=True)
+    if os.environ.get(TASK_DEBUG_ENV) == "1":
+        status = "找到已有会话文件" if account_file.is_file() else "暂无会话文件"
+        print(task_debug_line(f"账号会话路径已解析 · {platform} · {status}"), end="", flush=True)
     return account_file
 
 

@@ -449,7 +449,10 @@ const accountAlias = computed(() => {
   return (platformLabel(platform.value) + groupName).replace(/[\\\/<>:"|?*\x00-\x1f]|\.+$/g, '_')
 })
 const operation = computed(() => operations.value[0]?.key || '')
-const visibleJobs = computed(() => jobs.value.filter(job => actionKeys.includes(job.action)))
+const visibleJobs = computed(() => {
+  const visible = jobs.value.filter(job => actionKeys.includes(job.action))
+  return mode === 'accounts' ? visible.sort((left, right) => (right.created_at || 0) - (left.created_at || 0)) : visible
+})
 const command = computed(() => operations.value.find(item => item.key === operation.value))
 const visibleFields = computed(() => command.value?.fields.filter(field => field.kind !== 'output') || [])
 const running = computed(() => jobs.value.some(job => job.state === 'running'))
@@ -490,7 +493,9 @@ function qrScanner(platform) {
 function jobLabel(job) {
   const item = catalog.value.find(platform => platform.key === job.platform)
   const action = item?.actions.find(action => action.key === job.action)
-  return [platformLabel(job.platform), action?.label || job.action].join(' · ')
+  const operation = job.origin === 'automatic' ? '自动检测登录状态'
+    : job.origin === 'import' ? '导入会话文件' : action?.label || job.action
+  return [platformLabel(job.platform), operation].join(' · ')
 }
 
 function cleanLog(log) {
@@ -705,7 +710,8 @@ async function uploadSession() {
   body.append('cookie', cookie)
   if (requiresIdentity.value && identity) body.append('identity', identity)
   try {
-    await request('/account-maintenance/session', { method: 'POST', headers: { 'X-SAU-Web': '1' }, body })
+    const result = await request('/account-maintenance/session', { method: 'POST', headers: { 'X-SAU-Web': '1' }, body })
+    if (result.job) trackJob(result.job)
     sessionUploadOpen.value = false
     sessionUpload.value = {}
     ElMessage.success('会话已上传，等待自动检查')

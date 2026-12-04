@@ -593,6 +593,27 @@ class WebWorkspaceTests(unittest.TestCase):
                 with patch("sau_web.time", return_value=13_600):
                     self.assertEqual(next_account_check(), ("douyin", "existing"))
 
+    def test_automatic_check_exposes_sanitized_debug_output_in_account_history(self):
+        from sau_web import check_account_in_background
+        from utils.task_diagnostics import TASK_DEBUG_ENV
+
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
+            "sau_web.account_activities", {},
+        ), patch("sau_web.subprocess.Popen") as launch:
+            process = launch.return_value.__enter__.return_value
+            process.communicate.return_value = ("加载成功 token=private-token\ninvalid\n", None)
+            process.returncode = 1
+            check_account_in_background("douyin", "检测账号")
+            self.assertEqual(launch.call_args.kwargs["env"][TASK_DEBUG_ENV], "1")
+            results = self.client.get("/web/jobs").get_json()
+            job = next(result for result in results if result.get("origin") == "automatic")
+            self.assertEqual(job["state"], "failed")
+            details = self.client.get(f"/web/jobs/{job['id']}").get_json()
+            self.assertIn("登录失效", details["log"])
+            self.assertNotIn("private-token", details["log"])
+            cleared = self.client.delete("/web/account-maintenance/jobs", headers=self.headers).get_json()
+            self.assertIn(job["id"], cleared["removed"])
+
     def test_check_classifies_expired_and_execution_failures_separately(self):
         from sau_web import check_state
 

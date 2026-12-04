@@ -63,12 +63,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     debug = os.environ.get(TASK_DEBUG_ENV) == "1" or getattr(args, "debug", False)
     try:
         if debug:
-            print(task_debug_line("CLI 参数解析完成，正在检查发布规则和本地素材。"), end="")
+            phase = ("检查发布字段和本地素材" if args.action.startswith("upload-") else
+                     "准备账号会话检测" if args.action == "check" else
+                     "准备平台登录" if args.action == "login" else "执行前置检查")
+            print(task_debug_line(f"CLI 参数解析完成，正在{phase}。"), end="")
         validate_publish_fields(args.platform, args.action, vars(args))
         if args.action == "upload-video" and args.platform != "kuaishou":
             for field in VIDEO_COVER_FIELDS:
                 cover = getattr(args, field, None)
                 if cover:
+                    if debug:
+                        print(task_debug_line(f"正在校验视频封面尺寸 · {field}"), end="")
                     validate_video_cover(cover)
         started = monotonic()
         if debug:
