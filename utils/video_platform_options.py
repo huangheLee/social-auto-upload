@@ -25,9 +25,11 @@ FIELDS = {
     "originality": ("是否原创", "yes"),
     "author_declaration": ("作者声明", NONE),
     "multi_device_online": ("允许多端在线", NONE),
+    "cover_aspect_ratio": ("封面宽高比", "2.35:1"),
 }
 MULTI_DEVICE_DEFAULTS = {"tencent": "no", "wechat": "yes", "kuaishou": "yes"}
 ENUMS = {
+    "wechat": {"cover_aspect_ratio": ("2.35:1",)},
     "kuaishou": {"allow_download": DOWNLOAD, "author_declaration": KUAISHOU_DECLARATIONS},
     "douyin": {"allow_download": DOWNLOAD, "author_declaration": DOUYIN_DECLARATIONS},
     "tencent": {"originality": ORIGINALITY, "author_declaration": (AI_DECLARATIONS["tencent"],)},

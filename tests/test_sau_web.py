@@ -698,6 +698,8 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(platforms["tencent"]["settings"]["originality"], "yes")
                 self.assertEqual(platforms["tencent"]["settings"]["multi_device_online"], "no")
                 self.assertEqual(platforms["wechat"]["settings"]["multi_device_online"], "yes")
+                self.assertEqual(platforms["wechat"]["settings"]["cover_aspect_ratio"], "2.35:1")
+                self.assertEqual(platforms["tencent"]["settings"]["cover_aspect_ratio"], "none")
                 self.assertEqual(platforms["douyin"]["settings"]["multi_device_online"], "none")
                 kuaishou = platforms["kuaishou"]
                 self.assertEqual(kuaishou["settings"]["multi_device_online"], "yes")
@@ -714,7 +716,8 @@ class WebWorkspaceTests(unittest.TestCase):
                 ).get_json(), settings)
                 wechat = {**platforms["wechat"]["settings"], "multi_device_online": "no"}
                 self.assertEqual(self.client.put(preferences + "/wechat", json=wechat, headers=self.headers).get_json(), wechat)
-                legacy = {key: value for key, value in wechat.items() if key != "multi_device_online"}
+                legacy = {key: value for key, value in wechat.items()
+                          if key not in {"multi_device_online", "cover_aspect_ratio"}}
                 self.assertEqual(self.client.put(preferences + "/wechat", json=legacy, headers=self.headers).get_json(), wechat)
                 config["publish_overrides"] = {"allow_download": "no", "originality": "yes", "ai_generated": "yes"}
 

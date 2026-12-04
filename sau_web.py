@@ -232,7 +232,7 @@ def list_video_platform_preferences():
             "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
             "settings": preferences[platform],
             "choices": {
-                field: [{"value": value, "label": "未设置" if field == "multi_device_online" and value == "none"
+                field: [{"value": value, "label": "未设置" if field in {"multi_device_online", "cover_aspect_ratio"} and value == "none"
                          else VIDEO_OPTION_LABELS.get(value, value)}
                         for value in field_options(platform, field)]
                 for field in VIDEO_PLATFORM_FIELDS
@@ -253,12 +253,12 @@ def save_video_platform_preferences(platform):
     if platform not in platform_preference_keys():
         return jsonify(error="请选择有效的平台"), 400
     body = request.get_json(silent=True)
-    previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {"multi_device_online"}
+    previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {"multi_device_online", "cover_aspect_ratio"}
     if (not isinstance(body, dict) or not previous_fields <= body.keys() <= VIDEO_PLATFORM_FIELDS.keys()
             or any(value not in field_options(platform, field) for field, value in body.items())):
         return jsonify(error="请选择有效的平台配置选项"), 400
-    if "multi_device_online" not in body:
-        body["multi_device_online"] = video_platform_preferences([platform])[platform]["multi_device_online"]
+    if VIDEO_PLATFORM_FIELDS.keys() - body.keys():
+        body = {**video_platform_preferences([platform])[platform], **body}
     with account_database(BASE_DIR) as connection:
         connection.execute("""
             INSERT INTO video_platform_preferences (platform, settings) VALUES (?, ?)

@@ -2,12 +2,26 @@
   <main class="platform-settings" aria-label="平台配置">
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。下载或原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。</p>
-    <el-table v-loading="loading" :data="platforms" row-key="key" border>
-      <el-table-column label="平台" prop="label" min-width="140" />
-      <el-table-column v-for="field in fields" :key="field.key" :label="field.label"
-        :min-width="field.key === 'author_declaration' ? 240 : field.key === 'multi_device_online' ? 135 : 115">
+    <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
+      :data="orderedPlatforms" row-key="key" border>
+      <el-table-column v-for="field in orderedColumns" :key="field.key" :label="field.label"
+        :class-name="`order-column-${field.key}`" :min-width="columnWidths[field.key] || 115">
+        <template #header>
+          <div class="platform-settings-cell">
+            <OrderHandle v-if="orderedColumns.length > 1" :label="`拖动排序列 ${field.label}`"
+              :data-order-key="field.key" @dragstart="columnOrder.start($event, field.key, 'column')"
+              @dragend="columnOrder.end" @keydown="columnOrder.keyboard($event, field.key, true)" />
+            <span>{{ field.label }}</span>
+          </div>
+        </template>
         <template #default="{ row }">
-          <el-select v-if="workspaceRole !== 'member' && row.choices[field.key].length > 1"
+          <div v-if="field.key === 'platform'" class="platform-settings-cell">
+            <OrderHandle v-if="orderedPlatforms.length > 1" :label="`拖动排序平台 ${row.label}`"
+              :data-order-key="row.key" @dragstart="rowOrder.start($event, row.key, 'row')"
+              @dragend="rowOrder.end" @keydown="rowOrder.keyboard($event, row.key)" />
+            <span>{{ row.label }}</span>
+          </div>
+          <el-select v-else-if="workspaceRole !== 'member' && row.choices[field.key].length > 1"
             :model-value="row.settings[field.key]" :aria-label="`${row.label} ${field.label}`"
             :disabled="saving.has(row.key)" @change="saveSetting(row, field.key, $event)">
             <el-option v-for="option in row.choices[field.key]" :key="option.value"
@@ -22,14 +36,22 @@
 </template>
 
 <script setup>
-import { onActivated, reactive, ref } from 'vue'
+import { computed, onActivated, reactive, ref } from 'vue'
 import axios from 'axios'
 import { workspaceRole } from '../stores/workspaceAccess'
 import PlatformFieldRules from '../components/PlatformFieldRules.vue'
+import OrderHandle from '../components/OrderHandle.vue'
+import { useListOrder } from '../utils/listOrder'
 
 const endpoint = (import.meta.env.VITE_API_BASE_URL || '') + '/web/video-platform-preferences'
 const platforms = ref([])
 const fields = ref([])
+const columnWidths = { platform: 140, author_declaration: 240, multi_device_online: 150, cover_aspect_ratio: 145 }
+const columns = computed(() => [{ key: 'platform', label: '平台' }, ...fields.value])
+const rowOrder = useListOrder('platform-settings:rows', platforms, row => row.key)
+const columnOrder = useListOrder('platform-settings:columns', columns, field => field.key)
+const orderedPlatforms = rowOrder.items
+const orderedColumns = columnOrder.items
 const loading = ref(false)
 const saving = reactive(new Set())
 const error = ref('')
@@ -73,4 +95,5 @@ onActivated(loadSettings)
 .platform-settings-note { margin: 0 0 14px; color: #526174; font-size: 14px; }
 .platform-settings .el-alert { margin-bottom: 12px; }
 .platform-settings .el-select { width: 100%; }
+.platform-settings-cell { display: flex; align-items: center; gap: 6px; }
 </style>
