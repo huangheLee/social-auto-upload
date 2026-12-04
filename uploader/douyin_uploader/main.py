@@ -293,13 +293,27 @@ async def _refresh_expired_douyin_qrcode(page, expired, previous_src):
     return src if src != previous_src else None
 
 
-async def _verify_douyin_login_in_context(page: Page) -> bool:
+async def _douyin_current_page_confirms_login(page: Page) -> bool:
+    url = urlsplit(page.url)
+    if url.scheme != "https" or url.hostname != "creator.douyin.com":
+        return False
+    try:
+        if url.path.rstrip("/") == "/creator-micro/content/upload":
+            return bool(await page.locator(DOUYIN_UPLOAD_INPUT).count())
+        upload = page.locator('a[href^="/creator-micro/content/upload"]:visible')
+        manage = page.locator('a[href^="/creator-micro/content/manage"]:visible')
+        return bool(await upload.count() and await manage.count())
+    except PlaywrightError:
+        return False
+
+
+async def _verify_douyin_login_in_context(page: Page, *, has_session=False) -> bool:
     probe = None
     try:
         probe = await asyncio.wait_for(page.context.new_page(), timeout=5)
         if os.environ.get(LOGIN_BROWSER_ENV):
             await asyncio.wait_for(page.bring_to_front(), timeout=3)
-        response = await probe.goto(DOUYIN_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
+        response = await probe.goto(DOUYIN_UPLOAD_URL, wait_until="commit", timeout=15000 if has_session else 8000)
         if response is not None and response.status >= 400:
             douyin_logger.warning(_msg("⚠️", f"创作者中心返回 HTTP {response.status}"))
             return False
@@ -307,7 +321,7 @@ async def _verify_douyin_login_in_context(page: Page) -> bool:
             douyin_logger.info(_msg("⏳", "上传页请求已跳转，当前会话尚未通过验证"))
             return False
         await probe.locator(DOUYIN_UPLOAD_INPUT).first.wait_for(
-            state="attached", timeout=5000,
+            state="attached", timeout=20000 if has_session else 5000,
         )
         return probe.url.split("?", 1)[0].rstrip("/") == DOUYIN_UPLOAD_URL
     except Exception as exc:
@@ -413,12 +427,20 @@ async def _wait_for_douyin_login(
             if has_session and not saw_session:
                 douyin_logger.info(_msg("🔍", "已收到抖音登录会话"))
                 saw_session = True
+            if has_session:
+                try:
+                    confirmed_here = await asyncio.wait_for(_douyin_current_page_confirms_login(page), timeout=3)
+                except TimeoutError:
+                    confirmed_here = False
+                if confirmed_here:
+                    douyin_logger.success(_msg("🥳", "已在当前抖音创作者中心页面确认登录"))
+                    return _build_login_result(True, "success", "抖音扫码登录成功", account_file, qrcode_info, page.url)
             # Some layouts update neither the QR screen nor the cookies visible on this URL.
             # Probe occasionally even without those signals, while leaving the QR tab open.
             if has_session or saw_scan or (web_browser and saw_2fa) or attempt >= 7:
                 next_probe = attempt + 7
                 douyin_logger.info(_msg("🔍", "正在用当前会话验证抖音创作者中心"))
-                if await _verify_douyin_login_in_context(page):
+                if await _verify_douyin_login_in_context(page, has_session=has_session):
                     douyin_logger.success(_msg("🥳", "已确认抖音创作者中心登录成功"))
                     return _build_login_result(True, "success", "抖音扫码登录成功", account_file, qrcode_info, page.url)
                 douyin_logger.info(_msg("⏳", "创作者中心尚未验证通过，继续等待登录"))
