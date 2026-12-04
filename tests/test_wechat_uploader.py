@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
-    EDUCATION_DIALOG, CoverLibraryUnavailable, WechatArticle, build_article_url, dismiss_wechat_editor_guide,
+    BODY_EDITOR, COVER_BOX, EDUCATION_DIALOG, CoverLibraryUnavailable, WechatArticle, build_article_url, dismiss_wechat_editor_guide,
     open_wechat_cover_library,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
@@ -56,6 +56,32 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_body_cover_is_uploaded_before_opening_the_picker(self):
+        page = Mock(evaluate=AsyncMock())
+        body = Mock(click=AsyncMock(), evaluate=AsyncMock(), press=AsyncMock())
+        body.locator.return_value.evaluate_all = AsyncMock(return_value=[])
+        body.locator.return_value.get_attribute = AsyncMock(return_value="https://example.com/cover.png")
+        cover_box = Mock()
+        picker = Mock()
+        picker.filter.return_value.count = AsyncMock(return_value=1)
+
+        async def open_menu(**kwargs):
+            body.press.assert_awaited_with("ControlOrMeta+V")
+
+        cover_box.filter.return_value.first.click = AsyncMock(side_effect=open_menu)
+        page.locator.side_effect = {
+            BODY_EDITOR: Mock(first=body), COVER_BOX: cover_box, ".pop-opr__button:visible": picker,
+        }.__getitem__
+        picker.filter.return_value.click = AsyncMock(side_effect=AssertionError("菜单被遮挡"))
+        with tempfile.TemporaryDirectory() as directory:
+            cover = Path(directory) / "cover.png"
+            cover.write_bytes(b"image")
+            with patch("uploader.wechat_uploader.article.expect") as expect:
+                expect.return_value.to_have_count = AsyncMock()
+                with self.assertRaisesRegex(RuntimeError, "打开「从正文选择」.*菜单被遮挡"):
+                    await WechatArticle.select_cover_from_body(Mock(cover=cover), page)
+        cover_box.filter.return_value.first.click.assert_awaited_once()
+
     async def test_cover_uses_body_picker_and_refills_the_article_when_library_is_unavailable(self):
         page = Mock()
         selector = page.locator.return_value
