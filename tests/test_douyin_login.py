@@ -113,19 +113,21 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         refresh.assert_awaited_once_with(page, expiry.first, "old")
 
     async def test_web_login_waits_for_manual_verification_and_then_checks_session(self):
-        page = Mock(url="https://creator.douyin.com/")
-        page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
+        page = Mock(url="https://creator.douyin.com/", is_closed=Mock(return_value=False))
+        page.get_by_text.return_value.first.is_visible = AsyncMock(side_effect=[
+            douyin.PlaywrightError("Locator.is_visible: value: expected boolean, got object"), False,
+        ])
         page.context.cookies = AsyncMock(return_value=[])
         with patch.dict(douyin.os.environ, {douyin.LOGIN_BROWSER_ENV: "/browser"}), patch.object(
-            douyin, "_has_douyin_login_challenge", AsyncMock(side_effect=[True, True, False]),
+            douyin, "_has_douyin_login_challenge", AsyncMock(side_effect=[True, True, False, False, False]),
         ) as challenge, patch.object(
             douyin, "_verify_douyin_login_in_context", AsyncMock(return_value=True),
         ) as verify:
             result = await douyin._wait_for_douyin_login(
-                page, "account.json", {}, poll_interval=0, max_checks=3, headless=True,
+                page, "account.json", {}, poll_interval=0, max_checks=5, headless=True,
             )
         self.assertTrue(result["success"])
-        self.assertEqual(challenge.await_count, 3)
+        self.assertEqual(challenge.await_count, 5)
         page.context.cookies.assert_awaited_once()
         verify.assert_awaited_once_with(page)
 

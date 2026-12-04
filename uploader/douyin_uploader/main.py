@@ -10,7 +10,7 @@ from itertools import count
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from patchright.async_api import Page
+from patchright.async_api import Error as PlaywrightError, Page
 from patchright.async_api import Playwright
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from patchright.async_api import async_playwright
@@ -328,7 +328,10 @@ async def _has_douyin_login_challenge(page: Page) -> bool:
     ).first
     if not await challenge_heading.is_visible():
         return False
-    return bool(await page.locator('input[placeholder*="验证码"]:visible, input[placeholder*="短信"]:visible').count())
+    return bool(await page.locator(
+        'input[placeholder*="验证码"]:visible, input[placeholder*="短信"]:visible, input[type="password"]:visible, '
+        ':text-is("验证登录密码"):visible, :text-is("接收短信验证码"):visible'
+    ).count())
 
 
 async def _wait_for_douyin_login(
@@ -348,6 +351,7 @@ async def _wait_for_douyin_login(
     refresh_attempted = False
     expired_qrcode_src = None
     next_auto_refresh_at = 0
+    challenge_clear_polls = 0
     for attempt in count():
         now = asyncio.get_running_loop().time()
         if verification_deadline is not None:
@@ -356,7 +360,15 @@ async def _wait_for_douyin_login(
         elif attempt >= max_checks or (poll_interval > 0 and now >= deadline):
             break
 
-        if await _has_douyin_login_challenge(page):
+        try:
+            has_challenge = await _has_douyin_login_challenge(page)
+        except PlaywrightError:
+            if page.is_closed():
+                raise
+            await asyncio.sleep(poll_interval)
+            continue
+        if has_challenge:
+            challenge_clear_polls = 0
             challenge_checks += 1
             if not saw_2fa:
                 browser_location = "工作台的登录浏览器画面" if web_browser else "浏览器"
@@ -375,12 +387,25 @@ async def _wait_for_douyin_login(
                 )
         else:
             challenge_checks = 0
+            if web_browser and saw_2fa and challenge_clear_polls < 2:
+                challenge_clear_polls += 1
+                if challenge_clear_polls < 2:
+                    await asyncio.sleep(poll_interval)
+                    continue
 
-        if not saw_scan and await page.get_by_text(
-            re.compile(r"^(已扫码|扫码成功|请在手机上确认|请在抖音(?:APP| App)上确认登录)[！!。]?$")
-        ).first.is_visible():
-            saw_scan = True
-            douyin_logger.info(_msg("📱", "抖音登录页已收到扫码，请在手机上确认登录"))
+        if not saw_scan:
+            try:
+                saw_scan = await page.get_by_text(
+                    re.compile(r"^(已扫码|扫码成功|请在手机上确认|请在抖音(?:APP| App)上确认登录)[！!。]?$")
+                ).first.is_visible()
+            except PlaywrightError:
+                if page.is_closed():
+                    raise
+                douyin_logger.debug("暂时无法读取抖音扫码提示，继续等待")
+                await asyncio.sleep(poll_interval)
+                continue
+            if saw_scan:
+                douyin_logger.info(_msg("📱", "抖音登录页已收到扫码，请在手机上确认登录"))
 
         if attempt >= next_probe:
             cookies = await page.context.cookies([DOUYIN_UPLOAD_URL])
@@ -400,7 +425,14 @@ async def _wait_for_douyin_login(
 
         expired = page.get_by_text("二维码失效", exact=True).first
         new_src = None
-        if await expired.is_visible():
+        try:
+            qr_expired = await expired.is_visible()
+        except PlaywrightError:
+            if page.is_closed():
+                raise
+            await asyncio.sleep(poll_interval)
+            continue
+        if qr_expired:
             if not refresh_attempted:
                 refresh_attempted = True
                 expired_qrcode_src = qrcode_info.get("image_data_url", "")
