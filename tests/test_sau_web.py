@@ -575,6 +575,31 @@ class WebWorkspaceTests(unittest.TestCase):
         self.assertEqual(check_state(1, "platform response\ninvalid\n"), "invalid")
         self.assertEqual(check_state(1, "network timeout"), "error")
 
+    def test_stopping_active_note_prevents_remaining_account_publications(self):
+        from sau_web import run_publish_batch
+
+        with TemporaryDirectory() as directory, patch("sau_web.jobs", {}) as history:
+            commands = [("kuaishou", "first", ["first"]), ("wechat", "second", ["second"])]
+            job = {"platform": "batch", "action": "publish-note", "state": "running", "code": None,
+                   "temp": SimpleNamespace(name=directory), "log": deque(),
+                   "targets": [{"platform": p, "alias": a, "state": "queued"} for p, a, _ in commands]}
+            history["note"] = job
+            process = Mock()
+            process.poll.return_value = None
+
+            def execute(job, _argv):
+                job["cli_process"] = process
+                response = self.client.post("/web/note-batches/note/stop", headers=self.headers)
+                self.assertTrue(response.get_json()["stopping"])
+                return 1
+
+            with patch("sau_web.execute_cli", side_effect=execute) as launch, patch("sau_web.stop_job_process") as stop:
+                run_publish_batch(job, commands)
+            stop.assert_called_once_with(process)
+            launch.assert_called_once()
+            self.assertEqual(job["state"], "cancelled")
+            self.assertEqual([target["state"] for target in job["targets"]], ["cancelled", "cancelled"])
+
     def test_note_batch_with_no_images_still_publishes_to_text_capable_targets(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
             "sau_web.jobs", {},

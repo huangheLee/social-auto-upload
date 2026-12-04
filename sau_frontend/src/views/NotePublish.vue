@@ -25,6 +25,7 @@
       <aside class="publish-sidebar" aria-label="发布设置">
         <header class="heading">
           <router-link to="/accounts">管理账号分组</router-link>
+          <router-link :to="{ name: 'VideoQueue', query: { kind: 'note' } }">图文任务队列</router-link>
         </header>
 
         <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
@@ -120,26 +121,6 @@
             {{ busy ? '加入队列' : '提交图文' }}
           </el-button>
         </div>
-        <section v-if="history.length" class="surface history" aria-labelledby="note-jobs">
-          <div class="heading"><h2 id="note-jobs">图文任务</h2><el-button text @click="refresh">刷新</el-button></div>
-          <div v-for="job in history" :key="job.id" class="history-row">
-            <button type="button" :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
-              <span>{{ job.title || platformLabel(job.platform) }}</span><small>{{ states[job.state] }}</small>
-            </button>
-            <el-button v-if="job.action === 'publish-note' && job.state === 'queued'" text type="danger"
-              @click="cancel(job)">取消排队</el-button>
-          </div>
-          <ul v-if="selected?.targets" class="target-results">
-            <li v-for="target in selected.targets" :key="`${target.platform}/${target.alias}`">
-              <span>{{ platformLabel(target.platform) }} · {{ target.alias }}</span><small>{{ states[target.state] }}</small>
-            </li>
-          </ul>
-          <TaskLog :text="detail?.id === selected?.id ? detail?.log : ''" :endpoint="selected?.state === 'running' ? `${api}/jobs/${selected.id}/task-browser` : undefined">
-            <pre v-if="detail?.id === selected?.id && detail?.log" class="job-log">{{ detail.log }}</pre>
-            <pre v-else-if="selected" class="job-log">正在读取任务日志…</pre>
-          </TaskLog>
-          <a v-for="name in selected?.artifacts || []" :key="name" :href="`${api}/jobs/${selected.id}/files/${name}`" download>下载任务结果</a>
-        </section>
       </aside>
     </form>
   </main>
@@ -147,7 +128,6 @@
 
 <script setup>
 import { publishTextError } from '../utils/publishRules'
-import TaskLog from '../components/TaskLog.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { Picture } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -198,8 +178,6 @@ const loadError = ref('')
 const error = ref('')
 const progress = ref('')
 const jobs = ref([])
-const selectedId = ref('')
-const detail = ref()
 const inlineImages = new Map()
 let inlineId = 0
 let timer
@@ -207,7 +185,6 @@ let refreshing = false
 let disposed = false
 
 const imageAccept = 'image/jpeg,image/png,image/webp,image/gif'
-const states = { queued: '排队中', running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已取消' }
 const sharedFields = new Set(['account', 'title', 'note', 'content_file', 'cover', 'images'])
 const fieldLabels = {
   tags: '标签', bgm: '背景音乐', schedule: '发布时间', headless: '浏览器模式', debug: '调试模式',
@@ -236,8 +213,6 @@ const hasArticles = computed(() => selectedPlatforms.value.some(item => item.act
 const hasImageNotes = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-note'))
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const missing = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
-const history = computed(() => jobs.value.filter(job => ['publish-note', 'upload-note', 'upload-article'].includes(job.action)))
-const selected = computed(() => history.value.find(job => job.id === selectedId.value) || history.value[0])
 const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
 
 watch(availablePlatforms, available => {
@@ -251,7 +226,6 @@ watch(selectedPlatforms, list => {
     ]))
   }
 }, { flush: 'sync' })
-watch(() => selected.value?.id, () => { refreshDetail().catch(() => {}) })
 
 function platformLabel(key) { return catalog.value.find(item => item.key === key)?.label || key }
 function updateCover(event) {
@@ -336,12 +310,6 @@ function copyRichText() {
   }
 }
 
-async function refreshDetail() {
-  const id = selected.value?.id
-  if (!id) return
-  const { data } = await axios.get(`${api}/jobs/${id}`)
-  if (selected.value?.id === id) detail.value = data
-}
 async function refresh() {
   if (refreshing) return
   refreshing = true
@@ -353,7 +321,6 @@ async function refresh() {
       ...maintenance.data.groups,
     ]
     jobs.value = history.data
-    await refreshDetail()
     loadError.value = ''
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '暂时无法读取发布账号或任务'
@@ -421,23 +388,12 @@ async function submit() {
       },
     })
     jobs.value = [response.data, ...jobs.value.filter(job => job.id !== response.data.id)]
-    selectedId.value = response.data.id
     ElMessage.success('图文任务已提交')
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
   } finally {
     progress.value = ''
     submitting.value = false
-  }
-}
-async function cancel(job) {
-  try {
-    await ElMessageBox.confirm(`取消排队中的「${job.title}」？`, '取消排队')
-    const { data } = await axios.post(`${api}/note-batches/${job.id}/cancel`, null, { headers: { 'X-SAU-Web': '1' } })
-    jobs.value = jobs.value.map(item => item.id === data.id ? data : item)
-    if (selected.value?.id === data.id) detail.value = data
-  } catch (cause) {
-    if (cause instanceof Error) ElMessage.error(cause.response?.data?.error || cause.message)
   }
 }
 onMounted(async () => {
@@ -470,7 +426,7 @@ h2 { margin: 0; font-size: 15px; }
 a, .cover-actions label { color: #236555; text-decoration: none; }
 .compose { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 22px; align-items: start; }
 .publish-sidebar { display: grid; gap: 12px; min-width: 0; }
-.publish-sidebar > .heading { justify-content: flex-end; padding: 2px 0; }
+.publish-sidebar > .heading { justify-content: flex-end; gap: 12px; padding: 2px 0; }
 .publish-sidebar > .heading a { font-size: 13px; }
 .surface { background: #fff; border: 1px solid #e2e8e6; border-radius: 9px; padding: 15px; min-width: 0; }
 .scope { display: grid; gap: 12px; }
@@ -517,13 +473,6 @@ legend { padding: 0 8px; font-weight: 650; }
 input[type="file"], input[type="datetime-local"] { max-width: 100%; }
 .publish-bar { display: grid; justify-items: end; gap: 10px; }
 .publish-bar .el-alert { width: 100%; }
-.history .heading { margin-bottom: 10px; }
-.history-row, .target-results li { display: flex; align-items: center; gap: 10px; }
-.history-row > button:first-child { flex: 1; display: flex; justify-content: space-between; gap: 8px; padding: 10px; text-align: left; background: #f7f9fc; border: 0; border-radius: 7px; cursor: pointer; margin-bottom: 5px; }
-.history-row > button[aria-pressed="true"] { background: #e6f0fc; }
-.target-results { list-style: none; padding: 0; }
-.target-results li { justify-content: space-between; margin-block: 5px; }
-.job-log { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px; border-radius: 8px; background: #122438; color: #e7f0fc; }
 @media (max-width: 900px) { .compose { grid-template-columns: 1fr; } .writing { min-height: 0; } }
 @media (max-width: 520px) { .scope, fieldset { grid-template-columns: 1fr; } }
 </style>

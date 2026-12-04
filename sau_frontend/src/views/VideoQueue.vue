@@ -7,6 +7,10 @@
       </div>
       <el-button v-if="taskCount" text @click="refresh">刷新</el-button>
     </div>
+    <el-tabs v-model="kind" aria-label="任务类型">
+      <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-video')" label="视频" name="video" />
+      <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-note')" label="图文" name="note" />
+    </el-tabs>
     <div v-if="publishingPlatforms.length" class="queue-warning" role="status" tabindex="0">
       <span>本地登录{{ publishingPlatforms.join('、') }}的创作者平台，可能导致批量发布失败。</span>
     </div>
@@ -14,8 +18,8 @@
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
     <article v-for="job in orderedHistory" :key="job.id" class="published-video-row video-columns"
-      :aria-label="job.title || '视频任务'">
-      <section class="video-info" aria-label="视频基本信息">
+      :aria-label="job.title || '发布任务'">
+      <section class="video-info" aria-label="作品信息">
         <p><strong>标题：</strong>{{ job.title || '未填写' }}</p>
         <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
         <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
@@ -25,11 +29,18 @@
           <strong>视频链接：</strong><a :href="`${api}/video-batches/${job.id}/video`"
             target="_blank" rel="noopener noreferrer">打开视频</a>
         </p>
+        <p v-if="kind === 'note' && ['queued', 'running'].includes(job.state)">
+          <el-button size="small" type="danger" plain :loading="stopping === job.id || job.stopping"
+            @click="stopNote(job)">强制停止</el-button>
+        </p>
+        <p v-for="name in job.artifacts || []" :key="name">
+          <a :href="`${api}/jobs/${job.id}/files/${name}`" download>下载任务结果</a>
+        </p>
         <ul class="video-job-targets" aria-label="发布账号">
           <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || ''}`">
             <span>{{ platformLabel(target.platform) }}{{ target.alias ? ` · ${target.alias}` : '' }}</span>
             <small>{{ states[target.state] }}</small>
-            <el-button v-if="target.state === 'queued' && target.alias" type="danger" text size="small"
+            <el-button v-if="kind === 'video' && target.state === 'queued' && target.alias" type="danger" text size="small"
               :loading="cancelling === cancelTargetKey(job, target)"
               :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
               @click="cancelTarget(job, target)">取消排队</el-button>
@@ -49,6 +60,8 @@
 <script setup>
 import { computed, onActivated, onDeactivated, reactive, ref } from 'vue'
 import axios from 'axios'
+import { useRoute, useRouter } from 'vue-router'
+import { canOpenWorkspaceMenu } from '../stores/workspaceAccess'
 import { ElMessageBox } from 'element-plus'
 import CopyLogButton from '../components/CopyLogButton.vue'
 import TaskBrowser from '../components/TaskBrowser.vue'
@@ -61,13 +74,22 @@ const loading = ref(true)
 const loadError = ref('')
 const queueError = ref('')
 const cancelling = ref('')
+const stopping = ref('')
+const route = useRoute()
+const router = useRouter()
+const kind = computed({
+  get: () => (route.query.kind === 'note' && canOpenWorkspaceMenu('/publish-note')) || !canOpenWorkspaceMenu('/publish-video')
+    ? 'note' : 'video',
+  set: value => router.replace({ name: 'VideoQueue', query: value === 'note' ? { kind: 'note' } : {} }),
+})
 let timer
 let refreshing = false
 let active = false
 let revision = 0
 
 const states = { queued: '排队中', running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已取消' }
-const history = computed(() => jobs.value.filter(job => job.action === 'upload-video'))
+const history = computed(() => jobs.value.filter(job => kind.value === 'video'
+  ? job.action === 'upload-video' : ['publish-note', 'upload-note', 'upload-article'].includes(job.action)))
 const orderedHistory = computed(() => [
   ...history.value.filter(job => job.state === 'running'),
   ...history.value.filter(job => job.state === 'queued').reverse(),
@@ -75,7 +97,7 @@ const orderedHistory = computed(() => [
 ])
 const taskCount = computed(() => history.value.reduce((sum, job) => sum + (job.targets?.length || 1), 0))
 
-const publishingPlatforms = computed(() => [...new Set(history.value
+const publishingPlatforms = computed(() => kind.value === 'note' ? [] : [...new Set(history.value
   .filter(job => job.state === 'running')
   .flatMap(job => job.targets?.length ? job.targets.filter(target => target.state === 'running') : [job])
   .map(target => target.platform)
@@ -148,6 +170,31 @@ async function cancelTarget(job, target) {
     }
   } finally {
     cancelling.value = ''
+  }
+}
+
+async function stopNote(job) {
+  if (stopping.value || job.stopping) return
+  try {
+    await ElMessageBox.confirm('停止后，尚未执行的发布将取消。已提交到平台的内容仍可能发表。', '强制停止图文任务', {
+      confirmButtonText: '停止任务', cancelButtonText: '继续发布', type: 'warning',
+    })
+  } catch {
+    return
+  }
+  stopping.value = job.id
+  queueError.value = ''
+  try {
+    const { data } = await axios.post(`${api}/note-batches/${job.id}/stop`, null, {
+      headers: { 'X-SAU-Web': '1' },
+    })
+    revision++
+    jobs.value = jobs.value.map(item => item.id === data.id ? data : item)
+    jobDetails[data.id] = data
+  } catch (cause) {
+    queueError.value = cause.response?.data?.error || '停止图文任务失败'
+  } finally {
+    stopping.value = ''
   }
 }
 

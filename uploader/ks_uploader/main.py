@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -926,25 +927,32 @@ class KSNote(KSBaseUploader):
         if self.publish_strategy == KUAISHOU_PUBLISH_STRATEGY_SCHEDULED and self.publish_date != 0:
             await self.set_schedule_time(page, self.publish_date)
 
-        while True:
-            try:
-                publish_button = page.get_by_text("发布", exact=True)
-                if await publish_button.count() > 0:
-                    await publish_button.click()
+        await self.submit_note(page)
 
-                await asyncio.sleep(1)
-                confirm_button = page.get_by_text("确认发布")
-                if await confirm_button.count() > 0:
-                    await confirm_button.click()
-
-                await page.wait_for_url(KUAISHOU_MANAGE_URL_PATTERN, timeout=5000)
+    async def submit_note(self, page: Page) -> None:
+        error_text = re.compile(r"(?:描述|字数|正文).{0,24}(?:超出|超过|过长|上限|不能多于|不能超过)")
+        error = page.locator('[role="dialog"], [role="alert"], .ant-form-item-explain, .ant-message-notice').get_by_text(
+            error_text
+        ).filter(visible=True).first
+        if await error.count():
+            raise ValueError(f"快手图文描述校验失败：{(await error.inner_text(timeout=1000)).strip()}")
+        await page.get_by_text("发布", exact=True).click(timeout=5000)
+        confirmed = False
+        for _ in range(40):
+            if "/article/manage/video" in page.url:
                 kuaishou_logger.success(_msg("🥳", "图文发布成功"))
-                break
-            except Exception as exc:
-                kuaishou_logger.info(_msg("🏃", f"正在确认发布结果图文: {exc}"))
-                if self.debug:
-                    await page.screenshot(full_page=True)
-                await asyncio.sleep(1)
+                return
+            if await error.count():
+                raise ValueError(f"快手图文描述校验失败：{(await error.inner_text(timeout=1000)).strip()}")
+            dialog = page.locator(".ant-modal-wrap[role=dialog]").filter(visible=True).first
+            if await dialog.count() and not confirmed:
+                confirm = dialog.get_by_role("button", name="确认发布", exact=True)
+                if await confirm.count() != 1:
+                    raise RuntimeError(f"快手发布弹窗：{(await dialog.inner_text(timeout=1000)).strip()[:300]}")
+                await confirm.click(timeout=5000)
+                confirmed = True
+            await asyncio.sleep(0.5)
+        raise RuntimeError("快手未确认图文发布结果，请先查看作品列表再重新提交")
 
     async def upload(self, playwright: Playwright) -> None:
         kuaishou_logger.info(_msg("🧍", "先检查 cookie、图片和发布时间"))

@@ -131,6 +131,7 @@ def enforce_member_endpoints():
         "upload_account_session": ("/accounts",),
         "move_account": ("/accounts",),
         "submit_note_batch": ("/publish-note",),
+        "stop_note_job": ("/publish-note",),
         "submit_video_batch": ("/publish-video",),
         "cancel_video_target": ("/publish-video",),
         "preview_batch_video": ("/publish-video",),
@@ -1074,8 +1075,8 @@ def job_has_browser_preview(job):
 
 def execute_cli(job, argv, environment=None):
     preview = job_has_browser_preview(job)
-    login = job["action"] == "login"
-    if login:
+    stoppable = job["action"] in {"login", "publish-note", "upload-note", "upload-article"}
+    if stoppable:
         with jobs_lock:
             if job.get("cancel_requested"):
                 return -signal.SIGINT
@@ -1088,13 +1089,13 @@ def execute_cli(job, argv, environment=None):
             [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             encoding="utf-8", errors="replace", env=environment,
-            start_new_session=login and os.name == "posix",
+            start_new_session=stoppable and os.name == "posix",
         ) as process:
             with jobs_lock:
-                if login:
-                    job["login_process"] = process
+                if stoppable:
+                    job["cli_process"] = process
                     if job.get("cancel_requested"):
-                        stop_login_process(process)
+                        stop_job_process(process)
                 job["log"].append("CLI 已启动，正在初始化平台操作。\n")
             for line in process.stdout:
                 with jobs_lock:
@@ -1112,7 +1113,7 @@ def execute_cli(job, argv, environment=None):
     return code
 
 
-def stop_login_process(process):
+def stop_job_process(process):
     try:
         if os.name == "posix":
             process.send_signal(signal.SIGINT)
@@ -1190,11 +1191,11 @@ def run_job(job, argv):
                 code = 1
     with jobs_lock:
         cancelled = job.get("cancel_requested") and code != 0
-        job.pop("login_process", None)
+        job.pop("cli_process", None)
         job["code"] = code
         job["state"] = "cancelled" if cancelled else ("finished" if code == 0 else "failed")
         if cancelled:
-            job["log"].append("认证已结束。\n")
+            job["log"].append("认证已结束。\n" if job["action"] == "login" else "图文任务已停止。\n")
         elif code != 0:
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
         start_next_publish_batch()
@@ -1237,6 +1238,8 @@ def snapshot(job_id, job, include_log=True):
         "id": job_id, "platform": job["platform"], "action": job["action"],
         "state": job["state"], "code": job["code"], "artifacts": artifacts,
     }
+    if job.get("cancel_requested") and job["state"] == "running":
+        response["stopping"] = True
     if job.get("account") and job["action"] in {"check", "login"}:
         response["account"] = job["account"]
         if job["action"] == "login":
@@ -1546,7 +1549,8 @@ def run_publish_batch(job, commands):
     executed = 0
     for target, (platform, alias, argv) in zip(job["targets"], commands):
         with jobs_lock:
-            if target["state"] == "cancelled":
+            if target["state"] == "cancelled" or job.get("cancel_requested"):
+                target["state"] = "cancelled"
                 continue
             target["state"] = "running"
             executed += 1
@@ -1558,6 +1562,11 @@ def run_publish_batch(job, commands):
         else:
             code = execute_cli(job, argv)
         with jobs_lock:
+            job.pop("cli_process", None)
+            if code and job.get("cancel_requested"):
+                target["state"] = "cancelled"
+                job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}：发布已停止。\n")
+                continue
             target["state"] = "failed" if code else "finished"
             failures += code != 0
             job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
@@ -1578,7 +1587,7 @@ def run_publish_batch(job, commands):
             job["log"].append(f"清理批量任务素材失败：{exc}\n")
     with jobs_lock:
         job["code"] = int(bool(failures)) if executed else None
-        job["state"] = ("failed" if failures else "finished") if executed else "cancelled"
+        job["state"] = "cancelled" if job.get("cancel_requested") or not executed else ("failed" if failures else "finished")
         start_next_publish_batch()
 
 
@@ -1882,6 +1891,27 @@ def cancel_publish_batch(job_id, action):
         return jsonify(snapshot(job_id, job))
 
 
+@web.post("/note-batches/<job_id>/stop")
+def stop_note_job(job_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None or not job_visibility(job) or job["action"] not in {"publish-note", "upload-note", "upload-article"}:
+            abort(404)
+        if job["state"] == "queued":
+            cancel_queued_batch(job)
+        elif job["state"] == "running":
+            if not job.get("cancel_requested"):
+                job["cancel_requested"] = True
+                job["log"].append("已请求停止图文任务，尚未开始的账号将取消发布。\n")
+                if (process := job.get("cli_process")) is not None and process.poll() is None:
+                    stop_job_process(process)
+        else:
+            return jsonify(error="图文任务已结束"), 409
+        return jsonify(snapshot(job_id, job))
+
+
 @web.get("/video-batches/<job_id>/video")
 def preview_batch_video(job_id):
     with jobs_lock:
@@ -1952,13 +1982,13 @@ def cancel_login(job_id):
             abort(404)
         if job.get("cancel_requested"):
             return "", 202
-        process = job.get("login_process")
+        process = job.get("cli_process")
         if job["state"] != "running" or (process is not None and process.poll() is not None):
             return jsonify(error="认证任务已结束"), 409
         job["cancel_requested"] = True
         job["log"].append("正在结束认证。\n")
         if process is not None:
-            stop_login_process(process)
+            stop_job_process(process)
     return "", 202
 
 
