@@ -13,7 +13,7 @@ from uploader.wechat_uploader.article import (
     COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
     confirm_wechat_cover_upload_ready,
     dismiss_wechat_editor_guide, log_wechat_failure_html, open_wechat_cover_library, set_wechat_source_declaration,
-    wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
+    prepare_wechat_square_cover, wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
@@ -245,14 +245,38 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         confirm.inner_text = AsyncMock(return_value="确认")
         confirm.click = AsyncMock()
         preview = Mock(evaluate_all=AsyncMock(side_effect=[["placeholder.svg"], ["https://example.com/cover.jpg"]]))
-        with patch("uploader.wechat_uploader.article.asyncio.sleep", new_callable=AsyncMock):
+        with (
+            patch("uploader.wechat_uploader.article.asyncio.sleep", new_callable=AsyncMock),
+            patch("uploader.wechat_uploader.article.prepare_wechat_square_cover", new_callable=AsyncMock) as prepare_square,
+        ):
             await confirm_wechat_cover_preview(page, preview, {"placeholder.svg"})
+        prepare_square.assert_awaited_once_with(page, crop)
         crop.locator.assert_called_once_with(".weui-desktop-dialog__ft")
         self.assertIsNotNone(footer.get_by_role.call_args.kwargs["name"].fullmatch("确认"))
         self.assertIsNone(footer.get_by_role.call_args.kwargs["name"].fullmatch("下一步"))
         confirm.click.assert_awaited_once()
         self.assertEqual(preview.evaluate_all.await_count, 2)
         preview.evaluate_all.assert_awaited_with(COVER_PREVIEW)
+
+    async def test_square_cover_switches_to_forward_card_and_moves_crop(self):
+        page = Mock(wait_for_function=AsyncMock())
+        page.mouse = Mock(move=AsyncMock(), down=AsyncMock(), up=AsyncMock())
+        dialog = Mock()
+        square = dialog.locator.return_value.filter.return_value
+        square.count = AsyncMock(return_value=1)
+        active = Mock(count=AsyncMock(return_value=0))
+        card = Mock(click=AsyncMock())
+        square.locator.side_effect = [active, card]
+        square.evaluate = AsyncMock(return_value={"x": 300, "y": 180, "dx": 2, "dy": 0})
+        with patch("uploader.wechat_uploader.article.expect") as expect:
+            expect.return_value.to_have_count = AsyncMock()
+            expect.return_value.to_be_visible = AsyncMock()
+            await prepare_wechat_square_cover(page, dialog)
+        card.click.assert_awaited_once()
+        page.wait_for_function.assert_awaited_once()
+        page.mouse.down.assert_awaited_once()
+        page.mouse.move.assert_awaited_with(302, 180, steps=4)
+        page.mouse.up.assert_awaited_once()
 
     async def test_cover_library_selects_existing_file_by_name(self):
         page = Mock()

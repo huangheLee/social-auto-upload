@@ -179,6 +179,55 @@ async def open_wechat_cover_library(page: Page, cover_box) -> None:
     await entry.click(timeout=5000)
 
 
+async def prepare_wechat_square_cover(page: Page, crop_dialog) -> None:
+    square = crop_dialog.locator(".cover-preview-card").filter(
+        has=page.locator(".card-title").filter(has_text=re.compile(r"^\s*1\s*[:：]\s*1\s*(?:[(（]|$)")),
+    )
+    if not await square.count():
+        return
+    await expect(square).to_have_count(1, timeout=5000)
+    active = square.locator(".card-content.select")
+    if not await active.count():
+        await square.locator(".card-content").click(timeout=5000)
+    await expect(active).to_be_visible(timeout=5000)
+    await page.wait_for_function("""() => {
+        const holder = document.querySelector('.weui-desktop-dialog .cover-edit-new .jcrop-holder');
+        const frame = holder?.querySelector('.jcrop-hline')?.parentElement?.parentElement;
+        if (!holder || !frame) return false;
+        const image = holder.getBoundingClientRect(), box = frame.getBoundingClientRect();
+        return box.width > 1 && Math.abs(box.width - box.height) <= 2
+            && box.left >= image.left - 1 && box.top >= image.top - 1
+            && box.right <= image.right + 1 && box.bottom <= image.bottom + 1;
+    }""", timeout=8000)
+    # Move the square frame toward the center so the crop editor commits it.
+    move = await square.evaluate("""card => {
+        const holder = card.closest('.cover-edit-new')?.querySelector('.jcrop-holder');
+        const frame = holder?.querySelector('.jcrop-hline')?.parentElement?.parentElement;
+        const tracker = frame?.querySelector('.jcrop-tracker');
+        if (!holder || !frame || !tracker) return null;
+        const image = holder.getBoundingClientRect(), box = frame.getBoundingClientRect();
+        if (box.width < 1 || Math.abs(box.width - box.height) > 2) return null;
+        const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        if (document.elementFromPoint(x, y) !== tracker) return null;
+        let dx = Math.round((image.left + image.right) / 2 - x);
+        let dy = Math.round((image.top + image.bottom) / 2 - y);
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) {
+            dx = image.right - box.right >= 2 ? 2 : box.left - image.left >= 2 ? -2 : 0;
+            dy = image.bottom - box.bottom >= 2 ? 2 : box.top - image.top >= 2 ? -2 : 0;
+        }
+        return dx || dy ? { x, y, dx, dy } : null;
+    }""", timeout=3000)
+    if move:
+        x, y = move["x"], move["y"]
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        try:
+            await page.mouse.move(x + move["dx"], y + move["dy"], steps=4)
+        finally:
+            await page.mouse.up()
+    print("微信公众号封面裁剪：已检查 1:1 转发卡片。", flush=True)
+
+
 async def confirm_wechat_cover_preview(page: Page, cover_box, previous, timeout: int = 60) -> None:
     dialogs = page.locator(".weui-desktop-dialog:visible")
     crop_dialog = dialogs.filter(has=page.locator(".cover-edit-new, .jcrop-holder")).or_(
@@ -199,6 +248,7 @@ async def confirm_wechat_cover_preview(page: Page, cover_box, previous, timeout:
                 print("已打开微信公众号「编辑封面」，正在等待底部的确认按钮。", flush=True)
                 crop_seen = True
             if not confirmed and await confirm.count() == 1 and await confirm.is_enabled():
+                await prepare_wechat_square_cover(page, crop_dialog)
                 label = (await confirm.inner_text(timeout=3000)).strip()
                 await confirm.click(timeout=5000)
                 confirmed = True
@@ -802,11 +852,18 @@ class WechatArticle:
                 feedback = page.locator(COVER_DIALOG).filter(
                     has_text=re.compile(r"发表|群发|原创|扫码|验证")
                 ).or_(page.get_by_text(re.compile(r"^(?:发表成功|已发表|提交成功|扫码验证|请扫码验证)[！!。]?$")).filter(visible=True))
+                field_errors = page.locator(".js_error_msg:visible, .frm_msg.fail:visible").filter(has_text=re.compile(r"\S"))
                 try:
-                    await feedback.first.wait_for(state="visible", timeout=15000)
+                    await feedback.or_(field_errors).first.wait_for(state="visible", timeout=15000)
                 except BrowserTimeoutError as exc:
                     if await publish.is_visible():
                         raise RuntimeError("已触发「发表」，但页面未出现确认弹窗或成功提示，提交结果未知") from exc
+                if await field_errors.count():
+                    problem = "；".join(dict.fromkeys(
+                        " ".join(text.split()) for text in await field_errors.all_text_contents() if text.strip()
+                    ))
+                    result["status"] = "failed_before_submit"
+                    raise RuntimeError(f"微信公众号表单校验未通过：{problem}")
 
                 try:
                     original_dialog = page.locator(COVER_DIALOG).filter(has_text=re.compile(r"原创声明|声明原创"))
