@@ -2,19 +2,16 @@
   <main class="groups-workspace">
     <section v-loading="loading" class="groups-panel" aria-label="账号分组">
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-      <form v-if="canManageSharedSettings" class="group-form" @submit.prevent="addGroup">
-        <el-input v-model="name" aria-label="分组名称" placeholder="输入分组名称"
-          maxlength="60" :disabled="loading || saving" />
-        <el-input v-model="remark" aria-label="分组备注" placeholder="备注（选填）"
-          maxlength="120" :disabled="loading || saving" />
-        <el-button type="primary" native-type="submit" :loading="saving === 'add'" :disabled="loading || !!saving || !name.trim()">
-          新建分组
-        </el-button>
-      </form>
       <el-table :data="tableGroups" row-key="id" empty-text="暂无分组">
         <el-table-column label="分组名称" min-width="160">
           <template #default="{ row }">
-            <div class="group-name">
+            <template v-if="row.addGroup">
+              <el-input v-if="adding" :ref="element => { nameInput = element }" v-model="name"
+                aria-label="分组名称" placeholder="输入分组名称" maxlength="60" :disabled="!!saving"
+                @keydown.enter="confirmGroup($event)" @keydown.esc="cancelGroup" />
+              <AddRowButton v-else label="新建分组" :disabled="loading || !!saving" @click="startGroup" />
+            </template>
+            <div v-else class="group-name">
               <OrderHandle v-if="row.id && orderedGroups.length > 1" :label="`拖动排序分组 ${row.name}`"
                 :data-order-key="row.id" @dragstart="order.start($event, row.id, 'row')" @dragend="order.end"
                 @keydown="order.keyboard($event, row.id)" />
@@ -23,12 +20,22 @@
           </template>
         </el-table-column>
         <el-table-column label="账号数" width="110">
-          <template #default="{ row }">{{ counts.get(row.id) || 0 }}</template>
+          <template #default="{ row }">{{ row.addGroup ? '' : (counts.get(row.id) || 0) }}</template>
         </el-table-column>
-        <el-table-column label="备注" prop="remark" min-width="180" />
+        <el-table-column label="备注" min-width="180">
+          <template #default="{ row }">
+            <el-input v-if="row.addGroup && adding" v-model="remark" aria-label="分组备注" placeholder="备注（选填）"
+              maxlength="120" :disabled="!!saving" @keydown.enter="confirmGroup($event)" @keydown.esc="cancelGroup" />
+            <span v-else>{{ row.remark }}</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="canManageSharedSettings" label="操作" min-width="150">
           <template #default="{ row }">
-            <el-button v-if="row.id" type="danger" text size="small" :loading="saving === row.id"
+            <template v-if="row.addGroup && adding">
+              <el-button type="primary" size="small" :loading="saving === 'add'" :disabled="!name.trim()" @click="addGroup">保存</el-button>
+              <el-button text size="small" :disabled="!!saving" @click="cancelGroup">取消</el-button>
+            </template>
+            <el-button v-else-if="row.id && !row.addGroup" type="danger" text size="small" :loading="saving === row.id"
               :disabled="!!saving || !!counts.get(row.id)" :aria-label="`删除分组 ${row.name}`"
               :title="counts.get(row.id) ? '请先移出分组中的账号' : '删除分组'" @click="deleteGroup(row)">
               删除
@@ -41,9 +48,10 @@
 </template>
 
 <script setup>
-import { computed, onActivated, ref } from 'vue'
+import { computed, nextTick, onActivated, ref } from 'vue'
 import axios from 'axios'
 import { ElMessageBox } from 'element-plus'
+import AddRowButton from '../components/AddRowButton.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { canManageSharedSettings } from '../stores/workspaceAccess'
 import { updateGlobalGroups } from '../stores/globalGroup'
@@ -55,6 +63,8 @@ const groups = ref([])
 const accounts = ref([])
 const name = ref('')
 const remark = ref('')
+const adding = ref(false)
+const nameInput = ref(null)
 const loading = ref(true)
 const saving = ref(null)
 const error = ref('')
@@ -65,9 +75,29 @@ const counts = computed(() => {
   for (const account of accounts.value) totals.set(account.group_id, (totals.get(account.group_id) || 0) + 1)
   return totals
 })
-const tableGroups = computed(() => counts.value.has(0)
-  ? [...orderedGroups.value, { id: 0, name: '未分组' }]
-  : orderedGroups.value)
+const tableGroups = computed(() => [
+  ...orderedGroups.value,
+  ...(counts.value.has(0) ? [{ id: 0, name: '未分组' }] : []),
+  ...(canManageSharedSettings.value ? [{ id: 'add-group', addGroup: true }] : []),
+])
+
+async function startGroup() {
+  adding.value = true
+  await nextTick()
+  nameInput.value?.focus()
+}
+
+function cancelGroup() {
+  if (saving.value) return
+  adding.value = false
+  name.value = ''
+  remark.value = ''
+  error.value = ''
+}
+
+function confirmGroup(event) {
+  if (!event.isComposing && event.keyCode !== 229) addGroup()
+}
 
 async function refreshGroups() {
   if (saving.value) return
@@ -96,6 +126,7 @@ async function addGroup() {
     updateGlobalGroups(groups.value, accounts.value)
     name.value = ''
     remark.value = ''
+    adding.value = false
   } catch (cause) {
     error.value = cause.response?.data?.error || '新建分组失败'
   } finally {
@@ -131,9 +162,7 @@ onActivated(refreshGroups)
 <style scoped>
 .groups-workspace { max-width: 980px; margin: 0 auto; }
 .groups-panel { padding: clamp(12px, 2vw, 24px); border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
-.group-form, .group-name { display: flex; align-items: center; gap: 8px; }
-.group-form { flex-wrap: wrap; margin: 0 0 16px; }
-.group-form .el-input { width: min(260px, 100%); }
+.group-name { display: flex; align-items: center; gap: 8px; }
 .groups-panel .el-alert { margin-bottom: 12px; }
 .group-name span { overflow-wrap: anywhere; }
 </style>

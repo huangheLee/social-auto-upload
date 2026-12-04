@@ -11,15 +11,15 @@
         :data="accountTableRows" row-key="id" empty-text="暂无可关联的账号或平台">
         <el-table-column label="账号" min-width="230" fixed="left">
           <template #default="{ row: account }">
-            <div v-if="account.addPlatform" class="collection-name">
+            <div v-if="account.addRow" class="collection-name">
               <el-select v-if="addingPlatform" :ref="element => { newPlatformSelect = element }" filterable automatic-dropdown
                 aria-label="关联平台" placeholder="选择平台" :disabled="saving"
                 @change="addPlatform" @keydown.esc="cancelPlatform">
                 <el-option v-for="platform in availablePlatforms" :key="platform.key"
                   :label="platform.label" :value="platform.key" />
               </el-select>
-              <button v-else type="button" class="collection-icon collection-add"
-                aria-label="关联平台" title="关联平台" :disabled="unavailable" @click="showPlatformPicker">+</button>
+              <AddRowButton v-else-if="availablePlatforms.length" label="关联平台"
+                :disabled="unavailable" @click="showPlatformPicker" />
             </div>
             <div v-else class="collection-name">
               <OrderHandle v-if="orderedAccounts.length > 1" :label="`拖动排序账号 ${account.label}`"
@@ -61,7 +61,7 @@
             </div>
           </template>
           <template #default="{ row: account }">
-            <div v-if="!account.addPlatform" class="collection-name">
+            <div v-if="!account.addRow" class="collection-name">
               <a v-if="collectionLinks[account.platform]" class="platform-collection-link"
                 :href="collectionLinks[account.platform].href" target="_blank" rel="noopener noreferrer"
                 :title="collectionLinkLabel(account.platform)"
@@ -80,12 +80,13 @@
           </template>
         </el-table-column>
         <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="addingRow ? 210 : 64">
-          <template #header>
-            <el-input v-if="addingRow" ref="newRowInput" v-model="newRow.name" maxlength="80"
-              aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
-              @keydown.enter="submitRow" @keydown.esc="cancelRow" />
-            <button v-else type="button" class="collection-icon collection-add" aria-label="添加合集"
-              title="添加合集" :disabled="unavailable" @click="addRow">+</button>
+          <template #default="{ row: account }">
+            <template v-if="account.addRow">
+              <el-input v-if="addingRow" :ref="element => { newRowInput = element }" v-model="newRow.name" maxlength="80"
+                aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
+                @keydown.enter="submitRow" @keydown.esc="cancelRow" />
+              <AddRowButton v-else label="添加合集" :disabled="unavailable" @click="addRow" />
+            </template>
           </template>
         </el-table-column>
       </el-table>
@@ -137,6 +138,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { EditPen, Link } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
+import AddRowButton from '../components/AddRowButton.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { canManageSharedSettings } from '../stores/workspaceAccess'
 import { useListOrder } from '../utils/listOrder'
@@ -199,8 +201,8 @@ const collectionLinks = computed(() => Object.fromEntries(
   platformOrder.items.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
 ))
 const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !platformOrder.items.value.includes(platform.key)))
-const accountTableRows = computed(() => canManageSharedSettings.value && availablePlatforms.value.length
-  ? [...orderedAccounts.value, { id: 'add-platform', addPlatform: true }]
+const accountTableRows = computed(() => canManageSharedSettings.value
+  ? [...orderedAccounts.value, { id: 'add-row', addRow: true }]
   : orderedAccounts.value)
 
 function platformLabel(key) {
@@ -456,13 +458,12 @@ onMounted(async () => {
 .collection-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #337ecc; font: inherit; cursor: pointer; }
 .collection-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .collection-icon:disabled { cursor: not-allowed; opacity: .45; }
-.collection-add { border-color: #c6e2ff; background: #ecf5ff; font-size: 19px; }
-.collection-add:hover:not(:disabled), .collection-edit:hover:not(:disabled) { background: #d9ecff; }
+.collection-edit:hover:not(:disabled) { background: #d9ecff; }
 .collection-remove { color: #b23b3b; font-size: 17px; }
 .collection-remove:hover:not(:disabled) { background: #fef0f0; }
-.collection-name .collection-icon:not(.collection-add) { width: 26px; height: 26px; opacity: 0; pointer-events: none; }
+.collection-name .collection-icon { width: 26px; height: 26px; opacity: 0; pointer-events: none; }
 .collection-name:hover .collection-icon, .collection-name:focus-within .collection-icon { opacity: 1; pointer-events: auto; }
-@media (hover: none) { .collection-name .collection-icon:not(.collection-add) { opacity: 1; pointer-events: auto; } }
+@media (hover: none) { .collection-name .collection-icon { opacity: 1; pointer-events: auto; } }
 .dialog-actions { display: flex; justify-content: flex-end; }
 .platform-collection-link { display: inline-flex; align-items: center; gap: 4px; color: var(--el-color-primary-dark-2); }
 .platform-collection-link:hover { text-decoration: underline; }

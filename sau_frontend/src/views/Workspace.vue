@@ -27,11 +27,6 @@
               :aria-label="`删除分组 ${group.name}`" :title="`删除分组 ${group.name}`"
               :disabled="savingGroup" @click="deleteGroup(group)">×</button>
           </div>
-          <input v-if="addingGroup" ref="groupInput" v-model="newGroupName" class="group-input" aria-label="新分组名称"
-            placeholder="输入分组名称" maxlength="60" :disabled="savingGroup"
-            @keydown.enter="createGroup" @keydown.esc="cancelGroup">
-          <button v-else-if="canManageSharedSettings" type="button" class="group-add" aria-label="新建分组" title="新建分组"
-            :disabled="loading || savingGroup" @click="startGroup">+</button>
         </div>
         <div class="group-list group-filters">
           <button v-if="occupiedGroups.has(0)" type="button" class="group-choice" :aria-pressed="accountPageGroupIds.includes(0)"
@@ -51,10 +46,8 @@
                 @keydown.esc="cancelAddAccount">
                 <el-option v-for="item in loginPlatforms" :key="item.key" :label="item.label" :value="item.key" />
               </el-select>
-              <el-button v-else type="primary" plain :disabled="loading || running || submitting || maintenance.checking || !loginPlatforms.length"
-                aria-label="添加账号" title="添加账号" @click="addAccount">
-                <el-icon><Plus /></el-icon>
-              </el-button>
+              <AddRowButton v-else label="添加账号" :disabled="loading || running || submitting || maintenance.checking || !loginPlatforms.length"
+                @click="addAccount" />
               <small v-if="inlineLoginStatus" class="hint" role="status">{{ inlineLoginStatus }}</small>
             </div>
             <div v-else class="account-order-cell">
@@ -298,10 +291,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
+import AddRowButton from '../components/AddRowButton.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { canManageSharedSettings } from '../stores/workspaceAccess'
 import { updateGlobalGroups, usePageGroupIds } from '../stores/globalGroup'
-import { EditPen, Link, Plus } from '@element-plus/icons-vue'
+import { EditPen, Link } from '@element-plus/icons-vue'
 import { useListOrder } from '../utils/listOrder'
 import { platformWorks, platformWorksMenu } from '../utils/platformLinks'
 
@@ -333,9 +327,6 @@ const formContainer = computed(() => mode === 'accounts' ? {
   appendToBody: true,
 } : { class: 'panel', 'aria-labelledby': 'command-heading' })
 const savingGroup = ref(false)
-const addingGroup = ref(false)
-const newGroupName = ref('')
-const groupInput = ref(null)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
 const checkClock = ref(Date.now())
@@ -535,44 +526,6 @@ async function refreshMaintenance(reportError = false) {
 
 function jsonOptions(method, body) {
   return { method, headers: { 'Content-Type': 'application/json', 'X-SAU-Web': '1' }, body: JSON.stringify(body) }
-}
-
-async function startGroup() {
-  maintenanceError.value = ''
-  addingGroup.value = true
-  await nextTick()
-  groupInput.value?.focus()
-}
-
-function cancelGroup() {
-  if (savingGroup.value) return
-  addingGroup.value = false
-  newGroupName.value = ''
-  maintenanceError.value = ''
-}
-
-async function createGroup(event) {
-  if (event.isComposing || event.keyCode === 229 || savingGroup.value) return
-  event.preventDefault()
-  const name = newGroupName.value.trim()
-  if (!name || groups.value.some(group => group.name === name)) {
-    maintenanceError.value = name ? '分组名已存在' : '请输入分组名称'
-    return
-  }
-  savingGroup.value = true
-  maintenanceError.value = ''
-  try {
-    const group = await saveAccountGroup(name)
-    tableGroup.value = group.id
-    addingGroup.value = false
-    newGroupName.value = ''
-  } catch (error) {
-    maintenanceError.value = error.response?.data?.error || error.message
-  } finally {
-    savingGroup.value = false
-    await nextTick()
-    groupInput.value?.focus()
-  }
 }
 
 async function deleteGroup(group) {
@@ -1074,10 +1027,6 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .group-choice { min-height: 40px; max-width: 100%; padding: 6px 10px 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; background: transparent; color: var(--el-text-color-regular); font: inherit; font-weight: 600; overflow-wrap: anywhere; cursor: pointer; }
 .group-choice:hover { color: var(--el-color-primary-dark-2); background: var(--el-color-primary-light-9); }
 .group-choice[aria-pressed="true"] { color: var(--el-color-primary-dark-2); border-bottom-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
-.group-add, .group-input { min-height: 32px; border: 1px solid var(--el-border-color); border-radius: 6px; background: #fff; color: inherit; font: inherit; }
-.group-add { min-width: 32px; padding: 0; color: var(--el-color-primary-dark-2); font-size: 18px; cursor: pointer; }
-.group-add:disabled { cursor: not-allowed; opacity: .55; }
-.group-input { box-sizing: border-box; width: min(160px, 100%); padding: 4px 8px; }
 .group-accounts-table { --el-table-header-bg-color: #f5f7fa; --el-table-header-text-color: #45556a; }
 .group-delete { position: absolute; inset-block-start: -6px; inset-inline-end: -5px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid #fbc4c4; border-radius: 50%; background: #fff; color: #a52d2d; font-size: 14px; line-height: 1; cursor: pointer; opacity: 0; pointer-events: none; }
 .group-item:hover .group-delete, .group-item:focus-within .group-delete { opacity: 1; pointer-events: auto; }

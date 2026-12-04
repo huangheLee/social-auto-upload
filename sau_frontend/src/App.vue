@@ -38,7 +38,7 @@
             <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/collections', '/groups'])" index="account-maintenance">
               <template #title>
                 <el-icon><Setting /></el-icon>
-                <span>账号维护</span>
+                <span>账号</span>
               </template>
               <el-menu-item v-if="canOpenWorkspaceMenu('/accounts')" index="/accounts">
                 <el-icon><User /></el-icon>
