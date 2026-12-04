@@ -57,19 +57,28 @@ def login_route(raw_url, platform):
     return host + path
 
 
-async def apply_login_input(page, event):
+async def apply_login_input(page, event, *, focus_page=False):
+    if focus_page:
+        await page.bring_to_front()
     if "text" in event:
         await page.keyboard.insert_text(event["text"])
     elif "key" in event:
         await page.keyboard.press(event["key"])
     elif page.viewport_size:
         viewport = page.viewport_size
-        await page.mouse.click(event["x"] * viewport["width"], event["y"] * viewport["height"])
+        x = event["x"] * viewport["width"]
+        y = event["y"] * viewport["height"]
+        if focus_page:
+            await page.mouse.move(x, y)
+            await asyncio.sleep(0.12)
+            await page.mouse.click(x, y, delay=100)
+        else:
+            await page.mouse.click(x, y)
     else:
         raise RuntimeError("登录浏览器没有可用的视口")
 
 
-async def process_login_input(page, route, pending, processing, result):
+async def process_login_input(page, route, pending, processing, result, *, focus_page=False):
     try:
         pending.replace(processing)
     except FileNotFoundError:
@@ -79,7 +88,7 @@ async def process_login_input(page, route, pending, processing, result):
         delivered = False
         if event["url"] == route and route.partition("#")[0].rstrip("/") != "/platform" and time() - event["at"] < 8:
             try:
-                await asyncio.wait_for(apply_login_input(page, event), timeout=2)
+                await asyncio.wait_for(apply_login_input(page, event, focus_page=focus_page), timeout=2)
                 delivered = True
             except Exception:
                 pass
@@ -135,7 +144,9 @@ async def serve_login_view(page, directory, platform="tencent"):
                     pending.unlink(missing_ok=True)
                 else:
                     before = target.url
-                    await process_login_input(target, route, pending, processing, result)
+                    await process_login_input(
+                        target, route, pending, processing, result, focus_page=platform == "douyin",
+                    )
                     image = await asyncio.wait_for(target.screenshot(type="jpeg", quality=85, timeout=2000), timeout=3)
                     if target.url == before:
                         temporary.write_bytes(image)

@@ -81,12 +81,16 @@ class WebWorkspaceTests(unittest.TestCase):
             response = self.client.post(endpoint, json={"route": route, "x": 0.25, "y": 0.5}, headers=self.headers)
             self.assertEqual(response.status_code, 202)
             event_id = response.get_json()["id"]
-            page = Mock(viewport_size={"width": 1280, "height": 720}, mouse=Mock(click=AsyncMock()))
+            page = Mock(viewport_size={"width": 1280, "height": 720}, bring_to_front=AsyncMock(),
+                        mouse=Mock(move=AsyncMock(), click=AsyncMock()))
             asyncio.run(process_login_input(
                 page, route, directory / "browser-click.json", directory / "browser-click-processing.json",
                 directory / "browser-input-result.json",
+                focus_page=True,
             ))
-            page.mouse.click.assert_awaited_once_with(320.0, 360.0)
+            page.bring_to_front.assert_awaited_once()
+            page.mouse.move.assert_awaited_once_with(320.0, 360.0)
+            page.mouse.click.assert_awaited_once_with(320.0, 360.0, delay=100)
             with self.client.get(endpoint) as frame:
                 self.assertEqual(json.loads(frame.headers["X-SAU-Browser-Input-Result"]),
                                  {"id": event_id, "delivered": True})
