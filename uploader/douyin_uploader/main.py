@@ -496,6 +496,17 @@ async def _wait_for_douyin_login(
     return _build_login_result(False, "timeout", message, account_file, qrcode_info, page.url)
 
 
+async def _fit_douyin_login_window(page):
+    session = await page.context.new_cdp_session(page)
+    try:
+        window = await session.send("Browser.getWindowForTarget")
+        await session.send("Browser.setWindowBounds", {
+            "windowId": window["windowId"], "bounds": {"windowState": "fullscreen"},
+        })
+    finally:
+        await session.detach()
+
+
 async def douyin_cookie_gen(
     account_file,
     qrcode_callback=None,
@@ -505,6 +516,7 @@ async def douyin_cookie_gen(
     cdp_url: str | None = None,
 ):
     async with async_playwright() as playwright:
+        native_window = False
         if cdp_url:
             browser = await playwright.chromium.connect_over_cdp(cdp_url)
             context = browser.contexts[0] if browser.contexts else await browser.new_context()
@@ -529,6 +541,11 @@ async def douyin_cookie_gen(
         result = _build_login_result(False, "failed", "抖音登录失败", account_file)
         try:
             page = await context.new_page()
+            if native_window:
+                try:
+                    await asyncio.wait_for(_fit_douyin_login_window(page), timeout=5)
+                except (PlaywrightError, TimeoutError):
+                    douyin_logger.warning(_msg("⚠️", "抖音登录窗口未能切换全屏，将继续捕获虚拟屏幕"))
             start_login_view(page, "douyin")
             await page.goto("https://creator.douyin.com/", wait_until="domcontentloaded", timeout=45000)
             qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_callback=qrcode_callback)

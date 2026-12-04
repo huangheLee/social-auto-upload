@@ -5,6 +5,16 @@ from uploader.douyin_uploader import main as douyin
 
 
 class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
+    async def test_container_login_sets_fullscreen_before_capturing_scan_page(self):
+        session = Mock(send=AsyncMock(side_effect=[{"windowId": 17}, None]), detach=AsyncMock())
+        page = Mock()
+        page.context.new_cdp_session = AsyncMock(return_value=session)
+        await douyin._fit_douyin_login_window(page)
+        session.send.assert_awaited_with("Browser.setWindowBounds", {
+            "windowId": 17, "bounds": {"windowState": "fullscreen"},
+        })
+        session.detach.assert_awaited_once()
+
     async def test_existing_creator_page_can_confirm_login_without_opening_an_upload_tab(self):
         page = Mock(url="https://creator.douyin.com/creator-micro/home")
         page.context.cookies = AsyncMock(return_value=[{"name": "sessionid_ss", "value": "valid"}])

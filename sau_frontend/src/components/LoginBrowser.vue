@@ -196,7 +196,7 @@ onUnmounted(() => {
 <style scoped>
 .browser-view { margin: 14px 0; }
 .browser-view p { color: #526477; font-size: 14px; }
-.browser-view img { display: block; width: 100%; height: auto; cursor: pointer; border: 1px solid #dfe7f0; border-radius: 8px; }
+.browser-view img { display: block; width: auto; height: auto; max-width: 100%; max-height: 72vh; margin-inline: auto; cursor: pointer; border: 1px solid #dfe7f0; border-radius: 8px; }
 .login-input { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .login-input input { flex: 1 1 220px; padding: 6px 8px; }
 </style>
