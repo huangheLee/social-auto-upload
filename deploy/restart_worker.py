@@ -1,4 +1,4 @@
-"""Host-side service for the workbench's fixed Docker update operation."""
+"""Host-side service for the workbench's fixed maintenance commands."""
 
 import json
 import os
@@ -13,6 +13,10 @@ RUNTIME = ROOT / ".ops-restart"
 SOCKET = RUNTIME / "worker.sock"
 LOG = RUNTIME / "restart.log"
 LOG_LIMIT = 64 * 1024
+COMMANDS = {
+    b"restart\n": ("restart", ["nohup", "sh", "update_docker.sh"]),
+    b"stop-browsers\n": ("stop-browsers", ["sh", "stop_browsers.sh"]),
+}
 
 
 class RestartWorker(socketserver.ThreadingUnixStreamServer):
@@ -21,21 +25,24 @@ class RestartWorker(socketserver.ThreadingUnixStreamServer):
     def __init__(self):
         self.lock = Lock()
         self.process = None
+        self.operation = None
         super().__init__(str(SOCKET), RestartRequest)
 
     def handle_command(self, command):
         with self.lock:
             code = self.process.poll() if self.process is not None else None
             running = self.process is not None and code is None
-            if command == b"restart\n":
+            if command in COMMANDS:
                 if running:
-                    return {"state": "running"}
+                    return {"state": "running", "operation": self.operation}
+                operation, argv = COMMANDS[command]
                 with LOG.open("wb") as log:
                     self.process = subprocess.Popen(
-                        ["nohup", "sh", "update_docker.sh"], cwd=ROOT, stdin=subprocess.DEVNULL,
+                        argv, cwd=ROOT, stdin=subprocess.DEVNULL,
                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                     )
-                return {"state": "running"}
+                self.operation = operation
+                return {"state": "running", "operation": self.operation}
             if command != b"status\n":
                 return {"error": "无效的运维操作"}
             output = ""
@@ -44,7 +51,7 @@ class RestartWorker(socketserver.ThreadingUnixStreamServer):
                     log.seek(max(0, LOG.stat().st_size - LOG_LIMIT))
                     output = log.read(LOG_LIMIT).decode("utf-8", errors="replace")
             state = "running" if running else "idle" if code is None else "finished" if code == 0 else "failed"
-            return {"state": state, "log": output, "code": code}
+            return {"state": state, "log": output, "code": code, "operation": self.operation}
 
 
 class RestartRequest(socketserver.StreamRequestHandler):
@@ -53,7 +60,7 @@ class RestartRequest(socketserver.StreamRequestHandler):
         try:
             result = self.server.handle_command(self.rfile.readline(32))
         except OSError:
-            result = {"error": "无法执行容器更新，请检查宿主机服务日志"}
+            result = {"error": "无法执行运维操作，请检查宿主机服务日志"}
         self.wfile.write(json.dumps(result, ensure_ascii=False).encode("utf-8") + b"\n")
 
 

@@ -51,6 +51,10 @@ class WebWorkspaceTests(unittest.TestCase):
             worker.sendall.assert_called_with(b"restart\n")
             self.assertEqual(self.client.get(endpoint).get_json()["log"], "building")
             worker.sendall.assert_called_with(b"status\n")
+            cleanup = "/web/operations/stop-browsers"
+            self.assertEqual(self.client.post(cleanup).status_code, 403)
+            self.assertEqual(self.client.post(cleanup, headers=self.headers).status_code, 202)
+            worker.sendall.assert_called_with(b"stop-browsers\n")
 
     def test_catalog_uses_cli_commands(self):
         _, commands = command_catalog()

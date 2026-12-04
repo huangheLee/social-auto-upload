@@ -116,14 +116,15 @@ def web_access():
     return "", 204, headers
 
 
-@app.route("/web/operations/restart", methods=["GET", "POST"])
-def restart_container():
+@app.route("/web/operations/restart", methods=["GET", "POST"], defaults={"command": b"restart\n"})
+@app.post("/web/operations/stop-browsers", defaults={"command": b"stop-browsers\n"})
+def container_operations(command):
     identity = getattr(g, "workspace_identity", None)
     if not identity or not identity.get("admin"):
         abort(403)
     if request.method == "POST" and request.headers.get("X-SAU-Web") != "1":
         abort(403)
-    command = b"restart\n" if request.method == "POST" else b"status\n"
+    command = command if request.method == "POST" else b"status\n"
     socket_path = web_setting("SAU_RESTART_SOCKET", "/run/sau-ops/worker.sock")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as worker:
@@ -133,7 +134,7 @@ def restart_container():
             with worker.makefile("rb") as response:
                 result = json.loads(response.readline(512 * 1024))
     except (OSError, ValueError):
-        return jsonify(error="无法连接宿主机重启服务"), 503, {"Cache-Control": "no-store"}
+        return jsonify(error="无法连接宿主机运维服务"), 503, {"Cache-Control": "no-store"}
     status = 503 if "error" in result else (202 if request.method == "POST" else 200)
     return jsonify(result), status, {"Cache-Control": "no-store"}
 
