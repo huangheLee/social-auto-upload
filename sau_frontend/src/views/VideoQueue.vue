@@ -50,7 +50,6 @@
       </header>
       <div class="queue-card-content" :class="{ 'with-browser': ['queued', 'running'].includes(job.state) }">
         <section class="video-job-log" aria-label="发布日志">
-          <h3 class="queue-log-heading">发布日志</h3>
           <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
           <details v-if="job.author || job.description || job.video_name || job.duration || job.has_video || job.artifacts?.length"
             class="job-materials">
@@ -306,7 +305,6 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card-status { justify-self: end; }
 .queue-card-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
 .queue-card-content.with-browser { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-.queue-log-heading { margin: 0 0 8px; }
 .job-materials { margin-top: 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .job-materials summary { cursor: pointer; }
 .job-materials p { margin: 5px 0 0; }

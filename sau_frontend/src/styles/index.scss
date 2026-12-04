@@ -119,3 +119,6 @@ body {
 .pr-4 { padding-right: $spacing-lg; }
 .pb-4 { padding-bottom: $spacing-lg; }
 .pl-4 { padding-left: $spacing-lg; }
+.publish-queue-notice {
+  cursor: pointer;
+}

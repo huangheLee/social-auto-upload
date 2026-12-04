@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import re
 from datetime import datetime
@@ -45,6 +46,11 @@ BODY_EDITOR = (
     '.ProseMirror[contenteditable="true"]:not(.title-editor__input, .title-editor__input *, #title-editor *)'
 )
 DIGEST_INPUT = '#js_description'
+COVER_DIALOG = '[role="dialog"]:visible, .weui-desktop-dialog__wrp:visible, .dialog:visible'
+
+
+class CoverLibraryUnavailable(RuntimeError):
+    """The library closed or did not expose an upload control."""
 
 
 async def dismiss_wechat_editor_guide(page: Page) -> bool:
@@ -86,7 +92,7 @@ async def open_wechat_cover_library(page: Page, cover: Path | None = None) -> bo
     try:
         await expect(entry).to_have_count(1, timeout=5000)
     except AssertionError as exc:
-        raise RuntimeError("微信公众号封面弹层没有唯一可见的「从图片库选择」入口，已停止提交") from exc
+        raise CoverLibraryUnavailable("微信公众号封面弹层没有唯一可见的「从图片库选择」入口") from exc
     await entry.click(timeout=5000)
     return False
 
@@ -238,7 +244,6 @@ class WechatArticle:
                 throw Error('找不到原稿图片位置标记');
             }""", marker)
             if image.suffix.lower() == ".png":
-                import base64
                 await page.evaluate("""async encoded => {
                     const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
                     await navigator.clipboard.write([
@@ -297,13 +302,16 @@ class WechatArticle:
         if existing:
             excluded = ", ".join(f"[src={json.dumps(src, ensure_ascii=False)}]" for src in set(existing))
             applied = applied.and_(page.locator(f"img:not({excluded})"))
-        direct = await open_wechat_cover_library(page, self.cover)
-        if not direct:
-            await self.select_uploaded_cover(page)
+        temporary_src = None
+        try:
+            if not await open_wechat_cover_library(page, self.cover):
+                await self.select_uploaded_cover(page)
+        except CoverLibraryUnavailable:
+            temporary_src = await self.select_cover_from_body(page)
         # 等待异步出现的裁剪弹窗或已应用的封面。
-        crop = page.locator(
-            '[role="dialog"]:visible, .weui-desktop-dialog__wrp:visible, .dialog:visible'
-        ).filter(has_text=re.compile(r"裁剪|选择封面尺寸")).locator("button, a").filter(
+        crop = page.locator(COVER_DIALOG).filter(
+            has_text=re.compile(r"裁剪|选择封面尺寸")
+        ).locator("button, a").filter(
             has_text=re.compile(r"^(?:确认|确定|完成)$"), visible=True,
         )
         try:
@@ -313,6 +321,69 @@ class WechatArticle:
             await applied.first.wait_for(state="visible", timeout=10000)
         except BrowserTimeoutError as exc:
             raise RuntimeError("微信公众号上传封面后未看到裁剪确认或封面预览") from exc
+        if temporary_src:
+            cover_src = await applied.first.get_attribute("src")
+            await self.fill_article_form(page)
+            body = page.locator(BODY_EDITOR).first
+            await expect(body.locator(f"img[src={json.dumps(temporary_src)}]")).to_have_count(0, timeout=10000)
+            await expect(applied.first).to_have_attribute("src", cover_src, timeout=10000)
+            print("已通过正文选图设置封面，并恢复原稿正文。", flush=True)
+
+    async def select_cover_from_body(self, page: Page) -> str:
+        """Use the supplied cover as a temporary editor image, then select that exact image."""
+        print("公众号图片库没有可用的上传入口，改用「从正文选择」。", flush=True)
+        body = page.locator(BODY_EDITOR).first
+        cover_box = page.locator(COVER_BOX).filter(visible=True).first
+        body_entry = page.locator(".pop-opr__button").filter(
+            has_text=re.compile(r"^(?:从正文选择|从正文中选择)$"), visible=True,
+        )
+        try:
+            await body.click(timeout=5000)
+            await cover_box.click(position={"x": 20, "y": 20}, timeout=5000)
+            await expect(body_entry).to_have_count(1, timeout=5000)
+            await body.click(timeout=5000)
+            body_images = body.locator('img[src^="https://"], img[src^="//"]')
+            original = await body_images.evaluate_all("(images) => images.map(image => image.getAttribute('src'))")
+            await body.press("ControlOrMeta+End")
+            await body.press("Enter")
+            # Clipboard image uploads use PNG in Chromium. Decode the supplied
+            # image in the browser so JPEG and other accepted formats also work.
+            await page.evaluate("""async encoded => {
+                const bytes = Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0));
+                const image = await createImageBitmap(new Blob([bytes]));
+                const canvas = document.createElement('canvas');
+                canvas.width = image.width;
+                canvas.height = image.height;
+                canvas.getContext('2d').drawImage(image, 0, 0);
+                image.close();
+                const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                await navigator.clipboard.write([new ClipboardItem({'image/png': png})]);
+            }""", base64.b64encode(self.cover.read_bytes()).decode("ascii"))
+            await body.press("ControlOrMeta+V")
+            if original:
+                excluded = ", ".join(f"[src={json.dumps(src, ensure_ascii=False)}]" for src in set(original))
+                body_images = body_images.and_(page.locator(f"img:not({excluded})"))
+            await expect(body_images).to_have_count(1, timeout=30000)
+            src = await body_images.get_attribute("src")
+            await cover_box.click(position={"x": 20, "y": 20}, timeout=5000)
+            await body_entry.click(timeout=5000)
+            dialog = page.locator(COVER_DIALOG)
+            # WeChat can resize the same CDN asset for the picker thumbnail.
+            asset = re.search(r"/mmbiz_[a-z]+/[^/?]+/", src)
+            source = json.dumps(asset.group() if asset else src)
+            match = "*=" if asset else "="
+            image = dialog.locator(
+                f'img:is([src{match}{source}], [data-src{match}{source}]), [style*={source}]:not(img)'
+            ).filter(visible=True)
+            await expect(image).to_have_count(1, timeout=10000)
+            await image.click(timeout=5000)
+            confirm = image.locator(COVER_DIALOG_ANCESTOR).locator("button, a").filter(
+                has_text=re.compile(r"^确定(?:\s*[（(]\s*1(?:\s*/\s*1)?\s*[）)])?$"), visible=True,
+            )
+            await confirm.click(timeout=5000)
+            return src
+        except (AssertionError, BrowserTimeoutError) as exc:
+            raise RuntimeError("微信公众号未能从正文选中本次上传的封面，已停止提交") from exc
 
     async def select_uploaded_cover(self, page: Page) -> None:
         file_input = page.locator('.js_upload_btn_container:visible input[type="file"]')
@@ -320,7 +391,7 @@ class WechatArticle:
         try:
             await file_input.or_(notice).first.wait_for(state="attached", timeout=15000)
         except BrowserTimeoutError as exc:
-            raise RuntimeError("微信公众号未打开封面图片库") from exc
+            raise CoverLibraryUnavailable("微信公众号未打开封面图片库") from exc
         if await dismiss_wechat_cover_notice(page):
             personal_library = page.get_by_role(
                 "tab", name=re.compile(r"^(?:我的图片|我的图库|个人图库|我的素材|本地素材)$"), selected=False
@@ -330,7 +401,7 @@ class WechatArticle:
         try:
             await expect(file_input).to_have_count(1, timeout=15000)
         except AssertionError as exc:
-            raise RuntimeError("微信公众号没有打开可上传的自有图片库，已停止提交") from exc
+            raise CoverLibraryUnavailable("微信公众号没有打开可上传的自有图片库") from exc
         library = page.locator(".js_upload_btn_container:visible").locator(COVER_DIALOG_ANCESTOR)
         thumbnails = library.locator(
             '.img_item img[src]:visible, .media_item img[src]:visible, [role="option"] img[src]:visible'
@@ -357,7 +428,7 @@ class WechatArticle:
             await uploaded.or_(notice).first.wait_for(state="visible", timeout=30000)
             if await dismiss_wechat_cover_notice(page):
                 if not await file_input.count() and not await uploaded.count():
-                    raise RuntimeError("微信公众号下线提示关闭了封面图片库，未能确认本次上传")
+                    raise CoverLibraryUnavailable("微信公众号下线提示关闭了封面图片库")
                 await uploaded.first.wait_for(state="visible", timeout=30000)
             confirmation = selected_confirm
             if not await selected_confirm.count():

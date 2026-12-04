@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
-    EDUCATION_DIALOG, WechatArticle, build_article_url, dismiss_wechat_editor_guide, open_wechat_cover_library,
+    EDUCATION_DIALOG, CoverLibraryUnavailable, WechatArticle, build_article_url, dismiss_wechat_editor_guide,
+    open_wechat_cover_library,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
@@ -55,6 +56,34 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cover_uses_body_picker_and_refills_the_article_when_library_is_unavailable(self):
+        page = Mock()
+        selector = page.locator.return_value
+        applied = selector.filter.return_value.first.locator.return_value
+        applied.evaluate_all = AsyncMock(return_value=[])
+        applied.first.wait_for = AsyncMock()
+        applied.first.get_attribute = AsyncMock(return_value="https://example.com/cover-crop")
+        crop = selector.filter.return_value.locator.return_value.filter.return_value
+        crop.or_.return_value.first.wait_for = AsyncMock()
+        crop.count = AsyncMock(return_value=0)
+        article = Mock(cover=Path("封面.png"))
+        article.select_uploaded_cover = AsyncMock(side_effect=CoverLibraryUnavailable())
+        article.select_cover_from_body = AsyncMock(return_value="https://example.com/temporary-cover")
+        article.fill_article_form = AsyncMock()
+        with (
+            patch("uploader.wechat_uploader.article.open_wechat_cover_library", new_callable=AsyncMock, return_value=False),
+            patch("uploader.wechat_uploader.article.expect") as expect,
+        ):
+            expect.return_value.to_have_count = AsyncMock()
+            expect.return_value.to_have_attribute = AsyncMock()
+            await WechatArticle.upload_cover(article, page)
+        article.select_cover_from_body.assert_awaited_once_with(page)
+        article.fill_article_form.assert_awaited_once_with(page)
+        expect.return_value.to_have_count.assert_awaited_once_with(0, timeout=10000)
+        expect.return_value.to_have_attribute.assert_awaited_once_with(
+            "src", "https://example.com/cover-crop", timeout=10000,
+        )
+
     async def test_cover_prefers_local_upload_when_the_cover_menu_offers_it(self):
         page = Mock()
         page.locator.return_value.filter.return_value.first.click = AsyncMock()
