@@ -26,7 +26,7 @@
     </section>
 
     <el-dialog v-model="editing" :title="draft.id ? '编辑用户' : '新建用户'" width="min(560px, 94vw)"
-      :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
+      destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <el-form label-position="top" @submit.prevent="saveUser">
         <el-form-item label="用户名">
           <el-input v-model.trim="draft.username" maxlength="64" autocomplete="username" aria-label="用户名" :disabled="saving" />
@@ -36,9 +36,9 @@
             aria-label="登录密码" :placeholder="draft.id ? '留空保留原密码' : '至少 8 个字符'" :disabled="saving" />
         </el-form-item>
         <el-form-item label="菜单权限">
-          <el-checkbox-group v-model="draft.menus" aria-label="菜单权限" :disabled="saving" class="permission-options">
-            <el-checkbox v-for="menu in menus" :key="menu.key" :value="menu.key">{{ menu.label }}</el-checkbox>
-          </el-checkbox-group>
+          <el-tree v-loading="saving" class="permission-tree" :data="menuTree" node-key="key" show-checkbox
+            default-expand-all :default-checked-keys="draft.menus" :expand-on-click-node="false"
+            check-on-click-node aria-label="菜单权限" @check="updateMenuSelection" />
         </el-form-item>
         <el-form-item label="账号分组权限">
           <el-checkbox-group v-model="draft.group_ids" aria-label="账号分组权限" :disabled="saving" class="permission-options">
@@ -75,6 +75,22 @@ const formError = ref('')
 const editing = ref(false)
 const draft = ref({ username: '', password: '', menus: [], group_ids: [] })
 const menuNames = computed(() => new Map(menus.value.map(menu => [menu.key, menu.label])))
+const menuTree = computed(() => {
+  const available = new Map(menus.value.map(menu => [menu.key, menu]))
+  function branch(key, label, paths) {
+    return { key, label, children: paths.map(path => available.get(path)).filter(Boolean) }
+  }
+  const content = branch('content', '内容', ['/publish-video', '/publish-note', '/api-sync'])
+  const accounts = branch('accounts', '账号', ['/accounts', '/collections'])
+  const users = branch('users', '用户', ['/groups'])
+  users.children.unshift({ key: '/users', label: '用户管理（仅管理员）', disabled: true })
+  return [content, accounts, users, available.get('/publish-rules')].filter(Boolean)
+})
+
+function updateMenuSelection(_node, { checkedKeys }) {
+  draft.value.menus = checkedKeys.filter(key => menuNames.value.has(key))
+}
+
 const groupNames = computed(() => new Map(groups.value.map(group => [group.id, group.name])))
 
 function names(keys, labels) {
@@ -155,6 +171,7 @@ onActivated(loadUsers)
 .users-heading h2 { margin: 0; font-size: 18px; }
 .users-panel .el-alert { margin-bottom: 12px; }
 .dialog-actions { justify-content: flex-end; margin-top: 16px; }
+.permission-tree { width: 100%; padding: 4px 8px; border: 1px solid #e0e7ed; border-radius: 8px; }
 .permission-options { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .permission-options :deep(.el-checkbox) { margin: 0; }
 </style>

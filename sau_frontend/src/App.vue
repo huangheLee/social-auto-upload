@@ -10,7 +10,7 @@
           <el-menu
             :router="true"
             :default-active="activeMenu"
-            :default-openeds="['content', 'account-maintenance']"
+            :default-openeds="['content', 'account-maintenance', 'user']"
             :collapse="isCollapse"
             class="sidebar-menu"
             background-color="#001529"
@@ -35,7 +35,7 @@
                 <span>接口对接</span>
               </el-menu-item>
             </el-sub-menu>
-            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/collections', '/groups'])" index="account-maintenance">
+            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/collections'])" index="account-maintenance">
               <template #title>
                 <el-icon><Setting /></el-icon>
                 <span>账号</span>
@@ -48,6 +48,16 @@
                 <el-icon><Collection /></el-icon>
                 <span>合集管理</span>
               </el-menu-item>
+            </el-sub-menu>
+            <el-sub-menu v-if="accessReady && hasMenu(['/users', '/groups'])" index="user">
+              <template #title>
+                <el-icon><UserFilled /></el-icon>
+                <span>用户</span>
+              </template>
+              <el-menu-item v-if="canOpenWorkspaceMenu('/users')" index="/users">
+                <el-icon><User /></el-icon>
+                <span>用户管理</span>
+              </el-menu-item>
               <el-menu-item v-if="canOpenWorkspaceMenu('/groups')" index="/groups">
                 <el-icon><Folder /></el-icon>
                 <span>分组管理</span>
@@ -56,10 +66,6 @@
             <el-menu-item v-if="accessReady && canOpenWorkspaceMenu('/publish-rules')" index="/publish-rules">
               <el-icon><Document /></el-icon>
               <span>发布规则</span>
-            </el-menu-item>
-            <el-menu-item v-if="accessReady && canOpenWorkspaceMenu('/users')" index="/users">
-              <el-icon><UserFilled /></el-icon>
-              <span>用户管理</span>
             </el-menu-item>
           </el-menu>
         </div>

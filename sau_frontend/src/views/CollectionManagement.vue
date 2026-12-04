@@ -18,8 +18,8 @@
                 <el-option v-for="platform in availablePlatforms" :key="platform.key"
                   :label="platform.label" :value="platform.key" />
               </el-select>
-              <AddRowButton v-else-if="availablePlatforms.length" label="关联平台"
-                :disabled="unavailable" @click="showPlatformPicker" />
+              <AddRowButton v-else label="添加账号"
+                :disabled="unavailable || !availablePlatforms.length" @click="showPlatformPicker" />
             </div>
             <div v-else class="collection-name">
               <OrderHandle v-if="orderedAccounts.length > 1" :label="`拖动排序账号 ${account.label}`"
@@ -80,13 +80,11 @@
           </template>
         </el-table-column>
         <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="addingRow ? 210 : 64">
-          <template #default="{ row: account }">
-            <template v-if="account.addRow">
-              <el-input v-if="addingRow" :ref="element => { newRowInput = element }" v-model="newRow.name" maxlength="80"
-                aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
-                @keydown.enter="submitRow" @keydown.esc="cancelRow" />
-              <AddRowButton v-else label="添加合集" :disabled="unavailable" @click="addRow" />
-            </template>
+          <template #header>
+            <el-input v-if="addingRow" :ref="element => { newRowInput = element }" v-model="newRow.name" maxlength="80"
+              aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
+              @keydown.enter="submitRow" @keydown.esc="cancelRow" />
+            <AddRowButton v-else label="添加合集" :disabled="unavailable" @click="addRow" />
           </template>
         </el-table-column>
       </el-table>
