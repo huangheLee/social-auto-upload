@@ -6,11 +6,13 @@
       @click="confirmBrowserCleanup">清理所有浏览器</el-button>
     <p v-if="status" role="status">{{ status }}</p>
     <el-alert v-if="error" type="error" :title="error" :closable="false" show-icon />
+    <div v-if="log" class="log-toolbar"><CopyLogButton :text="log" /></div>
     <pre v-if="log" ref="logPanel" aria-label="运维日志">{{ log }}</pre>
   </main>
 </template>
 
 <script setup>
+import CopyLogButton from '../components/CopyLogButton.vue'
 import { nextTick, onActivated, onDeactivated, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 
@@ -105,6 +107,7 @@ onDeactivated(() => {
 </script>
 
 <style scoped>
+.log-toolbar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .operations { max-width: 960px; margin: 0 auto; padding: 20px; background: white; border: 1px solid #e0e7ed; border-radius: 12px; }
 .operations p { color: #526174; }
 .operations .el-alert { margin-top: 12px; }

@@ -129,7 +129,7 @@
               <span>{{ platformLabel(target.platform) }} · {{ target.alias }}</span><small>{{ states[target.state] }}</small>
             </li>
           </ul>
-          <TaskLog :endpoint="selected?.state === 'running' ? `${api}/jobs/${selected.id}/task-browser` : undefined">
+          <TaskLog :text="detail?.id === selected?.id ? detail?.log : ''" :endpoint="selected?.state === 'running' ? `${api}/jobs/${selected.id}/task-browser` : undefined">
             <pre v-if="detail?.id === selected?.id && detail?.log" class="job-log">{{ detail.log }}</pre>
             <pre v-else-if="selected" class="job-log">正在读取任务日志…</pre>
           </TaskLog>

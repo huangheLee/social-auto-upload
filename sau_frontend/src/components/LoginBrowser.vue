@@ -7,7 +7,7 @@
     <p v-if="endError" role="alert">{{ endError }}</p>
     <div v-if="open">
       <p v-if="!frame" role="status">{{ browserNotice || '正在等待服务器浏览器画面…' }}</p>
-      <img v-if="frame" :src="frame" alt="当前账号登录页面" @click="sendClick">
+      <img v-if="frame" :src="frame" alt="当前账号登录页面" @load="markFrameLoaded" @click="sendClick">
       <div v-if="frame && keyboard" class="login-input">
         <input v-model="text" type="password" autocomplete="off" aria-label="发送到浏览器的文字"
           placeholder="先点击页面输入框，再在这里输入" maxlength="512" @keydown.enter.prevent="sendText" />
@@ -41,6 +41,7 @@ const browserNotice = ref('')
 const ending = ref(false)
 const endError = ref('')
 let route = ''
+let loadedFrame = ''
 let timer
 let generation = 0
 let lastResult
@@ -50,6 +51,7 @@ function clearFrame() {
   if (frame.value) URL.revokeObjectURL(frame.value)
   frame.value = ''
   route = ''
+  loadedFrame = ''
 }
 
 async function poll(version) {
@@ -99,11 +101,16 @@ watch(open, viewing => {
 }, { immediate: true })
 
 function sendClick(event) {
+  if (loadedFrame !== frame.value) return
   const image = event.currentTarget
   const bounds = image.getBoundingClientRect()
   const x = (event.clientX - bounds.left - image.clientLeft) / image.clientWidth
   const y = (event.clientY - bounds.top - image.clientTop) / image.clientHeight
   if (x >= 0 && x <= 1 && y >= 0 && y <= 1) return sendInput({ x, y })
+}
+
+function markFrameLoaded(event) {
+  loadedFrame = event.currentTarget.currentSrc
 }
 
 async function sendText() {

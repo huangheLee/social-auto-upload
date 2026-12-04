@@ -99,34 +99,35 @@ class WebWorkspaceTests(unittest.TestCase):
         with patch.dict(os.environ, {LOGIN_BROWSER_ENV: "/tmp/login", "SAU_WEB_CONTAINER": "1", "DISPLAY": ""}):
             self.assertTrue(web_login_launch_options(use_container_display=True, headless=False)["headless"])
 
-    def test_douyin_login_sends_click_to_matching_x11_window(self):
+    def test_douyin_login_captures_the_full_x11_client_window(self):
+        from utils.login_browser_view import capture_login_window
+
+        process = Mock(returncode=0, communicate=AsyncMock(return_value=(b"jpeg", None)))
+        with patch.dict(os.environ, {"DISPLAY": ":99"}), patch(
+            "utils.login_browser_view.asyncio.create_subprocess_exec", return_value=process,
+        ) as spawn:
+            self.assertEqual(asyncio.run(capture_login_window(("42", 1050, 980))), b"jpeg")
+        args = spawn.await_args.args
+        self.assertEqual(args[args.index("-window_id") + 1], "42")
+        self.assertEqual(args[args.index("-video_size") + 1], "1050x980")
+
+    def test_douyin_login_sends_click_in_full_x11_frame_coordinates(self):
         from utils.login_browser_view import apply_login_input
 
-        page = Mock(viewport_size=None, bring_to_front=AsyncMock(), mouse=Mock(click=AsyncMock()))
-        page.evaluate = AsyncMock(side_effect=[
-            {"width": 1600, "height": 1000},
-            {"width": 1600, "height": 1000, "outerWidth": 1600, "outerHeight": 1000, "scale": 1},
-        ])
-        windows = Mock(returncode=0, communicate=AsyncMock(return_value=(b"41\n42\n", None)))
-        query = Mock(returncode=0, communicate=AsyncMock(return_value=(
-            b"WINDOW=42\nWIDTH=1600\nHEIGHT=1000\n", None,
-        )))
+        window = ("42", 1050, 980)
+        page = Mock(viewport_size={"width": 1042, "height": 889}, bring_to_front=AsyncMock(),
+                    mouse=Mock(click=AsyncMock()))
         mouse = Mock(wait=AsyncMock(return_value=0))
-        with patch("utils.login_browser_view.asyncio.create_subprocess_exec", side_effect=[windows, query, mouse]) as spawn:
-            result = asyncio.run(apply_login_input(page, {"x": 0.25, "y": 0.5}, focus_page=True, native_window=True))
+        with patch("utils.login_browser_view.focused_douyin_window", AsyncMock(return_value=window)), patch(
+            "utils.login_browser_view.asyncio.create_subprocess_exec", return_value=mouse,
+        ) as spawn:
+            result = asyncio.run(apply_login_input(page, {"x": 0.25, "y": 0.5}, focus_page=True, window=window))
+            with self.assertRaisesRegex(RuntimeError, "登录网页"):
+                asyncio.run(apply_login_input(page, {"x": 0.25, "y": 0.01}, focus_page=True, window=window))
         self.assertEqual(result, "x11")
-        self.assertEqual(spawn.await_args.args[:8], ("xdotool", "windowfocus", "42", "mousemove", "--window", "42", "400", "500"))
+        spawn.assert_awaited_once()
+        self.assertEqual(spawn.await_args.args[:6], ("xdotool", "mousemove", "--window", "42", "262", "490"))
         page.mouse.click.assert_not_awaited()
-
-        page.evaluate = AsyncMock(side_effect=[
-            {"width": 1042, "height": 889},
-            {"width": 1042, "height": 889, "outerWidth": 1050, "outerHeight": 980, "scale": 1},
-        ])
-        query.communicate.return_value = (b"WINDOW=42\nWIDTH=1050\nHEIGHT=980\n", None)
-        with patch("utils.login_browser_view.asyncio.create_subprocess_exec", side_effect=[windows, query, mouse]) as spawn:
-            result = asyncio.run(apply_login_input(page, {"x": 0.25, "y": 0.5}, focus_page=True, native_window=True))
-        self.assertEqual(result, "x11")
-        self.assertEqual(spawn.await_args.args[6:8], ("264", "531"))
 
     def test_douyin_click_diagnostics_checks_iframes_without_logging_page_content(self):
         from utils.login_browser_view import report_douyin_click

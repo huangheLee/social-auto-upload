@@ -254,7 +254,7 @@
           </ul>
         </section>
         <section class="video-job-log" aria-label="发布日志">
-          <h3>发布日志</h3>
+          <div class="log-toolbar"><h3>发布日志</h3><CopyLogButton :text="jobDetails[job.id]?.log" /></div>
           <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
         </section>
         <TaskBrowser :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
@@ -265,6 +265,7 @@
 </template>
 
 <script setup>
+import CopyLogButton from '../components/CopyLogButton.vue'
 import TaskBrowser from '../components/TaskBrowser.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
@@ -755,6 +756,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.log-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .video-workspace { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
 .video-workspace { --preview-ratio: 16 / 9; --preview-width: 320px; }
 .portrait-preview { --preview-ratio: 9 / 16; --preview-width: 180px; }

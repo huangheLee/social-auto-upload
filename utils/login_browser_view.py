@@ -73,17 +73,7 @@ def login_route(raw_url, platform):
     return host + path
 
 
-async def native_douyin_click(page, event, viewport):
-    """Map a viewport click into the Chromium client window."""
-    geometry = await page.evaluate("""() => ({
-        width: window.innerWidth, height: window.innerHeight,
-        outerWidth: window.outerWidth, outerHeight: window.outerHeight,
-        scale: window.devicePixelRatio
-    })""")
-    width, height = viewport["width"], viewport["height"]
-    if (geometry["width"], geometry["height"], geometry["scale"]) != (width, height, 1):
-        print("抖音容器鼠标不可用：网页视口尺寸或缩放比例发生变化", flush=True)
-        return False
+async def focused_douyin_window():
     query = await asyncio.create_subprocess_exec(
         "xdotool", "search", "--onlyvisible", "--class", f"^{DOUYIN_WINDOW_CLASS}$",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -91,7 +81,7 @@ async def native_douyin_click(page, event, viewport):
     windows, _ = await query.communicate()
     if query.returncode:
         print("抖音容器鼠标不可用：未找到抖音登录的 X11 窗口", flush=True)
-        return False
+        return None
     focused = await asyncio.create_subprocess_exec(
         "xdotool", "getwindowfocus", "getwindowgeometry", "--shell", "%1",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
@@ -101,34 +91,37 @@ async def native_douyin_click(page, event, viewport):
     window_id = fields.get("WINDOW", "")
     if focused.returncode or window_id.encode() not in windows.split():
         print("抖音容器鼠标不可用：登录窗口未取得桌面焦点", flush=True)
-        return False
+        return None
     window_width, window_height = fields.get("WIDTH", ""), fields.get("HEIGHT", "")
     if not all(value.isdecimal() for value in (window_id, window_width, window_height)):
         print("抖音容器鼠标不可用：未读取到有效的 X11 窗口编号", flush=True)
-        return False
-    # X11 client coordinates exclude window manager decorations. Chromium may
-    # still draw side/bottom borders and put its toolbar above the viewport.
-    extra_width = int(window_width) - width
-    extra_height = int(window_height) - height
-    if not (0 <= extra_width <= 16 and extra_width % 2 == 0
-            and extra_width // 2 <= extra_height <= 200
-            and int(window_width) <= geometry["outerWidth"] and int(window_height) <= geometry["outerHeight"]):
-        print(f"抖音容器鼠标不可用：X11 窗口 {window_width}×{window_height} "
-              f"无法和网页视口 {width}×{height} 对齐", flush=True)
-        return False
-    border = extra_width // 2
-    x = border + min(width - 1, int(event["x"] * width))
-    y = extra_height - border + min(height - 1, int(event["y"] * height))
-    mouse = await asyncio.create_subprocess_exec(
-        "xdotool", "windowfocus", window_id, "mousemove", "--window", window_id, str(x), str(y),
-        "sleep", "0.12", "click", "1", stderr=asyncio.subprocess.DEVNULL,
+        return None
+    width, height = int(window_width), int(window_height)
+    if width < 1 or height < 1:
+        return None
+    return window_id, width, height
+
+
+async def capture_login_window(window):
+    window_id, width, height = window
+    capture = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "error", "-f", "x11grab", "-framerate", "1",
+        "-window_id", window_id, "-video_size", f"{width}x{height}", "-draw_mouse", "0",
+        "-i", os.environ["DISPLAY"], "-frames:v", "1", "-threads", "1",
+        "-vcodec", "mjpeg", "-f", "image2pipe", "pipe:1",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
-    if await mouse.wait() != 0:
-        raise RuntimeError("X11 鼠标输入失败")
-    return True
+    try:
+        image, _ = await asyncio.wait_for(capture.communicate(), timeout=3)
+    except asyncio.TimeoutError:
+        if capture.returncode is None:
+            capture.kill()
+        await capture.wait()
+        return None
+    return image if capture.returncode == 0 and image else None
 
 
-async def apply_login_input(page, event, *, focus_page=False, native_window=False):
+async def apply_login_input(page, event, *, focus_page=False, window=None):
     if focus_page:
         await page.bring_to_front()
     if "text" in event:
@@ -139,12 +132,25 @@ async def apply_login_input(page, event, *, focus_page=False, native_window=Fals
         viewport = page.viewport_size or await page.evaluate(
             "() => ({width: window.innerWidth, height: window.innerHeight})"
         )
-        if native_window:
-            try:
-                if await native_douyin_click(page, event, viewport):
-                    return "x11"
-            except FileNotFoundError:
-                print("抖音容器鼠标不可用：容器未安装 xdotool", flush=True)
+        if window is not None:
+            if await focused_douyin_window() != window:
+                raise RuntimeError("登录窗口已切换")
+            window_id, width, height = window
+            x = min(width - 1, int(event["x"] * width))
+            y = min(height - 1, int(event["y"] * height))
+            # Keep browser chrome outside the interactive region while using
+            # the full X11 image as the coordinate reference.
+            side = max(0, width - viewport["width"])
+            top = max(0, height - viewport["height"])
+            if not (side <= x < width - side and top <= y < height - side):
+                raise RuntimeError("点击位置不在登录网页内")
+            mouse = await asyncio.create_subprocess_exec(
+                "xdotool", "mousemove", "--window", window_id, str(x), str(y),
+                "sleep", "0.12", "click", "1", stderr=asyncio.subprocess.DEVNULL,
+            )
+            if await mouse.wait() != 0:
+                raise RuntimeError("X11 鼠标输入失败")
+            return "x11"
         x = event["x"] * viewport["width"]
         y = event["y"] * viewport["height"]
         if focus_page:
@@ -178,7 +184,7 @@ async def report_douyin_click(page, mode, started, before):
         print(f"抖音验证点击诊断：{paths[mode]}，暂时无法读取页面事件", flush=True)
 
 
-async def process_login_input(page, route, pending, processing, result, *, focus_page=False, native_window=False,
+async def process_login_input(page, route, pending, processing, result, *, focus_page=False, window=None,
                               observe_click=False):
     try:
         pending.replace(processing)
@@ -192,7 +198,7 @@ async def process_login_input(page, route, pending, processing, result, *, focus
             try:
                 started, before = int(time() * 1000), page.url
                 input_mode = await asyncio.wait_for(
-                    apply_login_input(page, event, focus_page=focus_page, native_window=native_window), timeout=4,
+                    apply_login_input(page, event, focus_page=focus_page, window=window), timeout=4,
                 )
                 delivered = True
                 if observe_click and input_mode:
@@ -204,7 +210,7 @@ async def process_login_input(page, route, pending, processing, result, *, focus
                 pass
         temporary = result.with_suffix(".tmp")
         receipt = {"id": event["id"], "delivered": delivered}
-        if native_window and input_mode:
+        if window and input_mode:
             receipt["input_mode"] = input_mode
         temporary.write_text(json.dumps(receipt))
         temporary.replace(result)
@@ -257,14 +263,27 @@ async def serve_login_view(page, directory, platform="tencent"):
                     pending.unlink(missing_ok=True)
                 else:
                     before = target.url
+                    window = image = None
+                    if (platform == "douyin" and os.environ.get("SAU_WEB_CONTAINER") == "1"
+                            and os.environ.get("DISPLAY")):
+                        try:
+                            await asyncio.wait_for(target.bring_to_front(), timeout=2)
+                            window = await asyncio.wait_for(focused_douyin_window(), timeout=2)
+                            if window:
+                                image = await capture_login_window(window)
+                        except (FileNotFoundError, asyncio.TimeoutError):
+                            pass
+                    if image is None:
+                        window = None
+                        image = await asyncio.wait_for(target.screenshot(type="jpeg", quality=85, timeout=2000), timeout=3)
+                    else:
+                        route += "#x11-" + "-".join(map(str, window))
+                    if target.url != before:
+                        continue
                     await process_login_input(
                         target, route, pending, processing, result, focus_page=platform == "douyin",
-                        observe_click=platform == "douyin",
-                        native_window=(target is page and platform == "douyin"
-                                       and os.environ.get("SAU_WEB_CONTAINER") == "1"
-                                       and bool(os.environ.get("DISPLAY"))),
+                        observe_click=platform == "douyin", window=window,
                     )
-                    image = await asyncio.wait_for(target.screenshot(type="jpeg", quality=85, timeout=2000), timeout=3)
                     if target.url == before:
                         temporary.write_bytes(image)
                         (directory / "browser-route").write_text(route)
