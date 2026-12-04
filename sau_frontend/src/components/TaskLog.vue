@@ -1,6 +1,6 @@
 <template>
   <div class="task-log">
-    <div class="log-toolbar"><CopyLogButton :text="text" /></div>
+    <div v-if="!hideCopy" class="log-toolbar"><CopyLogButton :text="text" /></div>
     <div class="task-log-content" :class="{ 'with-preview': endpoint }">
       <slot />
       <TaskBrowser v-if="endpoint" :endpoint="endpoint" />
@@ -12,7 +12,7 @@
 import TaskBrowser from './TaskBrowser.vue'
 import CopyLogButton from './CopyLogButton.vue'
 
-defineProps({ endpoint: String, text: String })
+defineProps({ endpoint: String, text: String, hideCopy: Boolean })
 </script>
 
 <style scoped>

@@ -254,12 +254,14 @@
       <section class="panel history" aria-labelledby="history-heading">
         <div class="section-heading">
           <h2 id="history-heading">任务记录</h2>
-          <div>
+          <div class="history-actions">
+            <CopyLogButton v-if="mode === 'accounts'" :text="selected ? cleanLog(currentLog) : ''" />
             <el-button v-if="mode === 'accounts'" text type="danger" :loading="clearingHistory"
               :disabled="!visibleJobs.some(job => !['running', 'queued'].includes(job.state))" @click="clearHistory">清空记录</el-button>
             <el-button text @click="refresh">刷新</el-button>
           </div>
         </div>
+        <p v-if="mode === 'accounts'" class="hint">遇到安全验证时，请选择密码登录，避免使用短信验证或人脸识别。</p>
         <p v-if="historyError" class="hint">{{ historyError }}</p>
         <p v-if="!visibleJobs.length" class="hint">执行任务后，结果会显示在这里。</p>
         <div v-for="job in visibleJobs" :key="job.id" class="job-row" :class="{ 'selected-job': selected?.id === job.id }">
@@ -281,7 +283,8 @@
             <img :src="`${api}/jobs/${selected.id}/login-qrcode?v=${qrVersion}`" :alt="`${platformLabel(selected.platform)}登录二维码`" />
             <p>请使用{{ qrScanner(selected.platform) }}扫码。部分平台会自动刷新二维码；若二维码过期后没有更新，请重新发起登录。</p>
           </div>
-          <TaskLog :text="cleanLog(currentLog)" :endpoint="selected.state === 'running' && selected.action.startsWith('upload-') ? `${api}/jobs/${selected.id}/task-browser` : undefined">
+          <TaskLog :text="cleanLog(currentLog)" :hide-copy="mode === 'accounts'"
+            :endpoint="selected.state === 'running' && selected.action.startsWith('upload-') ? `${api}/jobs/${selected.id}/task-browser` : undefined">
             <pre class="log" aria-label="任务日志">{{ cleanLog(currentLog) || '正在读取任务日志…' }}</pre>
           </TaskLog>
           <a v-for="name in selected.artifacts" :key="name" class="artifact"
@@ -296,6 +299,7 @@
 
 <script setup>
 import TaskLog from '../components/TaskLog.vue'
+import CopyLogButton from '../components/CopyLogButton.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
@@ -1099,6 +1103,8 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .busy { display: inline-block; margin-left: 10px; }
 input[type='file'], input[type='datetime-local'] { max-width: 100%; font: inherit; }
 .section-heading { display: flex; justify-content: space-between; align-items: baseline; }
+.history-actions { display: flex; align-items: center; gap: 4px; }
+.history-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .job-row { display: flex; flex-wrap: wrap; align-items: center; margin-bottom: 6px; border: 1px solid #e3e8ef; border-radius: 6px; background: white; }
 .selected-job { border-color: #409eff; background: #f2f8ff; }
 .job { display: flex; flex: 1 1 160px; justify-content: space-between; gap: 8px; align-items: center; text-align: left; padding: 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
