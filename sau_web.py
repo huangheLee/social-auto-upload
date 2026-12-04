@@ -81,6 +81,7 @@ account_check_lock = Lock()
 
 ACCOUNT_ACTION_MENUS = {"login": "/accounts", "check": "/accounts", "upload-video": "/publish-video",
                         "upload-note": "/publish-note", "upload-article": "/publish-note", "publish-note": "/publish-note"}
+PUBLISH_ACTIONS = {"upload-video", "upload-note", "upload-article", "publish-note"}
 
 
 def workspace_member():
@@ -143,7 +144,7 @@ def enforce_member_endpoints():
     if endpoint in permissions:
         require_menu(*permissions[endpoint])
     elif endpoint not in {
-        "catalog", "account_maintenance", "job_collection", "job_details", "cancel_publish_batch",
+        "catalog", "account_maintenance", "job_collection", "job_details", "cancel_publish_batch", "retry_publish_job",
         "login_qrcode", "task_browser", "login_browser", "download",
     }:
         abort(403, description="此功能需要管理员权限")
@@ -1215,8 +1216,10 @@ def run_job(job, argv):
                     break
                 except (ValueError, OSError):
                     continue
+    retryable = code != 0 and job["action"] in PUBLISH_ACTIONS and not job.get("cancel_requested")
     try:
-        retain_artifacts(job, code)
+        if not retryable:
+            retain_artifacts(job, code)
     except OSError as exc:
         with jobs_lock:
             job["log"].append(f"保存任务文件失败：{exc}")
@@ -1241,6 +1244,15 @@ def run_job(job, argv):
                 job["log"].append("会话操作已结束，保存账号维护记录失败。\n")
             if job["action"] == "login":
                 code = 1
+    try:
+        qr_path.unlink(missing_ok=True)
+        for name in ("browser.jpg", "browser-next.jpg", "browser-click.json", "browser-click-processing.json",
+                     "browser-route", "browser-viewing", "browser-click.tmp", "browser-input-result.json",
+                     "browser-input-result.tmp", "browser-unavailable"):
+            qr_path.with_name(name).unlink(missing_ok=True)
+    except OSError as exc:
+        with jobs_lock:
+            job["log"].append(f"清理浏览器文件失败：{exc}\n")
     with jobs_lock:
         cancelled = job.get("cancel_requested") and code != 0
         job.pop("cli_process", None)
@@ -1250,12 +1262,9 @@ def run_job(job, argv):
             job["log"].append("认证已结束。\n" if job["action"] == "login" else "图文任务已停止。\n")
         elif code != 0:
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
+            if retryable:
+                job["retry_argv"] = argv
         start_next_publish_batch()
-    qr_path.unlink(missing_ok=True)
-    for name in ("browser.jpg", "browser-next.jpg", "browser-click.json", "browser-click-processing.json",
-                 "browser-route", "browser-viewing", "browser-click.tmp", "browser-input-result.json",
-                 "browser-input-result.tmp", "browser-unavailable"):
-        qr_path.with_name(name).unlink(missing_ok=True)
 
 
 def start_next_publish_batch():
@@ -1264,8 +1273,10 @@ def start_next_publish_batch():
     for job in jobs.values():
         if job["state"] == "queued":
             job["state"] = "running"
-            commands = job.pop("commands")
-            Thread(target=run_publish_batch, args=(job, commands), daemon=True).start()
+            if "commands" in job:
+                Thread(target=run_publish_batch, args=(job, job.pop("commands")), daemon=True).start()
+            else:
+                Thread(target=run_job, args=(job, job.pop("argv")), daemon=True).start()
             return
 
 
@@ -1293,6 +1304,8 @@ def snapshot(job_id, job, include_log=True):
     }
     if job.get("cancel_requested") and job["state"] == "running":
         response["stopping"] = True
+    if job["state"] == "failed" and (job.get("retry_commands") or job.get("retry_argv")):
+        response["can_retry"] = True
     if job.get("account"):
         response["account"] = job["account"]
         if job["action"] == "login":
@@ -1647,7 +1660,10 @@ def prepare_publish_jobs(job, commands, directories, group_ids):
 def run_publish_batch(job, commands):
     failures = 0
     executed = 0
-    for target, (platform, alias, argv) in zip(job["targets"], commands):
+    retry_commands = []
+    targets = {(target["platform"], target["alias"]): target for target in job["targets"]}
+    for platform, alias, argv in commands:
+        target = targets[platform, alias]
         with jobs_lock:
             if target["state"] == "cancelled" or job.get("cancel_requested"):
                 target["state"] = "cancelled"
@@ -1669,6 +1685,8 @@ def run_publish_batch(job, commands):
                 continue
             target["state"] = "failed" if code else "finished"
             failures += code != 0
+            if code and argv is not None:
+                retry_commands.append((platform, alias, argv))
             job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
                               f"{'命令完成' if code == 0 else f'失败（退出码 {code}）'}\n")
     try:
@@ -1681,13 +1699,21 @@ def run_publish_batch(job, commands):
                         archive.write(result, result.relative_to(directory / "results"))
         if isinstance(job["temp"], GroupedUploadDirectory):
             job["temp"].cleanup_mirrors()
-        retain_artifacts(job, int(bool(failures)))
+        if not retry_commands or job.get("cancel_requested"):
+            retain_artifacts(job, int(bool(failures)))
     except OSError as exc:
         with jobs_lock:
             job["log"].append(f"清理批量任务素材失败：{exc}\n")
     with jobs_lock:
         job["code"] = int(bool(failures)) if executed else None
-        job["state"] = "cancelled" if job.get("cancel_requested") or not executed else ("failed" if failures else "finished")
+        if job.get("cancel_requested") or not executed:
+            job["state"] = "cancelled"
+        else:
+            job["state"] = "failed" if any(target["state"] == "failed" for target in job["targets"]) else "finished"
+            if retry_commands:
+                job["retry_commands"] = retry_commands
+        if job["state"] == "failed":
+            job["code"] = 1
         start_next_publish_batch()
 
 
@@ -1951,14 +1977,66 @@ def submit_video_batch():
 def cancel_queued_batch(job):
     job["state"] = "cancelled"
     job.pop("commands", None)
-    for target in job["targets"]:
-        target["state"] = "cancelled"
+    job.pop("argv", None)
+    for target in job.get("targets", []):
+        if target["state"] == "queued":
+            target["state"] = "cancelled"
     job["log"].append("已取消排队任务。\n")
     try:
         job["temp"].cleanup()
     except OSError:
         job["log"].append("清理取消任务的临时素材失败。\n")
     start_next_publish_batch()
+
+
+@web.post("/jobs/<job_id>/retry")
+def retry_publish_job(job_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None or job["action"] not in PUBLISH_ACTIONS or not job_visibility(job):
+            abort(404)
+        if job["state"] != "failed":
+            return jsonify(error="只有失败的发布任务可以重试"), 409
+        commands = job.get("retry_commands")
+        argv = job.get("retry_argv")
+        if not commands and not argv:
+            return jsonify(error="此任务未保留可重试的发布参数，请重新提交"), 409
+        if commands:
+            for platform, alias, _ in commands:
+                require_account(platform, alias)
+        else:
+            alias = next((part.partition("=")[2] for part in argv if part.startswith("--account=")), job.get("account"))
+            require_account(job["platform"], alias)
+        directory = Path(job["temp"].name)
+        if not directory.is_dir():
+            return jsonify(error="原任务素材已清理，请重新提交"), 409
+        try:
+            for args in ([command[2] for command in commands] if commands else [argv]):
+                for arg in args:
+                    flag, _, value = arg.partition("=")
+                    if flag in {"--result", "--output"} and value:
+                        path = Path(value)
+                        if path.is_relative_to(directory):
+                            path.unlink(missing_ok=True)
+            for artifact in ("result.json", "note-results.zip"):
+                (directory / artifact).unlink(missing_ok=True)
+        except OSError:
+            return jsonify(error="无法清理上次发布的结果文件，请稍后重试"), 409
+        if commands:
+            job["commands"] = job.pop("retry_commands")
+            retry_targets = {(platform, alias) for platform, alias, _ in commands}
+            for target in job["targets"]:
+                if (target["platform"], target["alias"]) in retry_targets:
+                    target["state"] = "queued"
+        else:
+            job["argv"] = job.pop("retry_argv")
+        job.update(state="queued", code=None)
+        job["log"].append("已将失败的发布重新加入队列。\n")
+        jobs[job_id] = jobs.pop(job_id)
+        start_next_publish_batch()
+        return jsonify(snapshot(job_id, job)), 202
 
 
 @web.post("/video-batches/<job_id>/cancel-target")

@@ -44,9 +44,15 @@
             :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
           <CopyLogButton :text="jobDetails[job.id]?.log" />
         </div>
-        <el-tag class="queue-card-status" :type="stateColors[job.state] || 'info'" size="small" effect="light">
-          {{ job.stopping ? '正在停止' : states[job.state] }}
-        </el-tag>
+        <div class="queue-card-status">
+          <el-button v-if="job.state === 'failed'" type="primary" size="small" text
+            :loading="retrying.has(job.id)" :disabled="!job.can_retry"
+            :title="job.can_retry ? '重新加入发布队列' : '此任务没有可重试的发布参数'"
+            @click="retryJob(job)">重试</el-button>
+          <el-tag :type="stateColors[job.state] || 'info'" size="small" effect="light">
+            {{ job.stopping ? '正在停止' : states[job.state] }}
+          </el-tag>
+        </div>
       </header>
       <div class="queue-card-content" :class="{ 'with-browser': ['queued', 'running'].includes(job.state) }">
         <section class="video-job-log" aria-label="发布日志">
@@ -90,6 +96,7 @@ const loadError = ref('')
 const queueError = ref('')
 const cancelling = ref('')
 const stopping = ref('')
+const retrying = reactive(new Set())
 const route = useRoute()
 const router = useRouter()
 const menuKind = ref('video')
@@ -244,6 +251,24 @@ async function stopNote(job) {
   }
 }
 
+async function retryJob(job) {
+  if (!job.can_retry || retrying.has(job.id)) return
+  retrying.add(job.id)
+  queueError.value = ''
+  try {
+    const { data } = await axios.post(`${api}/jobs/${job.id}/retry`, null, {
+      headers: { 'X-SAU-Web': '1' },
+    })
+    revision++
+    jobs.value = [data, ...jobs.value.filter(item => item.id !== job.id)]
+    jobDetails[job.id] = data
+  } catch (cause) {
+    queueError.value = cause.response?.data?.error || '重新加入发布队列失败'
+  } finally {
+    retrying.delete(job.id)
+  }
+}
+
 onActivated(() => {
   active = true
   chooseMenuKind = !explicitKind()
@@ -287,8 +312,8 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; overflow: hidden; }
 .queue-card-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(max-content, 0.8fr) fit-content(28%) 76px;
-  column-gap: clamp(12px, 2.5cqw, 32px);
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(max-content, 0.65fr) minmax(0, 1fr) 120px;
+  column-gap: clamp(10px, 1.8cqw, 24px);
   align-items: center;
   padding: 14px 16px;
   background: #f7f9fc;
@@ -302,7 +327,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card-accounts small { color: var(--muted); }
 .queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .queue-card-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.queue-card-status { justify-self: end; }
+.queue-card-status { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .queue-card-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
 .queue-card-content.with-browser { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .job-materials { margin-top: 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }

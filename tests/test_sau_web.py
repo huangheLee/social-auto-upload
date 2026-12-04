@@ -684,7 +684,7 @@ class WebWorkspaceTests(unittest.TestCase):
                             "video": (io.BytesIO(b"video"), "video.mp4"),
                             "cover": (io.BytesIO(cover.tobytes()), "cover.png")}
 
-                with patch("sau_web.execute_cli", side_effect=[0, 1]) as execute:
+                with patch("sau_web.execute_cli", side_effect=[0, 1, 0]) as execute:
                     invalid = data()
                     invalid["config"] = json.dumps({**config, "shared": {"title": "短"}})
                     rejected = self.client.post("/web/video-batches", data=invalid, headers=self.headers)
@@ -728,6 +728,23 @@ class WebWorkspaceTests(unittest.TestCase):
                     self.assertIn("--author-declaration=内容为AI生成", argv[1])
                     self.assertFalse(any(arg.startswith("--allow-download") for arg in argv[1]))
                     self.assertFalse(any("originality" in arg for args in argv for arg in args))
+                    self.assertTrue(job["can_retry"])
+                    cover_file = Path(argv[1][argv[1].index("--thumbnail") + 1])
+                    self.assertTrue(cover_file.is_file())
+                    retried = self.client.post(f"{url}/retry", headers=self.headers)
+                    self.assertEqual(retried.status_code, 202, retried.get_json())
+                    self.assertEqual(retried.get_json()["id"], second["id"])
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        job = self.client.get(url).get_json()
+                        if job["state"] == "finished":
+                            break
+                        time.sleep(0.01)
+                    self.assertEqual(job["state"], "finished")
+                    self.assertEqual(execute.call_count, 3)
+                    self.assertEqual(execute.call_args.args[1], argv[1])
+                    self.assertFalse(cover_file.exists())
+                    self.assertEqual(self.client.post(f"{url}/retry", headers=self.headers).status_code, 409)
                 config["targets"] = [["douyin", "other"], ["kuaishou", "beta"]]
                 response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                 self.assertEqual(response.status_code, 400)
