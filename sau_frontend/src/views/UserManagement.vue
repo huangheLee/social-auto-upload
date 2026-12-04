@@ -88,11 +88,11 @@ const menuTree = computed(() => {
   function branch(key, label, paths) {
     return { key, label, children: paths.map(path => available.get(path)).filter(Boolean) }
   }
-  const content = branch('content', '内容', ['/publish-video', '/publish-note', '/api-sync'])
+  const content = branch('content', '内容', ['/publish-video', '/publish-note', '/api-sync', '/publish-rules'])
   const accounts = branch('accounts', '账号', ['/accounts', '/collections'])
   const users = branch('users', '用户', ['/groups'])
   users.children.unshift({ key: '/users', label: '用户管理（仅管理员）', disabled: true })
-  return [content, accounts, users, available.get('/publish-rules')].filter(Boolean)
+  return [content, accounts, users]
 })
 
 function updateMenuSelection(_node, { checkedKeys }) {
