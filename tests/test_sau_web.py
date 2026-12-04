@@ -66,6 +66,15 @@ class WebWorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "标题需满足"):
                 validate_publish_fields(platform, action, {"title": value})
 
+    def test_douyin_web_login_can_use_the_container_display(self):
+        from utils.login_browser_view import LOGIN_BROWSER_ENV, web_login_launch_options
+
+        with patch.dict(os.environ, {LOGIN_BROWSER_ENV: "/tmp/login", "SAU_WEB_CONTAINER": "1", "DISPLAY": ":99"}):
+            self.assertFalse(web_login_launch_options(use_container_display=True, headless=True)["headless"])
+            self.assertTrue(web_login_launch_options(headless=False)["headless"])
+        with patch.dict(os.environ, {LOGIN_BROWSER_ENV: "/tmp/login", "SAU_WEB_CONTAINER": "1", "DISPLAY": ""}):
+            self.assertTrue(web_login_launch_options(use_container_display=True, headless=False)["headless"])
+
     def test_login_browser_reports_click_delivery(self):
         from utils.login_browser_view import process_login_input
 

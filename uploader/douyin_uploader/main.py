@@ -417,7 +417,13 @@ async def douyin_cookie_gen(
             context = browser.contexts[0] if browser.contexts else await browser.new_context()
             should_close_context = False
         else:
-            browser = await playwright.chromium.launch(**web_login_launch_options(headless=headless, channel="chromium"))
+            options = web_login_launch_options(
+                use_container_display=True, headless=headless, channel="chromium",
+            )
+            if os.environ.get(LOGIN_BROWSER_ENV):
+                mode = "无头" if options["headless"] else "有头"
+                douyin_logger.info(_msg("🌐", f"抖音登录正在使用{mode} Chromium"))
+            browser = await playwright.chromium.launch(**options)
             context = await browser.new_context()
             should_close_context = True
         context = await set_init_script(context)

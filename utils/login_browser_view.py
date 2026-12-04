@@ -29,9 +29,11 @@ LOGIN_DOMAINS = {
 LOGIN_KEYS = {"Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"}
 
 
-def web_login_launch_options(**options):
+def web_login_launch_options(*, use_container_display=False, **options):
     if os.environ.get(LOGIN_BROWSER_ENV):
-        options["headless"] = True
+        options["headless"] = not (
+            use_container_display and os.environ.get("SAU_WEB_CONTAINER") == "1" and os.environ.get("DISPLAY")
+        )
     if os.environ.get("SAU_WEB_CONTAINER") == "1" and options.get("channel") == "chrome":
         options["channel"] = "chromium"
     return options

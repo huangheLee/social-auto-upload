@@ -12,6 +12,7 @@ WORKDIR /app
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     SAU_WEB_CONTAINER=1 \
+    TINI_KILL_PROCESS_GROUP=1 \
     PYTHONUNBUFFERED=1
 
 ARG PIP_INDEX_URL
@@ -19,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip install 'setuptools==80.9.0' 'wheel==0.45.1'
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg xvfb xauth \
     && rm -rf /var/lib/apt/lists/*
 
 # Install runtime dependencies from project metadata before copying app code.
@@ -44,4 +45,4 @@ RUN python sau_cli.py article setup
 
 EXPOSE 5409
 
-CMD ["gunicorn", "--bind", "0.0.0.0:5409", "--workers", "1", "--threads", "8", "--graceful-timeout", "30", "sau_backend:create_web_service()"]
+CMD ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24 -nolisten tcp", "gunicorn", "--bind", "0.0.0.0:5409", "--workers", "1", "--threads", "8", "--graceful-timeout", "30", "sau_backend:create_web_service()"]
