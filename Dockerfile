@@ -30,6 +30,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && python -m pip uninstall -y social-auto-upload
 
 RUN patchright install --with-deps chromium
+COPY deploy/chromium-external-protocols.json /etc/chromium/policies/managed/sau-external-protocols.json
 
 COPY --from=builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=builder /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm

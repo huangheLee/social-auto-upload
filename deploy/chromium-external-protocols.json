@@ -1,0 +1,9 @@
+{
+  "URLBlocklist": [
+    "snssdk1128:*",
+    "douyin:*",
+    "aweme:*",
+    "sslocal:*",
+    "intent:*"
+  ]
+}
