@@ -161,15 +161,22 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         page = Mock()
         dialogs = page.locator.return_value
         crop = dialogs.filter.return_value.or_.return_value
-        crop.count = AsyncMock(side_effect=[1, 0])
-        buttons = crop.locator.return_value.filter.return_value
-        next_step = Mock(count=AsyncMock(return_value=0))
-        confirm = Mock(count=AsyncMock(return_value=1), is_enabled=AsyncMock(return_value=True), click=AsyncMock())
-        buttons.filter.side_effect = [next_step, confirm]
-        preview = Mock(evaluate_all=AsyncMock(return_value=["https://example.com/cover.jpg"]))
-        await confirm_wechat_cover_preview(page, preview, {"placeholder.svg"})
+        crop.count = AsyncMock(side_effect=[0, 1, 0])
+        footer = crop.locator.return_value
+        confirm = footer.get_by_role.return_value.filter.return_value
+        confirm.count = AsyncMock(return_value=1)
+        confirm.is_enabled = AsyncMock(return_value=True)
+        confirm.inner_text = AsyncMock(return_value="确认")
+        confirm.click = AsyncMock()
+        preview = Mock(evaluate_all=AsyncMock(side_effect=[["placeholder.svg"], ["https://example.com/cover.jpg"]]))
+        with patch("uploader.wechat_uploader.article.asyncio.sleep", new_callable=AsyncMock):
+            await confirm_wechat_cover_preview(page, preview, {"placeholder.svg"})
+        crop.locator.assert_called_once_with(".weui-desktop-dialog__ft")
+        self.assertIsNotNone(footer.get_by_role.call_args.kwargs["name"].fullmatch("确认"))
+        self.assertIsNone(footer.get_by_role.call_args.kwargs["name"].fullmatch("下一步"))
         confirm.click.assert_awaited_once()
-        preview.evaluate_all.assert_awaited_once_with(COVER_PREVIEW)
+        self.assertEqual(preview.evaluate_all.await_count, 2)
+        preview.evaluate_all.assert_awaited_with(COVER_PREVIEW)
 
     async def test_cover_library_selects_existing_file_by_name(self):
         page = Mock()

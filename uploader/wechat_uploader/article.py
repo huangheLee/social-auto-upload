@@ -125,31 +125,41 @@ async def open_wechat_cover_library(page: Page, cover_box) -> None:
     await entry.click(timeout=5000)
 
 
-async def confirm_wechat_cover_preview(page: Page, cover_box, previous) -> None:
-    dialogs = page.locator(COVER_DIALOG)
-    crop_dialog = dialogs.filter(has_text=re.compile(
-        r"裁剪|裁切|选择封面尺寸|编辑封面|选择封面比例|封面比例"
-    )).or_(dialogs.filter(has=page.locator(".cropper-container:visible, .jcrop-holder:visible")))
-    buttons = crop_dialog.locator("button, a, [role='button']").filter(visible=True)
-    deadline = monotonic() + 20
-    clicked = set()
+async def confirm_wechat_cover_preview(page: Page, cover_box, previous, timeout: int = 60) -> None:
+    dialogs = page.locator(".weui-desktop-dialog:visible")
+    crop_dialog = dialogs.filter(has=page.locator(".cover-edit-new, .jcrop-holder")).or_(
+        dialogs.filter(has=page.locator(".weui-desktop-dialog__title").filter(
+            has_text=re.compile(r"^(?:编辑封面|裁剪封面|选择封面尺寸)$"),
+        ))
+    )
+    confirm = crop_dialog.locator(".weui-desktop-dialog__ft").get_by_role(
+        "button", name=re.compile(r"^(?:确认|确定|完成)$")
+    ).filter(visible=True)
+    deadline = monotonic() + timeout
+    confirmed = False
+    crop_seen = False
     while monotonic() < deadline:
-        if await crop_dialog.count():
-            for label in ("下一步", "确定", "确认", "完成"):
-                action = buttons.filter(has_text=re.compile(rf"^{label}$"))
-                if label not in clicked and await action.count() == 1 and await action.is_enabled():
-                    await action.click(timeout=5000)
-                    clicked.add(label)
-                    print(f"微信公众号封面裁剪：已点击「{label}」。", flush=True)
-                    break
-        elif set(await cover_box.evaluate_all(COVER_PREVIEW)) - previous:
+        crop_count = await crop_dialog.count()
+        if crop_count == 1:
+            if not crop_seen:
+                print("已打开微信公众号「编辑封面」，正在等待底部的确认按钮。", flush=True)
+                crop_seen = True
+            if not confirmed and await confirm.count() == 1 and await confirm.is_enabled():
+                label = (await confirm.inner_text(timeout=3000)).strip()
+                await confirm.click(timeout=5000)
+                confirmed = True
+                print(f"微信公众号封面裁剪：已点击「{label}」。", flush=True)
+        elif crop_count == 0 and set(await cover_box.evaluate_all(COVER_PREVIEW)) - previous:
             return
         await asyncio.sleep(0.25)
 
-    labels = await dialogs.locator("button:visible, [role='button']:visible").all_text_contents()
-    actions = "、".join(dict.fromkeys(label.strip() for label in labels if label.strip()))[:120]
-    detail = f"。当前弹窗按钮：{actions}" if actions else ""
-    raise RuntimeError(f"微信公众号已确认图片库选图，但编辑器未显示可识别的封面预览{detail}")
+    titles = await dialogs.locator(".weui-desktop-dialog__title:visible").all_text_contents()
+    labels = await dialogs.locator(".weui-desktop-dialog__ft button:visible").all_text_contents()
+    details = [f"当前弹窗：{'、'.join(titles)[:120]}" if titles else "",
+               f"底部按钮：{'、'.join(labels)[:120]}" if labels else ""]
+    reason = ("封面裁剪已确认，但编辑器未显示封面预览" if confirmed else
+              "编辑封面弹窗的确认按钮未就绪" if crop_seen else "图片库选图后未进入编辑封面步骤")
+    raise RuntimeError(f"微信公众号{reason}（等待 {timeout} 秒）" + "".join(f"。{detail}" for detail in details if detail))
 
 
 async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
