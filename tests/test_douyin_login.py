@@ -40,7 +40,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         page.context.new_page = AsyncMock()
         challenge = Mock(first=Mock(is_visible=AsyncMock(return_value=heading_visible)))
         no_scan = Mock(first=Mock(is_visible=AsyncMock(return_value=False)))
-        unexpired = Mock(locator=Mock(return_value=Mock(first=Mock(is_visible=AsyncMock(return_value=False)))))
+        unexpired = Mock(first=Mock(is_visible=AsyncMock(return_value=False)))
         page.get_by_text.side_effect = [challenge, no_scan, unexpired]
         page.locator.return_value.count = AsyncMock(return_value=1)
 
@@ -87,7 +87,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         page.locator.return_value.count = AsyncMock(return_value=1)
         visible = Mock(first=Mock(is_visible=AsyncMock(return_value=True)))
         hidden = Mock(first=Mock(is_visible=AsyncMock(return_value=False)))
-        unexpired = Mock(locator=Mock(return_value=hidden))
+        unexpired = hidden
         page.get_by_text.side_effect = [visible, hidden, unexpired, visible]
 
         result = await douyin._wait_for_douyin_login(
@@ -98,6 +98,19 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "manual_verification_required")
         self.assertIn("--headed", result["message"])
         page.context.new_page.assert_not_awaited()
+
+    async def test_expired_qrcode_is_refreshed_once_while_expiry_message_remains(self):
+        page = Mock(url="https://creator.douyin.com/")
+        page.context.cookies = AsyncMock(return_value=[])
+        ordinary = Mock(first=Mock(is_visible=AsyncMock(return_value=False)))
+        expiry = Mock(first=Mock(is_visible=AsyncMock(return_value=True)))
+        page.get_by_text.side_effect = lambda text, **_: expiry if text == "二维码失效" else ordinary
+        with patch.object(douyin, "_refresh_expired_douyin_qrcode", AsyncMock(return_value=None)) as refresh:
+            result = await douyin._wait_for_douyin_login(
+                page, "account.json", {"image_data_url": "old"}, poll_interval=0, max_checks=4,
+            )
+        self.assertFalse(result["success"])
+        refresh.assert_awaited_once_with(page, expiry.first, "old")
 
     async def test_web_login_waits_for_manual_verification_and_then_checks_session(self):
         page = Mock(url="https://creator.douyin.com/")

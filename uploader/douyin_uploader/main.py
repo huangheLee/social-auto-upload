@@ -242,9 +242,9 @@ async def _extract_douyin_qrcode_src(page: Page) -> str:
     ]
     last_err: Exception | None = None
     for sel in qrcode_selectors:
-        qrcode_img = page.locator(sel).first
+        qrcode_img = page.locator(sel).filter(visible=True).first
         try:
-            await qrcode_img.wait_for(state="attached", timeout=10000)
+            await qrcode_img.wait_for(state="visible", timeout=10000)
         except Exception as e:
             last_err = e
             continue
@@ -256,10 +256,11 @@ async def _extract_douyin_qrcode_src(page: Page) -> str:
     raise RuntimeError(f"未获取到抖音登录二维码地址 (last_err={last_err})")
 
 
-async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_path: Path | None = None, qrcode_callback=None) -> dict:
+async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_path: Path | None = None,
+                             qrcode_callback=None, *, qrcode_src=None) -> dict:
     # 提取二维码 src 仅为了保存/终端显示；定位不到时不致命——有头浏览器里二维码可见，直接扫码即可
     try:
-        qrcode_src = await _extract_douyin_qrcode_src(page)
+        qrcode_src = qrcode_src or await _extract_douyin_qrcode_src(page)
     except Exception as exc:
         douyin_logger.warning(_msg("😵", f"没定位到二维码元素（{str(exc)[:50]}）——请直接在弹出的浏览器里扫码，继续等登录跳转"))
         return {"image_path": "", "image_data_url": ""}
@@ -283,6 +284,13 @@ async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_pat
     else:
         douyin_logger.warning(_msg("😵", f"终端没法完整显示二维码，请打开 {qrcode_path} 扫码"))
     return qrcode_info
+
+
+async def _refresh_expired_douyin_qrcode(page, expired, previous_src):
+    await expired.locator("..").click(timeout=3000)
+    await expired.wait_for(state="hidden", timeout=8000)
+    src = await asyncio.wait_for(_extract_douyin_qrcode_src(page), timeout=5)
+    return src if src != previous_src else None
 
 
 async def _verify_douyin_login_in_context(page: Page) -> bool:
@@ -335,6 +343,9 @@ async def _wait_for_douyin_login(
     started_at = asyncio.get_running_loop().time()
     deadline = started_at + poll_interval * max_checks
     verification_deadline = None
+    refresh_attempted = False
+    expired_qrcode_src = None
+    next_auto_refresh_at = 0
     for attempt in count():
         now = asyncio.get_running_loop().time()
         if verification_deadline is not None:
@@ -385,15 +396,38 @@ async def _wait_for_douyin_login(
                     return _build_login_result(True, "success", "抖音扫码登录成功", account_file, qrcode_info, page.url)
                 douyin_logger.info(_msg("⏳", "创作者中心尚未验证通过，继续等待登录"))
 
-        expired_box = page.get_by_text("二维码失效", exact=True).locator("..").first
-        if await expired_box.is_visible():
-            douyin_logger.warning(_msg("😵", "二维码失效了，马上去刷新"))
-            await expired_box.click()
-            await asyncio.sleep(1)
-            qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_path, qrcode_callback=qrcode_callback)
+        expired = page.get_by_text("二维码失效", exact=True).first
+        new_src = None
+        if await expired.is_visible():
+            if not refresh_attempted:
+                refresh_attempted = True
+                expired_qrcode_src = qrcode_info.get("image_data_url", "")
+                mirror = os.getenv(WEB_LOGIN_QR_ENV)
+                if mirror:
+                    Path(mirror).unlink(missing_ok=True)
+                if now >= next_auto_refresh_at:
+                    next_auto_refresh_at = now + 30
+                    douyin_logger.warning(_msg("⚠️", "抖音提示二维码失效，正在等待新二维码"))
+                    try:
+                        new_src = await _refresh_expired_douyin_qrcode(page, expired, expired_qrcode_src)
+                    except (TimeoutError, PlaywrightTimeoutError, RuntimeError):
+                        pass
+                if not new_src:
+                    douyin_logger.warning(_msg("⚠️", "未取得新二维码，请在登录窗口手动刷新"))
+        elif refresh_attempted:
+            try:
+                candidate = await asyncio.wait_for(_extract_douyin_qrcode_src(page), timeout=3)
+                if candidate != expired_qrcode_src:
+                    new_src = candidate
+            except (TimeoutError, PlaywrightTimeoutError, RuntimeError):
+                pass
+        if new_src:
+            qrcode_info = await _save_douyin_qrcode(
+                page, account_file, qrcode_path, qrcode_callback=qrcode_callback, qrcode_src=new_src,
+            )
             qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
+            refresh_attempted = False
             saw_scan = False
-            next_probe = attempt + 7
 
         await asyncio.sleep(poll_interval)
 
