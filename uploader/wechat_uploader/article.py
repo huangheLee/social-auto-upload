@@ -32,6 +32,14 @@ TITLE_EDITOR = (
 EDUCATION_DIALOG = ".weui-desktop-dialog__wrp.education-dialog"
 COVER_BOX = '.appmsg_cover, .cover, [class*="cover_area"]'
 COVER_LIBRARY_LABEL = "从图片库选择"
+COVER_NOTICE = re.compile(
+    r"公共(?:图片库|图库|图片).{0,45}(?:下线|关闭|停用)|(?:下线|停用).{0,30}公共(?:图片库|图库|图片)",
+    re.S,
+)
+COVER_DIALOG_ANCESTOR = (
+    "xpath=ancestor::*[@role='dialog' or contains(concat(' ', normalize-space(@class), ' '), "
+    "' weui-desktop-dialog__wrp ') or contains(concat(' ', normalize-space(@class), ' '), ' dialog ')][1]"
+)
 BODY_EDITOR = (
     '#ueditor_0 .ProseMirror[contenteditable="true"], '
     '.ProseMirror[contenteditable="true"]:not(.title-editor__input, .title-editor__input *, #title-editor *)'
@@ -71,6 +79,30 @@ async def open_wechat_cover_library(page: Page) -> None:
     except AssertionError as exc:
         raise RuntimeError("微信公众号封面弹层没有唯一可见的「从图片库选择」入口，已停止提交") from exc
     await entry.click(timeout=5000)
+
+
+async def dismiss_wechat_cover_notice(page: Page) -> bool:
+    notice = page.get_by_text(COVER_NOTICE).filter(visible=True)
+    if not await notice.count():
+        return False
+    dialog = notice.locator(COVER_DIALOG_ANCESTOR).filter(visible=True)
+    if await dialog.count() != 1:
+        raise RuntimeError("微信公众号提示公共图片库已下线，但无法定位提示弹窗")
+    dismiss = dialog.get_by_text(
+        re.compile(r"^(?:我知道了|知道了|好的|取消|关闭|暂不使用|暂不体验|稍后再说|以后再说)$")
+    ).filter(visible=True)
+    if await dismiss.count() != 1:
+        dismiss = dialog.locator(
+            '.weui-desktop-dialog__close-btn, [aria-label="关闭"], [title="关闭"]'
+        ).filter(visible=True)
+    if not await dismiss.count() and not await dialog.locator(".js_upload_btn_container").count():
+        dismiss = dialog.get_by_text("确定", exact=True).filter(visible=True)
+    if await dismiss.count() != 1:
+        raise RuntimeError("微信公众号提示公共图片库已下线，未找到唯一的关闭入口")
+    await dismiss.click(timeout=5000)
+    await expect(notice).to_have_count(0, timeout=5000)
+    print("已关闭公众号公共图片库下线提示，继续处理自有封面。", flush=True)
+    return True
 
 
 def build_article_url(token: str) -> str:
@@ -251,10 +283,28 @@ class WechatArticle:
         # 封面 "+" 框用真实鼠标点击才会弹出选图菜单；DOM click 实测无效。
         await open_wechat_cover_library(page)
         file_input = page.locator('.js_upload_btn_container:visible input[type="file"]')
+        notice = page.get_by_text(COVER_NOTICE).filter(visible=True)
+        try:
+            await file_input.or_(notice).first.wait_for(state="attached", timeout=15000)
+        except BrowserTimeoutError as exc:
+            raise RuntimeError("微信公众号未打开封面图片库") from exc
+        if await dismiss_wechat_cover_notice(page) and not await file_input.count():
+            await open_wechat_cover_library(page)
         await expect(file_input).to_have_count(1, timeout=15000)
+        library = file_input.locator(COVER_DIALOG_ANCESTOR)
         await file_input.set_input_files(str(self.cover))
-        await page.get_by_text(self.cover.name, exact=False).first.wait_for(state="visible", timeout=30000)
-        await page.get_by_role("button", name="确定", exact=True).last.click()
+        preview = library.get_by_text(self.cover.name, exact=False).filter(visible=True).first
+        await preview.or_(notice).first.wait_for(state="visible", timeout=30000)
+        await dismiss_wechat_cover_notice(page)
+        await preview.wait_for(state="visible", timeout=30000)
+        submit = library.get_by_text(re.compile(r"^确定(?:\s*[（(]\s*\d+\s*[）)])?$")).filter(visible=True)
+        try:
+            await expect(submit).to_have_count(1, timeout=5000)
+            await submit.click(timeout=5000)
+        except (AssertionError, BrowserTimeoutError) as exc:
+            if not await dismiss_wechat_cover_notice(page):
+                raise RuntimeError("微信公众号未能在当前图片库确认封面，已停止发表") from exc
+            await submit.click(timeout=5000)
         # 封面裁剪确认弹窗；不同账号可能不出现，仅在出现时点击。
         try:
             confirm = page.get_by_role("button", name="确认", exact=True)
