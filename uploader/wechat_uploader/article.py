@@ -219,7 +219,8 @@ async def confirm_wechat_cover_preview(page: Page, cover_box, previous, timeout:
 async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
     """Only use the visible editor action before entering the publish dialogs."""
     dialog_ancestors = '[role="dialog"] *, [aria-modal="true"] *, .weui-desktop-dialog__wrp *, .dialog *'
-    buttons = page.get_by_role("button", name="发表", exact=True).or_(
+    editor_button = page.locator("button.mass_send:visible").filter(has_text=re.compile(r"^发表$"))
+    fallback_buttons = page.get_by_role("button", name="发表", exact=True).or_(
         page.locator("button, a, [role='button']").filter(has_text=re.compile(r"^发表$"))
     ).and_(page.locator(f":not({dialog_ancestors})")).filter(visible=True)
     await page.evaluate("() => document.activeElement?.blur()")
@@ -229,6 +230,7 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
     position_detail = ""
     scroll_attempts = 0
     while True:
+        buttons = editor_button if await editor_button.count() == 1 else fallback_buttons
         states = await buttons.evaluate_all("""nodes => nodes.map(node => {
             const disabled = node.closest(':disabled, [aria-disabled="true"], [disabled], .disabled, '
                 + '.is-disabled, .weui-desktop-btn_disabled, .weui-desktop-btn_loading, [aria-busy="true"]');
@@ -297,8 +299,13 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
                     except BrowserTimeoutError:
                         pass
                 if hit.get("keyboardReady"):
-                    await candidate.focus(timeout=3000)
-                    if await candidate.evaluate("node => node.ownerDocument.activeElement === node", timeout=1500):
+                    focused = await candidate.evaluate("""node => {
+                        if (!node.matches('button.mass_send:not(:disabled)') || node.getAttribute('aria-disabled') === 'true')
+                            return false;
+                        node.focus({ preventScroll: true });
+                        return node.ownerDocument.activeElement === node;
+                    }""", timeout=3000)
+                    if focused:
                         print("微信公众号「发表」按钮完整可见并已获得焦点，将使用回车键提交。", flush=True)
                         return candidate, None, True
         if monotonic() >= deadline:
@@ -777,10 +784,18 @@ class WechatArticle:
                 # 发表后依次处理原创声明、发表方式与群发确认；每步只点一次。
                 print("正在等待微信公众号编辑器的「发表」按钮可用。", flush=True)
                 publish, position, use_keyboard = await wait_for_wechat_publish_button(page)
+                if use_keyboard and not await page.evaluate("""() => {
+                    const node = document.activeElement;
+                    if (!node?.matches('button.mass_send:not(:disabled)') || node.getAttribute('aria-disabled') === 'true')
+                        return false;
+                    const rect = node.getBoundingClientRect();
+                    return node.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+                }"""):
+                    raise RuntimeError("微信公众号「发表」按钮已失去焦点或被遮挡，未发送回车")
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 if use_keyboard:
-                    await publish.press("Enter", timeout=5000)
+                    await page.keyboard.press("Enter")
                 else:
                     await publish.click(position=position)
                 debug_step("已触发编辑器发表，正在等待页面回应。")

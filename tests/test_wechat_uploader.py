@@ -142,6 +142,7 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_publish_uses_the_actionable_editor_button_and_checks_for_overlays(self):
         page = Mock(evaluate=AsyncMock())
+        page.locator.return_value.filter.return_value.count = AsyncMock(return_value=0)
         buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
         buttons.evaluate_all = AsyncMock(return_value=["可用", "不可用"])
         candidate = buttons.nth.return_value
@@ -155,6 +156,7 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_publish_uses_a_hit_tested_point_when_button_center_is_covered(self):
         page = Mock(evaluate=AsyncMock())
+        page.locator.return_value.filter.return_value.count = AsyncMock(return_value=0)
         buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
         buttons.evaluate_all = AsyncMock(return_value=["可用"])
         position = {"x": 15, "y": 20}
@@ -170,6 +172,7 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_publish_reports_the_actual_intercepting_element(self):
         page = Mock(evaluate=AsyncMock())
+        page.locator.return_value.filter.return_value.count = AsyncMock(return_value=0)
         buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
         buttons.evaluate_all = AsyncMock(return_value=["可用"])
         candidate = buttons.nth.return_value
@@ -184,7 +187,8 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_publish_can_use_keyboard_when_the_native_button_is_visible_and_focused(self):
         page = Mock(evaluate=AsyncMock())
-        buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
+        buttons = page.locator.return_value.filter.return_value
+        buttons.count = AsyncMock(return_value=1)
         buttons.evaluate_all = AsyncMock(return_value=["可用"])
         candidate = buttons.nth.return_value
         candidate.evaluate = AsyncMock(side_effect=[
@@ -193,15 +197,15 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
             True,
         ])
         candidate.click = AsyncMock(side_effect=BrowserTimeoutError("鼠标点击检查超时"))
-        candidate.focus = AsyncMock()
         candidate.press = AsyncMock()
         with patch("uploader.wechat_uploader.article.dismiss_wechat_editor_guide", new_callable=AsyncMock, return_value=False):
             self.assertEqual(await wait_for_wechat_publish_button(page), (candidate, None, True))
-        candidate.focus.assert_awaited_once()
+        self.assertIn("node.focus", candidate.evaluate.await_args.args[0])
         candidate.press.assert_not_awaited()
 
     async def test_publish_retries_bottom_alignment_if_center_is_clipped(self):
         page = Mock(evaluate=AsyncMock())
+        page.locator.return_value.filter.return_value.count = AsyncMock(return_value=0)
         buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
         buttons.evaluate_all = AsyncMock(return_value=["可用"])
         candidate = buttons.nth.return_value
@@ -221,6 +225,7 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_disabled_publish_reports_the_platform_validation_message(self):
         page = Mock(evaluate=AsyncMock())
+        page.locator.return_value.filter.return_value.count = AsyncMock(return_value=0)
         buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
         buttons.evaluate_all = AsyncMock(return_value=["不可用"])
         page.locator.return_value.all_text_contents = AsyncMock(return_value=["请补充摘要", " 请补充摘要 "])
