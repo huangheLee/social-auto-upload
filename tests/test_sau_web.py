@@ -674,6 +674,11 @@ class WebWorkspaceTests(unittest.TestCase):
             kwargs["target"](*kwargs["args"])
             finished = self.client.get("/web/jobs/" + submitted["id"]).get_json()
             self.assertEqual(finished["state"], "finished")
+            plans = self.client.get(f"/web/jobs/{submitted['id']}/publish-parameters").get_json()["plans"]
+            self.assertEqual(plans[0]["platform"], "wechat")
+            used = {field["key"]: field["value"] for field in plans[0]["fields"]}
+            self.assertEqual(used["source_declaration"], "个人观点，仅供参考")
+            self.assertEqual(used["cover"], ["cover.jpg"])
             execute.assert_called_once()
             self.assertEqual(execute.call_args.args[1][:2], ["wechat", "upload-article"])
             self.assertIn("--source-declaration=个人观点，仅供参考", execute.call_args.args[1])
@@ -825,6 +830,11 @@ class WebWorkspaceTests(unittest.TestCase):
                             break
                         time.sleep(0.01)
                     self.assertEqual(job["state"], "failed")
+                    parameters = self.client.get(f"{url}/publish-parameters").get_json()["plans"][0]
+                    self.assertEqual(parameters["platform"], "kuaishou")
+                    mapped = {field["key"]: field["value"] for field in parameters["fields"]}
+                    self.assertEqual(mapped["title"], "替换标题")
+                    self.assertEqual(mapped["author_declaration"], "内容为AI生成")
                     self.assertEqual(self.client.get("/web/jobs/" + first["id"]).get_json()["state"], "finished")
                     argv = [call.args[1] for call in execute.call_args_list]
                     self.assertEqual([args[:3] for args in argv],
@@ -871,6 +881,11 @@ class WebWorkspaceTests(unittest.TestCase):
                     self.assertIn("--desc=重新填写的介绍", retried_args)
                     self.assertEqual(retried_args[retried_args.index("--thumbnail") + 1], str(cover_file))
                     self.assertEqual(job["author"], "新作者")
+                    parameters = self.client.get(f"{url}/publish-parameters").get_json()["plans"][0]
+                    mapped = {field["key"]: field["value"] for field in parameters["fields"]}
+                    self.assertEqual(mapped["title"], "新版作品")
+                    self.assertEqual(mapped["file"], ["retry.mp4"])
+                    self.assertEqual(mapped["thumbnail"], ["cover.png"])
                     with self.client.get(f"/web/video-batches/{second['id']}/video") as media:
                         self.assertEqual(media.data, b"retry-video")
                     self.assertFalse(cover_file.exists())

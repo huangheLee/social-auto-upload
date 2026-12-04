@@ -44,6 +44,7 @@
           </template>
           <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
             :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
+          <el-button size="small" plain @click="showPublishParameters(job)">查看参数</el-button>
           <CopyLogButton :text="jobDetails[job.id]?.log" />
           <el-button v-if="job.state === 'failed'" type="primary" size="small" plain
             :loading="retrying.has(job.id)" :disabled="!job.can_retry"
@@ -75,6 +76,30 @@
           placeholder="排队中，开始后显示画面" />
       </div>
     </article>
+    <el-dialog v-model="parametersOpen" title="查看平台发布参数" width="min(760px, 94vw)" destroy-on-close>
+      <div v-loading="parametersLoading" class="publish-parameter-panel">
+        <el-alert v-if="parametersError" :title="parametersError" type="error" show-icon :closable="false" />
+        <p v-else-if="!parametersLoading && !parameterPlans.length" class="queue-empty">此任务没有可查看的参数记录。</p>
+        <section v-for="(plan, index) in parameterPlans" :key="index" class="publish-parameter-plan">
+          <h3>{{ platformLabel(plan.platform) }}{{ plan.account ? ` · ${plan.account}` : '' }}</h3>
+          <p v-if="plan.message" class="queue-empty">{{ plan.message }}</p>
+          <el-table v-else :data="plan.fields" border>
+            <el-table-column label="平台字段" min-width="150">
+              <template #default="{ row }">
+                <span>{{ row.label }}</span>
+                <small class="publish-parameter-flag">{{ row.flag }}</small>
+              </template>
+            </el-table-column>
+            <el-table-column label="参数值" min-width="200">
+              <template #default="{ row }">
+                <span class="publish-parameter-value">{{ formatParameterValue(row.value) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="取值来源" prop="source" min-width="115" />
+          </el-table>
+        </section>
+      </div>
+    </el-dialog>
     <el-dialog v-model="retryOpen" title="修改发布任务并重试" width="min(760px, 94vw)"
       :close-on-click-modal="!retrySubmitting" :close-on-press-escape="!retrySubmitting"
       :show-close="!retrySubmitting" destroy-on-close>
@@ -146,6 +171,11 @@ const loadError = ref('')
 const queueError = ref('')
 const cancelling = ref('')
 const stopping = ref('')
+const parametersOpen = ref(false)
+const parametersLoading = ref(false)
+const parametersError = ref('')
+const parameterPlans = ref([])
+let parametersRequest = 0
 const retrying = reactive(new Set())
 const retryOpen = ref(false)
 const retryLoading = ref(false)
@@ -313,6 +343,27 @@ function retryChoices(plan, field) {
   return choices.map(value => ({ value, label: String(value) }))
 }
 
+function formatParameterValue(value) {
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  return Array.isArray(value) ? value.join('\n') : String(value)
+}
+
+async function showPublishParameters(job) {
+  const request = ++parametersRequest
+  parametersOpen.value = true
+  parametersLoading.value = true
+  parametersError.value = ''
+  parameterPlans.value = []
+  try {
+    const { data } = await axios.get(`${api}/jobs/${job.id}/publish-parameters`)
+    if (request === parametersRequest) parameterPlans.value = data.plans
+  } catch (cause) {
+    if (request === parametersRequest) parametersError.value = cause.response?.data?.error || '无法读取平台发布参数'
+  } finally {
+    if (request === parametersRequest) parametersLoading.value = false
+  }
+}
+
 async function openRetry(job) {
   if (!job.can_retry || retrying.has(job.id) || retrySubmitting.value) return
   const request = ++retryRequest
@@ -462,6 +513,10 @@ h3 { margin: 0 0 10px; font-size: 14px; }
   overflow-wrap: anywhere;
 }
 .queue-card-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.publish-parameter-panel { display: grid; gap: 16px; min-height: 52px; max-height: 62vh; overflow: auto; }
+.publish-parameter-plan { min-width: 0; }
+.publish-parameter-flag { display: block; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
+.publish-parameter-value { white-space: pre-wrap; overflow-wrap: anywhere; }
 .retry-settings { display: grid; gap: 12px; max-height: 60vh; min-height: 48px; overflow: auto; padding: 2px; }
 .retry-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 0 16px; min-width: 0; border: 1px solid var(--el-border-color); border-radius: 8px; }
 .retry-plan + .retry-plan { margin-top: 12px; }

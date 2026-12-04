@@ -37,7 +37,7 @@ from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 from utils.task_diagnostics import TASK_DEBUG_ENV, TASK_LOG_LINES, redact_task_output, task_debug_line
 from utils.publish_rules import (
-    FIELD_LABELS, effective_field_constraints, field_rule, prepare_publish_fields, validate_publish_fields,
+    FIELD_LABELS, effective_field_constraints, field_rule, format_tencent_short_title, prepare_publish_fields, validate_publish_fields,
 )
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
 from utils.video_platform_options import (
@@ -148,6 +148,7 @@ def enforce_member_endpoints():
         require_menu(*permissions[endpoint])
     elif endpoint not in {
         "catalog", "account_maintenance", "job_collection", "job_details", "cancel_publish_batch", "retry_publish_job",
+        "job_publish_parameters",
         "login_qrcode", "task_browser", "login_browser", "download",
     }:
         abort(403, description="此功能需要管理员权限")
@@ -1503,6 +1504,11 @@ def job_collection():
             account_index = argv.index(f"--account={aliases[0]}")
             commands = [(platform, alias, [*argv[:account_index], f"--account={alias}", *argv[account_index + 1:]])
                         for alias in aliases]
+        parameters = None
+        if operation in PUBLISH_ACTIONS:
+            parameters = [publish_parameter_plan(*item, Path(temp.name)) for item in commands] if commands else [
+                publish_parameter_plan(platform, aliases[0] if aliases else request.form.get("account"), argv, Path(temp.name))
+            ]
     except (ValueError, OSError) as exc:
         if temp is not None:
             temp.cleanup()
@@ -1540,6 +1546,8 @@ def job_collection():
         }
         if operation.startswith("upload-") and request.form.get("title"):
             job["title"] = request.form["title"].strip()
+        if parameters is not None:
+            job["publish_parameters"] = parameters
         jobs[job_id] = job
         if commands:
             job["targets"] = [{"platform": platform, "alias": alias, "state": "queued"} for alias in aliases]
@@ -1745,6 +1753,7 @@ def prepare_publish_jobs(job, commands, directories, group_ids):
             ]
         prepared.append({
             **job, "platform": platform, "temp": temp, "commands": [(platform, alias, argv)],
+            "publish_parameters": [publish_parameter_plan(platform, alias, argv, destination)],
             "targets": [{"platform": platform, "alias": alias, "state": "queued"}],
             "log": deque(job["log"], maxlen=job["log"].maxlen),
         })
@@ -2101,7 +2110,7 @@ def retry_field_specs(argv):
             if action.dest not in {"overwrite", "debug"} and field_type(action) != "output"}
 
 
-def retry_form_values(argv, directory):
+def retry_form_values(argv, directory, *, include_body=True):
     parser, _ = command_catalog()
     values = vars(parser.parse_args(argv))
     form = []
@@ -2109,14 +2118,14 @@ def retry_form_values(argv, directory):
         kind = field_type(action)
         value = values.get(key)
         entry = {
-            "key": key, "label": FIELD_LABELS.get(key, action.option_strings[0]),
+            "key": key, "label": FIELD_LABELS.get(key, action.option_strings[0]), "flag": action.option_strings[0],
             "kind": kind, "required": action.required or key == "source_declaration", "help": (action.help or "").replace("%%", "%"),
             "choices": list(action.choices or []), "multiple": action.nargs in {"+", "*"},
         }
         if kind == "file":
             paths = value if isinstance(value, list) else [value] if value else []
             entry["files"] = [Path(path).name for path in paths]
-            if key == "content_file" and len(paths) == 1:
+            if include_body and key == "content_file" and len(paths) == 1:
                 source = Path(paths[0]).resolve()
                 if source.is_relative_to(directory.resolve()) and source.is_file() and source.stat().st_size <= 512_000:
                     try:
@@ -2131,6 +2140,56 @@ def retry_form_values(argv, directory):
             entry["value"] = value
         form.append(entry)
     return form
+
+
+def publish_parameter_plan(platform, alias, argv, directory):
+    if argv is None:
+        return {"platform": platform, "account": alias, "fields": [],
+                "message": "该平台需要图片，本任务未生成发布参数。"}
+    specified = {part.partition("=")[0] for part in argv[2:] if part.startswith("--")}
+    fields_used = []
+    form = retry_form_values(argv, directory, include_body=False)
+    for field in form:
+        key, kind = field["key"], field["kind"]
+        option = field["flag"]
+        explicit = option in specified or kind == "browser" and bool(specified & {"--headed", "--headless"})
+        value = field.get("files", field.get("value"))
+        source = "发布参数" if explicit else "默认值"
+        if field.get("secret"):
+            value = "已配置（隐藏）" if field["has_value"] else ""
+        if platform == "tencent" and argv[1] == "upload-video" and key == "short_title":
+            title = next((item["value"] for item in form if item["key"] == "title"), "")
+            was_explicit = bool(value)
+            value = format_tencent_short_title(value or title or "", explicit=was_explicit)
+            if not was_explicit:
+                source = "由标题生成"
+        if value in (None, "", []):
+            continue
+        if isinstance(value, str):
+            value = redact_task_output(value)
+        elif isinstance(value, list):
+            value = [redact_task_output(item) if isinstance(item, str) else item for item in value]
+        fields_used.append({"key": key, "label": field["label"], "flag": option, "value": value, "source": source})
+    return {"platform": platform, "account": alias, "action": argv[1], "fields": fields_used}
+
+
+@web.get("/jobs/<job_id>/publish-parameters")
+def job_publish_parameters(job_id):
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job["action"] not in PUBLISH_ACTIONS or not job_visibility(job):
+            abort(404)
+        plans = job.get("publish_parameters")
+        if plans is None:
+            commands = job.get("commands") or job.get("retry_commands") or []
+            argv = job.get("argv") or job.get("retry_argv")
+            if argv:
+                commands = [(job["platform"], job.get("account"), argv)]
+            try:
+                plans = [publish_parameter_plan(*item, Path(job["temp"].name)) for item in commands]
+            except (ValueError, OSError):
+                plans = []
+        return jsonify(plans=plans)
 
 
 def retry_replace_flags(argv, updates):
@@ -2310,6 +2369,14 @@ def retry_publish_job(job_id):
                                 metadata.update(video_path=path, duration=video_duration(None, path))
                         if not commands:
                             metadata["account"] = alias
+                replacements = {
+                    (old[0], old[1]): publish_parameter_plan(*new, directory)
+                    for old, new in zip(commands or [(job["platform"], job.get("account"), argv)], updated)
+                }
+                stored = job.get("publish_parameters", []) if commands else []
+                metadata["publish_parameters"] = [
+                    replacements.pop((plan["platform"], plan["account"]), plan) for plan in stored
+                ] + list(replacements.values())
                 if not any(staged.iterdir()):
                     staged.rmdir()
                     staged = None
