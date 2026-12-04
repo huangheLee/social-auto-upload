@@ -389,14 +389,19 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
                 if await checkbox.count() == 1:
                     if not await checkbox.is_checked():
                         # The native checkbox may be positioned outside the
-                        # viewport by the custom checkbox style. Space invokes
-                        # its normal activation without needing pointer geometry.
+                        # viewport. Use its normal keyboard activation.
                         await expect(checkbox).to_be_enabled(timeout=5000)
                         await checkbox.press("Space", timeout=5000)
-                        print("已用键盘激活微信公众号编辑器的「创作来源」复选框。", flush=True)
-                    else:
+                        try:
+                            await dialog.wait_for(state="visible", timeout=2000)
+                        except BrowserTimeoutError:
+                            await expect(checkbox).to_be_checked(timeout=5000)
+                            print("已启用微信公众号「创作来源」，准备打开右侧声明设置。", flush=True)
+                    if not await dialog.count():
                         edit = page.locator("label.claim_source_label_wrapper .js_claim_source_desc").filter(visible=True)
+                        await expect(edit).to_have_count(1, timeout=5000)
                         await edit.click(timeout=5000)
+                        print("已点击微信公众号「创作来源」右侧设置入口。", flush=True)
                 else:
                     trigger = page.locator("button, a, [role='button'], [role='combobox']").filter(
                         has_text=trigger_text, visible=True,

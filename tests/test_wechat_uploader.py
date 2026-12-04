@@ -96,13 +96,17 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_source_declaration_opens_checkbox_dialog_checks_exact_radio_and_confirms(self):
         page = Mock()
-        dialog = Mock(count=AsyncMock(return_value=0), wait_for=AsyncMock())
+        dialog = Mock(
+            count=AsyncMock(return_value=0),
+            wait_for=AsyncMock(side_effect=[BrowserTimeoutError("复选框只启用声明"), None]),
+        )
         option = Mock(click=AsyncMock())
         radio = Mock(is_checked=AsyncMock(return_value=False))
         option.locator.return_value = radio
         confirm = Mock(click=AsyncMock())
         dialog.locator.side_effect = [Mock(**{"filter.return_value": option}), Mock(**{"get_by_role.return_value": confirm})]
         checkbox = Mock(count=AsyncMock(return_value=1), is_checked=AsyncMock(return_value=False), press=AsyncMock())
+        edit = Mock(click=AsyncMock())
         content = Mock()
         page.locator.side_effect = {
             ".weui-desktop-dialog:visible": Mock(**{"filter.return_value": dialog}),
@@ -110,6 +114,7 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
             "select:visible": Mock(**{"filter.return_value.count": AsyncMock(return_value=0)}),
             "option": Mock(),
             'label.claim_source_label_wrapper input.js_claim_source[name="claim_source"]': checkbox,
+            "label.claim_source_label_wrapper .js_claim_source_desc": Mock(**{"filter.return_value": edit}),
             ".weui-desktop-form__check-content": content,
         }.__getitem__
         with patch("uploader.wechat_uploader.article.expect") as expect:
@@ -120,10 +125,11 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(content.filter.call_args.kwargs["has_text"].fullmatch("个人观点，仅供参考"))
         expect.return_value.to_be_enabled.assert_awaited_once()
         checkbox.press.assert_awaited_once_with("Space", timeout=5000)
+        edit.click.assert_awaited_once_with(timeout=5000)
         option.click.assert_awaited_once()
-        expect.return_value.to_be_checked.assert_awaited_once()
+        self.assertEqual(expect.return_value.to_be_checked.await_count, 2)
         confirm.click.assert_awaited_once()
-        dialog.wait_for.assert_awaited_once_with(state="hidden", timeout=8000)
+        dialog.wait_for.assert_awaited_with(state="hidden", timeout=8000)
 
     async def test_cover_upload_keeps_waiting_after_first_poll_times_out(self):
         library = Mock()
