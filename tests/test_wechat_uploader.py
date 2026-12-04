@@ -62,7 +62,13 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_clicks_footer_confirmation_before_accepting_success(self):
+    async def test_confirms_when_notification_is_already_checked(self):
+        await self.check_publication_confirmation(broadcast=True)
+
+    async def test_turns_off_notification_before_confirming(self):
+        await self.check_publication_confirmation(broadcast=False)
+
+    async def check_publication_confirmation(self, broadcast):
         page = Mock()
         dialogs, modal, footer, field_errors = (Mock() for _ in range(4))
         page.locator.side_effect = [dialogs, footer, modal, field_errors]
@@ -77,15 +83,23 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
 
         button = footer_in_dialog.get_by_role.return_value
         button.click = AsyncMock()
-        checkbox = switch.locator.return_value
-        checkbox.is_checked = AsyncMock(return_value=True)
+        checkbox = Mock(is_checked=AsyncMock(return_value=True))
+        switch_box = Mock(click=AsyncMock())
+        switch.locator.side_effect = [checkbox, switch_box]
         uploader = WechatArticle.__new__(WechatArticle)
         uploader.originality = "none"
-        uploader.broadcast = True
+        uploader.broadcast = broadcast
 
         with patch("uploader.wechat_uploader.article.expect") as expect:
-            expect.return_value.not_to_have_class = AsyncMock()
+            check_state = expect.return_value.to_be_checked = AsyncMock()
             await uploader.confirm_publication(page, {}, Mock(), Mock())
+            if broadcast:
+                expect.assert_not_called()
+                switch_box.click.assert_not_awaited()
+            else:
+                expect.assert_called_once_with(checkbox)
+                check_state.assert_awaited_once_with(checked=False, timeout=5000)
+                switch_box.click.assert_awaited_once()
 
         modal.filter.assert_called_once_with(has=footer)
         footer_in_dialog.get_by_role.assert_called_once_with("button", name="发表", exact=True)

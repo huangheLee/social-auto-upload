@@ -805,11 +805,11 @@ class WechatArticle:
                     print("请用管理员微信扫描页面二维码完成验证，正在等待平台确认。", flush=True)
             elif not confirmed and await publish_dialog.count():
                 switch = publish_dialog.locator(".mass_send__notify label.weui-desktop-switch")
-                await expect(switch).not_to_have_class(re.compile(r"\bweui-desktop-switch_loading\b"), timeout=15000)
                 checkbox = switch.locator("input.weui-desktop-switch__input[type=checkbox]")
                 if await checkbox.is_checked(timeout=5000) != self.broadcast:
                     await switch.locator(".weui-desktop-switch__box").click(timeout=5000)
                     await expect(checkbox).to_be_checked(checked=self.broadcast, timeout=5000)
+                debug_step(f"已核对微信公众号「群发通知」：{'开启' if self.broadcast else '关闭'}。")
                 await confirm.click(timeout=10000)
                 confirmed = True
                 deadline = monotonic() + 30
