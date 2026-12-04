@@ -18,7 +18,7 @@ from uuid import uuid4
 from patchright.async_api import Page, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
 from utils.login_browser_view import start_task_browser_view
-from utils.task_diagnostics import task_debug_line
+from utils.task_diagnostics import redact_task_output, task_debug_line
 from utils.article_render import load_article
 from uploader.wechat_uploader.constants import (
     WECHAT_ARTICLE_PATH, WECHAT_ARTICLE_TITLE_MAX, WECHAT_AUTHOR_MAX,
@@ -60,6 +60,60 @@ COVER_PREVIEW = r"""boxes => [...new Set(boxes.flatMap(box => {
     }
     return sources.filter(Boolean);
 }))]"""
+FAILURE_HTML_LIMIT = 48_000
+
+
+async def log_wechat_failure_html(page: Page) -> None:
+    snapshot = await asyncio.wait_for(page.evaluate("""() => {
+        const visible = node => node.getClientRects().length && getComputedStyle(node).visibility === 'visible'
+            && !node.closest('[aria-hidden="true"]');
+        const dialogs = [...document.querySelectorAll(
+            '.weui-desktop-dialog, .weui-desktop-dialog__wrp, [role="dialog"], [aria-modal="true"]'
+        )].filter(visible);
+        const windows = dialogs.filter(node => !dialogs.some(other => other !== node && node.contains(other))).slice(-2);
+        const selectors = '.appmsg_cover, .cover, [class*="cover_area"], '
+            + '[class*="claim-source"], [class*="claim_source"], [role="alert"], .weui-desktop-form__error';
+        const regions = [...document.querySelectorAll(selectors)].filter(visible);
+        const actions = [...document.querySelectorAll('button, a, [role="button"]')].filter(node =>
+            /^(发表|发布|创作来源(?:\\s*未添加)?(?:\\s*icon)?)$/.test(node.textContent.trim()) && visible(node));
+        const roots = windows.length ? windows : [...new Set([...regions, ...actions])].slice(0, 16);
+        const html = roots.map(node => {
+            const copy = node.cloneNode(true);
+            const originals = [node, ...node.querySelectorAll('*')];
+            const clones = [copy, ...copy.querySelectorAll('*')];
+            originals.forEach((item, index) => {
+                if (item.matches('input[type="radio"], input[type="checkbox"]'))
+                    clones[index].toggleAttribute('checked', item.checked);
+                if (item.matches('option')) clones[index].toggleAttribute('selected', item.selected);
+            });
+            copy.querySelectorAll('script, style, template').forEach(item => item.remove());
+            for (const item of [copy, ...copy.querySelectorAll('*')]) {
+                for (const { name, value } of [...item.attributes]) {
+                    const secretValue = name === 'value' && item.matches('input:not([type="radio"], [type="checkbox"])');
+                    if (secretValue || /^on/i.test(name) || /^(?:srcdoc|data-(?:token|cookie|secret|password|sessionid))$/i.test(name)
+                        || /data:image|base64,/i.test(value)) item.removeAttribute(name);
+                }
+                if (item.matches('textarea, [contenteditable="true"]')) item.textContent = '[表单内容已隐藏]';
+                if (item.matches('img') && /qr.?code|二维码/i.test([item.id, item.className, item.alt, item.src].join(' '))) {
+                    item.removeAttribute('src');
+                    item.removeAttribute('srcset');
+                }
+            }
+            return copy.outerHTML;
+        }).join('\\n');
+        return { section: windows.length ? '当前弹窗' : '编辑器相关区域', html };
+    }"""), timeout=5)
+    html = redact_task_output(snapshot["html"])
+    if not html:
+        print(task_debug_line("页面 HTML：当前没有可见的弹窗或编辑器控件。"), end="", flush=True)
+        return
+    print(task_debug_line(f"失败页面 HTML 开始 · {snapshot['section']}"), end="", flush=True)
+    for line in html[:FAILURE_HTML_LIMIT].splitlines():
+        for offset in range(0, len(line), 3000):
+            print(line[offset:offset + 3000], flush=True)
+    if len(html) > FAILURE_HTML_LIMIT:
+        print(f"HTML 超过 {FAILURE_HTML_LIMIT} 字符，已截断。", flush=True)
+    print(task_debug_line("失败页面 HTML 结束"), end="", flush=True)
 
 
 async def dismiss_wechat_editor_guide(page: Page) -> bool:
@@ -700,6 +754,10 @@ class WechatArticle:
                 elif result["status"] in {"preparing", "prepared"}:
                     result["status"] = "failed_before_submit"
                 if self.debug and page is not None:
+                    try:
+                        await log_wechat_failure_html(page)
+                    except Exception as html_error:
+                        debug_step(f"未能读取失败时的页面 HTML · {type(html_error).__name__}")
                     screenshot = result_file.with_suffix(".error.png")
                     try:
                         await page.screenshot(path=str(screenshot), full_page=True, timeout=5000)

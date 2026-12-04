@@ -1,6 +1,8 @@
 """微信公众号 uploader 的纯逻辑与 CLI 注册验证（不依赖真实浏览器）。"""
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -9,7 +11,7 @@ from patchright.async_api import TimeoutError as BrowserTimeoutError
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
     COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
-    dismiss_wechat_editor_guide, open_wechat_cover_library, set_wechat_source_declaration,
+    dismiss_wechat_editor_guide, log_wechat_failure_html, open_wechat_cover_library, set_wechat_source_declaration,
     wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
@@ -59,6 +61,20 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failure_html_appears_in_the_log_without_session_token(self):
+        html = '<div><a href="/cgi-bin/test?token=secret-token&amp;lang=zh_CN">确认</a>' + "x" * 9000 + "</div>"
+        page = Mock(evaluate=AsyncMock(return_value={"html": html, "section": "当前弹窗"}))
+        output = StringIO()
+        with redirect_stdout(output):
+            await log_wechat_failure_html(page)
+        log = output.getvalue()
+        self.assertIn("失败页面 HTML 开始 · 当前弹窗", log)
+        self.assertIn("失败页面 HTML 结束", log)
+        self.assertIn("lang=zh_CN", log)
+        self.assertIn("确认", log)
+        self.assertNotIn("secret-token", log)
+        self.assertLessEqual(max(map(len, log.splitlines())), 3000)
+
     async def test_source_declaration_selects_exact_option_in_the_editor(self):
         page = Mock()
         select = page.locator.return_value.filter.return_value
