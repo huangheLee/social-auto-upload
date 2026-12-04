@@ -1,6 +1,8 @@
 <template>
   <section class="browser-view">
     <el-button @click="open = !open">{{ open ? '收起登录窗口' : '打开浏览器登录窗口' }}</el-button>
+    <el-button type="danger" plain :disabled="ending" @click="endAuthentication">{{ ending ? '正在结束…' : '结束认证' }}</el-button>
+    <p v-if="endError" role="alert">{{ endError }}</p>
     <div v-if="open">
       <p v-if="frame">请扫描画面里的二维码，或点击画面操作登录页面。</p>
       <p v-else role="status">{{ browserNotice || '正在等待服务器浏览器画面…' }}</p>
@@ -22,7 +24,11 @@
 <script setup>
 import { onUnmounted, ref, watch } from 'vue'
 
-const props = defineProps({ endpoint: { type: String, required: true }, keyboard: Boolean })
+const props = defineProps({
+  endpoint: { type: String, required: true },
+  cancelEndpoint: { type: String, required: true },
+  keyboard: Boolean,
+})
 const open = ref(true)
 const frame = ref('')
 const error = ref('')
@@ -30,6 +36,8 @@ const text = ref('')
 const sending = ref(false)
 const inputStatus = ref('')
 const browserNotice = ref('')
+const ending = ref(false)
+const endError = ref('')
 let route = ''
 let timer
 let generation = 0
@@ -113,8 +121,28 @@ function waitForDelivery(id) {
   })
 }
 
+async function endAuthentication() {
+  if (ending.value) return
+  ending.value = true
+  endError.value = ''
+  try {
+    const response = await fetch(props.cancelEndpoint, {
+      method: 'POST',
+      headers: { 'X-SAU-Web': '1' },
+      signal: AbortSignal.timeout(6000),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.error || '无法结束认证，请重试')
+    }
+  } catch (cause) {
+    endError.value = cause.message || '无法结束认证，请重试'
+    ending.value = false
+  }
+}
+
 async function sendInput(input) {
-  if (!route || sending.value || /^\/platform\/?$/.test(route)) return false
+  if (!route || sending.value || ending.value || /^\/platform\/?$/.test(route)) return false
   error.value = ''
   inputStatus.value = '正在发送操作…'
   sending.value = true

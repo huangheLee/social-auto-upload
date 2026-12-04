@@ -101,6 +101,24 @@ class WebWorkspaceTests(unittest.TestCase):
             response = self.client.post(endpoint, json={"route": route, "x": 0.25, "y": 0.5}, headers=self.headers)
             self.assertEqual(response.status_code, 409)
 
+    def test_end_authentication_before_cli_start(self):
+        from sau_web import run_job
+
+        with TemporaryDirectory() as temp, patch.dict(jobs, {
+            "login-test": {"state": "running", "action": "login", "platform": "douyin",
+                           "code": None, "log": deque(), "temp": SimpleNamespace(name=temp)},
+        }):
+            endpoint = "/web/jobs/login-test/cancel-login"
+            self.assertEqual(self.client.post(endpoint).status_code, 403)
+            self.assertEqual(self.client.post(endpoint, headers=self.headers).status_code, 202)
+            self.assertEqual(self.client.post(endpoint, headers=self.headers).status_code, 202)
+            with patch("sau_web.subprocess.Popen") as launch:
+                run_job(jobs["login-test"], [])
+            launch.assert_not_called()
+            result = self.client.get("/web/jobs/login-test").get_json()
+            self.assertEqual(result["state"], "cancelled")
+            self.assertIn("认证已结束", result["log"])
+
     def test_multi_image_command_keeps_order_and_literal_title(self):
         parser, commands = command_catalog()
         with TemporaryDirectory() as path, app.test_request_context(

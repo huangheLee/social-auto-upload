@@ -134,6 +134,7 @@ def enforce_member_endpoints():
         "submit_video_batch": ("/publish-video",),
         "cancel_video_target": ("/publish-video",),
         "preview_batch_video": ("/publish-video",),
+        "cancel_login": ("/accounts",),
     }
     if endpoint in permissions:
         require_menu(*permissions[endpoint])
@@ -1029,6 +1030,11 @@ def job_has_browser_preview(job):
 
 def execute_cli(job, argv, environment=None):
     preview = job_has_browser_preview(job)
+    login = job["action"] == "login"
+    if login:
+        with jobs_lock:
+            if job.get("cancel_requested"):
+                return -signal.SIGINT
     if preview:
         environment = dict(os.environ if environment is None else environment)
         environment.pop(LOGIN_BROWSER_ENV, None)
@@ -1038,8 +1044,13 @@ def execute_cli(job, argv, environment=None):
             [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             encoding="utf-8", errors="replace", env=environment,
+            start_new_session=login and os.name == "posix",
         ) as process:
             with jobs_lock:
+                if login:
+                    job["login_process"] = process
+                    if job.get("cancel_requested"):
+                        stop_login_process(process)
                 job["log"].append("CLI 已启动，正在初始化平台操作。\n")
             for line in process.stdout:
                 with jobs_lock:
@@ -1055,6 +1066,30 @@ def execute_cli(job, argv, environment=None):
             for name in (TASK_BROWSER_FRAME, TASK_BROWSER_NEXT_FRAME):
                 (directory / name).unlink(missing_ok=True)
     return code
+
+
+def stop_login_process(process):
+    try:
+        if os.name == "posix":
+            process.send_signal(signal.SIGINT)
+        else:
+            process.terminate()
+    except ProcessLookupError:
+        return
+
+    def force_stop():
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+
+    Thread(target=force_stop, daemon=True).start()
 
 
 def run_job(job, argv):
@@ -1110,9 +1145,13 @@ def run_job(job, argv):
             if job["action"] == "login":
                 code = 1
     with jobs_lock:
+        cancelled = job.get("cancel_requested") and code != 0
+        job.pop("login_process", None)
         job["code"] = code
-        job["state"] = "finished" if code == 0 else "failed"
-        if code != 0:
+        job["state"] = "cancelled" if cancelled else ("finished" if code == 0 else "failed")
+        if cancelled:
+            job["log"].append("认证已结束。\n")
+        elif code != 0:
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
         start_next_publish_batch()
     qr_path.unlink(missing_ok=True)
@@ -1839,6 +1878,26 @@ def task_browser(job_id):
         return "", 204, {"Cache-Control": "no-store"}
 
 
+@web.post("/jobs/<job_id>/cancel-login")
+def cancel_login(job_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or not job_visibility(job) or job["action"] != "login":
+            abort(404)
+        if job.get("cancel_requested"):
+            return "", 202
+        process = job.get("login_process")
+        if job["state"] != "running" or (process is not None and process.poll() is not None):
+            return jsonify(error="认证任务已结束"), 409
+        job["cancel_requested"] = True
+        job["log"].append("正在结束认证。\n")
+        if process is not None:
+            stop_login_process(process)
+    return "", 202
+
+
 @web.route("/jobs/<job_id>/login-browser", methods=["GET", "POST"])
 def login_browser(job_id):
     with jobs_lock:
@@ -1865,6 +1924,8 @@ def login_browser(job_id):
                 return "", 204
         if request.headers.get("X-SAU-Web") != "1":
             abort(403)
+        if job.get("cancel_requested"):
+            return jsonify(error="正在结束认证"), 409
         request.max_content_length = 4096
         body = request.get_json(silent=True)
         if not isinstance(body, dict):

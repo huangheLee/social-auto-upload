@@ -262,12 +262,13 @@
           <el-tag :type="job.state === 'failed' ? 'danger' : job.state === 'running' ? 'warning' : 'success'" size="small">
             {{ job.state === 'finished' && job.action === 'login'
               ? '登录成功'
-              : { running: '运行中', finished: '命令完成', failed: '失败' }[job.state] }}
+              : { running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已结束认证' }[job.state] }}
           </el-tag>
         </button>
         <template v-if="selected">
           <LoginBrowser v-if="selected.state === 'running' && selected.action === 'login' && catalog.find(item => item.key === selected.platform)?.actions.some(action => action.webBrowserLogin)"
-            :key="selected.id" :keyboard="selected.platform !== 'tencent'" :endpoint="`${api}/jobs/${selected.id}/login-browser`" />
+            :key="selected.id" :keyboard="selected.platform !== 'tencent'" :endpoint="`${api}/jobs/${selected.id}/login-browser`"
+            :cancel-endpoint="`${api}/jobs/${selected.id}/cancel-login`" />
           <div v-if="selected.state === 'running' && qrVersion" class="login-qr">
             <img :src="`${api}/jobs/${selected.id}/login-qrcode?v=${qrVersion}`" :alt="`${platformLabel(selected.platform)}登录二维码`" />
             <p>请使用{{ qrScanner(selected.platform) }}扫码。部分平台会自动刷新二维码；若二维码过期后没有更新，请重新发起登录。</p>
@@ -336,7 +337,7 @@ const tableAccounts = computed(() => {
   const rows = [...accountOrder.items.value]
   const saved = new Set(rows.map(accountRowKey))
   for (const job of jobs.value) {
-    if (job.action !== 'login' || !job.account || job.group_id == null) continue
+    if (job.action !== 'login' || job.state === 'cancelled' || !job.account || job.group_id == null) continue
     if (!groups.value.some(group => group.id === job.group_id)) continue
     const row = { platform: job.platform, alias: job.account, group_id: job.group_id, loginState: job.state }
     const key = accountRowKey(row)
