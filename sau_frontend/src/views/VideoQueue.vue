@@ -21,27 +21,32 @@
       :aria-label="job.title || '发布任务'">
       <header class="queue-card-header">
         <h3 class="queue-card-title">{{ job.title || '未填写标题' }}</h3>
-        <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
-          aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
-        <span v-else class="queue-card-time">时间未知</span>
         <ul class="queue-card-accounts" aria-label="发布账号">
           <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || target.account || ''}`">
             <span>{{ platformLabel(target.platform) }}{{ target.alias || target.account ? ` · ${target.alias || target.account}` : '' }}</span>
             <small v-if="job.targets?.length > 1">{{ states[target.state] }}</small>
-            <el-button v-if="kind === 'video' && target.state === 'queued' && target.alias" type="danger" text size="small"
-              :loading="cancelling === cancelTargetKey(job, target)"
-              :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
-              @click="cancelTarget(job, target)">取消排队</el-button>
           </li>
         </ul>
+        <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
+          aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
+        <span v-else class="queue-card-time">时间未知</span>
         <div class="queue-card-actions">
+          <template v-if="kind === 'video'">
+            <el-button v-for="target in job.targets?.filter(item => item.state === 'queued' && item.alias) || []"
+              :key="cancelTargetKey(job, target)" type="danger" text size="small"
+              :loading="cancelling === cancelTargetKey(job, target)"
+              :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
+              @click="cancelTarget(job, target)">
+              {{ job.targets.length > 1 ? `取消 ${platformLabel(target.platform)} · ${target.alias}` : '取消排队' }}
+            </el-button>
+          </template>
           <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
             :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
           <CopyLogButton :text="jobDetails[job.id]?.log" />
-          <el-tag :type="stateColors[job.state] || 'info'" size="small" effect="light">
-            {{ job.stopping ? '正在停止' : states[job.state] }}
-          </el-tag>
         </div>
+        <el-tag class="queue-card-status" :type="stateColors[job.state] || 'info'" size="small" effect="light">
+          {{ job.stopping ? '正在停止' : states[job.state] }}
+        </el-tag>
       </header>
       <div class="queue-card-content" :class="{ 'with-browser': ['queued', 'running'].includes(job.state) }">
         <section class="video-job-log" aria-label="发布日志">
@@ -253,7 +258,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; overflow: hidden; }
 .queue-card-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) max-content minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(max-content, 0.8fr) fit-content(28%) 76px;
   column-gap: clamp(12px, 2.5cqw, 32px);
   align-items: center;
   padding: 14px 16px;
@@ -261,13 +266,14 @@ h3 { margin: 0 0 10px; font-size: 14px; }
   border-bottom: 1px solid var(--line);
 }
 .queue-card-title { margin: 0; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
-.queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.queue-card-accounts { display: grid; gap: 3px; min-width: 0; list-style: none; padding: 0; margin: 0; font-size: 13px; }
-.queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: center; }
+.queue-card-accounts { display: grid; gap: 3px; min-width: 0; list-style: none; padding: 0; margin: 0; font-size: 13px; text-align: center; }
+.queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
 .queue-card-accounts span { overflow-wrap: anywhere; }
 .queue-card-accounts small { color: var(--muted); }
-.queue-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .queue-card-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.queue-card-status { justify-self: end; }
 .queue-card-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
 .queue-card-content.with-browser { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .queue-log-heading { margin: 0 0 8px; }
@@ -279,10 +285,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 700px) {
   .queue-card-header { grid-template-columns: minmax(0, 1fr) max-content; gap: 6px 16px; }
-  .queue-card-title { grid-column: 1; }
-  .queue-card-time { grid-column: 1; }
-  .queue-card-accounts { grid-column: 1; }
-  .queue-card-actions { grid-column: 1 / -1; }
+  .queue-card-title { grid-column: 1 / -1; }
   .queue-card-content.with-browser { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
