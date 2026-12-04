@@ -48,7 +48,7 @@
           <el-button v-if="job.state === 'failed'" type="primary" size="small" text
             :loading="retrying.has(job.id)" :disabled="!job.can_retry"
             :title="job.can_retry ? '重新加入发布队列' : '此任务没有可重试的发布参数'"
-            @click="retryJob(job)">重试</el-button>
+            @click="openRetry(job)">重试</el-button>
           <el-tag :type="stateColors[job.state] || 'info'" size="small" effect="light">
             {{ job.stopping ? '正在停止' : states[job.state] }}
           </el-tag>
@@ -75,6 +75,56 @@
           placeholder="排队中，开始后显示画面" />
       </div>
     </article>
+    <el-dialog v-model="retryOpen" title="修改发布任务并重试" width="min(760px, 94vw)"
+      :close-on-click-modal="!retrySubmitting" :close-on-press-escape="!retrySubmitting"
+      :show-close="!retrySubmitting" destroy-on-close>
+      <div v-loading="retryLoading" class="retry-settings">
+        <el-alert v-if="retryError" :title="retryError" type="error" show-icon :closable="false" />
+        <el-form v-if="retryDraft" label-position="top" @submit.prevent="retryJob">
+          <el-form-item v-if="retryDraft.edit_author" label="作者" :for="'retry-author'">
+            <el-input id="retry-author" v-model="retryDraft.author" :disabled="retrySubmitting" />
+          </el-form-item>
+          <fieldset v-for="(plan, index) in retryDraft.plans" :key="index" class="retry-plan" :disabled="retrySubmitting">
+            <legend>{{ platformLabel(plan.platform) }}</legend>
+            <el-form-item v-for="field in plan.fields" :key="field.key" :label="field.label"
+              :required="field.required" :for="`retry-${index}-${field.key}`"
+              :class="{ 'retry-wide': field.kind === 'file' || ['note', 'desc', 'digest'].includes(field.key) }">
+              <template v-if="field.kind === 'file'">
+                <small v-if="field.files.length">当前文件：{{ field.files.join('、') }}</small>
+                <el-input v-if="typeof field.body === 'string' && !field.uploads.length"
+                  v-model="field.body" type="textarea" :rows="6" aria-label="编辑原稿正文" />
+                <input :id="`retry-${index}-${field.key}`" type="file" :multiple="field.multiple"
+                  @change="field.uploads = [...$event.target.files]; field.remove = false">
+                <el-checkbox v-if="!field.required && field.files.length" v-model="field.remove"
+                  :disabled="!!field.uploads.length">移除当前文件</el-checkbox>
+                <label v-if="field.key === 'content_file' && field.uploads.length" class="retry-attachments">
+                  配图目录
+                  <input type="file" webkitdirectory multiple @change="plan.attachments = [...$event.target.files]">
+                </label>
+              </template>
+              <el-switch v-else-if="field.kind === 'checkbox'" :id="`retry-${index}-${field.key}`" v-model="field.draft" />
+              <el-select v-else-if="field.kind === 'select' || field.kind === 'browser' || field.key === 'account'"
+                :id="`retry-${index}-${field.key}`" v-model="field.draft" :clearable="!field.required && field.kind !== 'browser'">
+                <el-option v-for="option in retryChoices(plan, field)" :key="option.value"
+                  :label="option.label" :value="option.value" />
+              </el-select>
+              <input v-else-if="field.kind === 'schedule'" :id="`retry-${index}-${field.key}`" type="datetime-local" v-model="field.draft">
+              <el-input v-else :id="`retry-${index}-${field.key}`" v-model="field.draft"
+                :type="field.secret ? 'password' : ['note', 'desc', 'digest'].includes(field.key) ? 'textarea'
+                  : field.kind === 'number' && !field.multiple ? 'number' : 'text'"
+                :placeholder="field.secret && field.has_value ? '留空保留原设置' : undefined" />
+              <el-checkbox v-if="field.secret && field.has_value" v-model="field.clearSecret">清空现有设置</el-checkbox>
+              <small v-if="field.help" class="retry-help">{{ field.help }}</small>
+            </el-form-item>
+          </fieldset>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button :disabled="retrySubmitting" @click="retryOpen = false">取消</el-button>
+        <el-button type="primary" :loading="retrySubmitting" :disabled="retryLoading || !retryDraft"
+          @click="retryJob">确认重试</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -97,6 +147,12 @@ const queueError = ref('')
 const cancelling = ref('')
 const stopping = ref('')
 const retrying = reactive(new Set())
+const retryOpen = ref(false)
+const retryLoading = ref(false)
+const retrySubmitting = ref(false)
+const retryError = ref('')
+const retryDraft = ref()
+let retryRequest = 0
 const route = useRoute()
 const router = useRouter()
 const menuKind = ref('video')
@@ -251,21 +307,84 @@ async function stopNote(job) {
   }
 }
 
-async function retryJob(job) {
-  if (!job.can_retry || retrying.has(job.id)) return
+function retryChoices(plan, field) {
+  if (field.kind === 'browser') return [{ value: 'headless', label: '后台运行' }, { value: 'headed', label: '显示浏览器' }]
+  const choices = field.key === 'account' ? plan.accounts : field.choices
+  return choices.map(value => ({ value, label: String(value) }))
+}
+
+async function openRetry(job) {
+  if (!job.can_retry || retrying.has(job.id) || retrySubmitting.value) return
+  const request = ++retryRequest
   retrying.add(job.id)
-  queueError.value = ''
+  retryOpen.value = true
+  retryLoading.value = true
+  retryError.value = ''
+  retryDraft.value = undefined
   try {
-    const { data } = await axios.post(`${api}/jobs/${job.id}/retry`, null, {
+    const { data } = await axios.get(`${api}/jobs/${job.id}/retry`)
+    if (!retryOpen.value || request !== retryRequest) return
+    retryDraft.value = {
+      ...data, id: job.id, author: data.author || '',
+      plans: data.plans.map(plan => ({
+        ...plan, attachments: [],
+        fields: plan.fields.map(field => {
+          const value = field.multiple && field.kind !== 'file'
+            ? Array.isArray(field.value) ? field.value.join(', ') : field.value || ''
+            : field.kind === 'schedule' ? (field.value || '').replace(' ', 'T') : field.value ?? ''
+          return { ...field, draft: value, initial: value, initialBody: field.body, uploads: [], remove: false, clearSecret: false }
+        }),
+      })),
+    }
+  } catch (cause) {
+    if (request === retryRequest) retryError.value = cause.response?.data?.error || '无法读取原任务的发布参数'
+  } finally {
+    if (request === retryRequest) retryLoading.value = false
+    retrying.delete(job.id)
+  }
+}
+
+async function retryJob() {
+  if (!retryDraft.value || retrySubmitting.value) return
+  const draft = retryDraft.value
+  const form = new FormData()
+  const plans = draft.plans.map((plan, index) => {
+    const values = {}
+    const remove = []
+    for (const field of plan.fields) {
+      if (field.kind === 'file') {
+        if (field.remove) remove.push(field.key)
+        for (const file of field.uploads) form.append(`file.${index}.${field.key}`, file)
+      } else if (field.clearSecret) {
+        values[field.key] = ''
+      } else if (field.draft !== field.initial) {
+        values[field.key] = field.multiple
+          ? String(field.draft).split(/[\s,，]+/).filter(Boolean)
+          : field.kind === 'schedule' ? field.draft.replace('T', ' ') : field.draft
+      }
+    }
+    if (plan.fields.some(field => field.key === 'content_file' && field.uploads.length)) {
+      for (const file of plan.attachments) form.append(`file.${index}.attachments`, file, file.webkitRelativePath)
+    }
+    const body = plan.fields.find(field => field.key === 'content_file' && !field.uploads.length
+      && field.body !== field.initialBody)?.body
+    return { values, remove, body }
+  })
+  form.append('config', JSON.stringify({ plans, author: draft.edit_author ? draft.author : undefined }))
+  retrySubmitting.value = true
+  retryError.value = ''
+  try {
+    const { data } = await axios.post(`${api}/jobs/${draft.id}/retry`, form, {
       headers: { 'X-SAU-Web': '1' },
     })
     revision++
-    jobs.value = [data, ...jobs.value.filter(item => item.id !== job.id)]
-    jobDetails[job.id] = data
+    jobs.value = [data, ...jobs.value.filter(item => item.id !== draft.id)]
+    jobDetails[draft.id] = data
+    retryOpen.value = false
   } catch (cause) {
-    queueError.value = cause.response?.data?.error || '重新加入发布队列失败'
+    retryError.value = cause.response?.data?.error || '重新加入发布队列失败'
   } finally {
-    retrying.delete(job.id)
+    retrySubmitting.value = false
   }
 }
 
@@ -328,6 +447,13 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .queue-card-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .queue-card-status { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.retry-settings { display: grid; gap: 12px; max-height: 60vh; min-height: 48px; overflow: auto; padding: 2px; }
+.retry-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 0 16px; min-width: 0; border: 1px solid var(--el-border-color); border-radius: 8px; }
+.retry-plan + .retry-plan { margin-top: 12px; }
+.retry-wide { grid-column: 1 / -1; }
+.retry-plan input[type='file'] { max-width: 100%; }
+.retry-attachments, .retry-help { display: block; width: 100%; }
+.retry-help { color: var(--el-text-color-secondary); }
 .queue-card-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
 .queue-card-content.with-browser { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .job-materials { margin-top: 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }

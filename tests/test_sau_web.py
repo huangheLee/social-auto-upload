@@ -629,6 +629,41 @@ class WebWorkspaceTests(unittest.TestCase):
             for call in thread.call_args_list:
                 call.kwargs["args"][0]["temp"].cleanup()
 
+    def test_retry_can_edit_article_body_and_keep_relative_image_attachments(self):
+        with TemporaryDirectory() as directory, TemporaryDirectory() as task_dir:
+            base = Path(directory)
+            (base / "cookies").mkdir()
+            (base / "cookies" / "wechat_test.json").touch()
+            article = Path(task_dir) / "article"
+            article.mkdir()
+            source = article / "正文.html"
+            source.write_text('<p>原文</p><p><img src="pic.png"></p>', encoding="utf-8")
+            (article / "pic.png").write_bytes(b"picture")
+            argv = ["wechat", "upload-article", "--account=test", "--title=旧标题", "--content-file", str(source)]
+            job = {
+                "action": "publish-note", "platform": "wechat", "state": "failed", "code": 1,
+                "retry_commands": [("wechat", "test", argv)],
+                "targets": [{"platform": "wechat", "alias": "test", "state": "failed"}],
+                "log": deque(), "temp": Mock(name="temp"), "title": "旧标题",
+            }
+            job["temp"].name = task_dir
+            endpoint = "/web/jobs/article-job/retry"
+            with patch("sau_web.BASE_DIR", base), patch("sau_web.jobs", {"article-job": job}), patch("sau_web.Thread") as thread:
+                response = self.client.get(endpoint)
+                fields = {field["key"]: field for field in response.get_json()["plans"][0]["fields"]}
+                self.assertIn("原文", fields["content_file"]["body"])
+                draft = '<p>修改后的文章</p><p><img src="pic.png"></p>'
+                response = self.client.post(endpoint, headers=self.headers, data={
+                    "config": json.dumps({"plans": [{"body": draft, "values": {"author": "新作者"}}]}),
+                })
+                self.assertEqual(response.status_code, 202, response.get_json())
+                args = thread.call_args.kwargs["args"][1][0][2]
+                revised = Path(args[args.index("--content-file") + 1])
+                self.assertIn("--author=新作者", args)
+                self.assertEqual(revised.read_text(encoding="utf-8"), draft)
+                self.assertEqual((revised.parent / "pic.png").read_bytes(), b"picture")
+                self.assertIn("原文", source.read_text(encoding="utf-8"))
+
     def test_video_batch_uses_group_accounts_and_reuses_one_upload(self):
         import json
 
@@ -731,7 +766,20 @@ class WebWorkspaceTests(unittest.TestCase):
                     self.assertTrue(job["can_retry"])
                     cover_file = Path(argv[1][argv[1].index("--thumbnail") + 1])
                     self.assertTrue(cover_file.is_file())
-                    retried = self.client.post(f"{url}/retry", headers=self.headers)
+                    form = self.client.get(f"{url}/retry").get_json()
+                    fields = {field["key"]: field for field in form["plans"][0]["fields"]}
+                    self.assertEqual(fields["title"]["value"], "替换标题")
+                    self.assertEqual(fields["thumbnail"]["files"], ["cover.png"])
+                    invalid_retry = self.client.post(f"{url}/retry", headers=self.headers, data={
+                        "config": json.dumps({"plans": [{"values": {"title": "短"}}]}),
+                    })
+                    self.assertEqual(invalid_retry.status_code, 400)
+                    self.assertTrue(self.client.get(url).get_json()["can_retry"])
+                    retried = self.client.post(f"{url}/retry", headers=self.headers, data={
+                        "config": json.dumps({"plans": [{"values": {"title": "新版作品", "desc": "重新填写的介绍"}}],
+                                              "author": "新作者"}),
+                        "file.0.file": (io.BytesIO(b"retry-video"), "retry.mp4"),
+                    })
                     self.assertEqual(retried.status_code, 202, retried.get_json())
                     self.assertEqual(retried.get_json()["id"], second["id"])
                     deadline = time.monotonic() + 5
@@ -742,7 +790,13 @@ class WebWorkspaceTests(unittest.TestCase):
                         time.sleep(0.01)
                     self.assertEqual(job["state"], "finished")
                     self.assertEqual(execute.call_count, 3)
-                    self.assertEqual(execute.call_args.args[1], argv[1])
+                    retried_args = execute.call_args.args[1]
+                    self.assertIn("--title=新版作品", retried_args)
+                    self.assertIn("--desc=重新填写的介绍", retried_args)
+                    self.assertEqual(retried_args[retried_args.index("--thumbnail") + 1], str(cover_file))
+                    self.assertEqual(job["author"], "新作者")
+                    with self.client.get(f"/web/video-batches/{second['id']}/video") as media:
+                        self.assertEqual(media.data, b"retry-video")
                     self.assertFalse(cover_file.exists())
                     self.assertEqual(self.client.post(f"{url}/retry", headers=self.headers).status_code, 409)
                 config["targets"] = [["douyin", "other"], ["kuaishou", "beta"]]

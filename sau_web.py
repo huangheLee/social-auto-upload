@@ -15,7 +15,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from threading import Event, Lock, Thread
 from time import time
 from uuid import uuid4
@@ -1110,7 +1110,9 @@ def retain_artifacts(job, code):
         else:
             output.rename(directory / output.name)
     video = job.get("video_path")
-    video_directory = video.parent if video and job["action"] == "upload-video" else None
+    video_directory = directory / video.relative_to(directory).parts[0] if (
+        video and video.is_relative_to(directory) and job["action"] == "upload-video"
+    ) else None
     for entry in directory.iterdir():
         if entry == video_directory:
             continue  # The queue's video link remains usable until the task leaves history.
@@ -1989,10 +1991,151 @@ def cancel_queued_batch(job):
     start_next_publish_batch()
 
 
-@web.post("/jobs/<job_id>/retry")
+def retry_field_specs(argv):
+    _, catalog = command_catalog()
+    return {action.dest: action for action in fields(catalog[argv[0]].choices[argv[1]])
+            if action.dest != "overwrite" and field_type(action) != "output"}
+
+
+def retry_form_values(argv, directory):
+    parser, _ = command_catalog()
+    values = vars(parser.parse_args(argv))
+    form = []
+    for key, action in retry_field_specs(argv).items():
+        kind = field_type(action)
+        value = values.get(key)
+        entry = {
+            "key": key, "label": FIELD_LABELS.get(key, action.option_strings[0]),
+            "kind": kind, "required": action.required, "help": (action.help or "").replace("%%", "%"),
+            "choices": list(action.choices or []), "multiple": action.nargs in {"+", "*"},
+        }
+        if kind == "file":
+            paths = value if isinstance(value, list) else [value] if value else []
+            entry["files"] = [Path(path).name for path in paths]
+            if key == "content_file" and len(paths) == 1:
+                source = Path(paths[0]).resolve()
+                if source.is_relative_to(directory.resolve()) and source.is_file() and source.stat().st_size <= 512_000:
+                    try:
+                        entry["body"] = source.read_text(encoding="utf-8")
+                    except (OSError, UnicodeError):
+                        pass
+        elif kind == "browser":
+            entry["value"] = "headless" if value else "headed"
+        elif key == "proxy":
+            entry.update(value="", secret=True, has_value=bool(value))
+        else:
+            entry["value"] = value
+        form.append(entry)
+    return form
+
+
+def retry_replace_flags(argv, updates):
+    edited_flags = {flag for flags, _ in updates for flag in flags}
+    result = list(argv[:2])
+    replace = False
+    for token in argv[2:]:
+        if token.startswith("--"):
+            replace = token.partition("=")[0] in edited_flags
+        if not replace:
+            result.append(token)
+    for _, arguments in updates:
+        result.extend(arguments)
+    return result
+
+
+def edited_retry_command(argv, edits, directory, index):
+    parser, _ = command_catalog()
+    specs = retry_field_specs(argv)
+    values = edits.get("values", {})
+    remove = edits.get("remove", [])
+    body = edits.get("body")
+    if (not isinstance(values, dict) or not isinstance(remove, list) or not all(isinstance(key, str) for key in remove)
+            or set(values) - specs.keys() or any(key not in specs or field_type(specs[key]) != "file" for key in remove)
+            or any(field_type(specs[key]) == "file" for key in values)):
+        raise ValueError("重试包含未知字段")
+    if body is not None and ("content_file" not in specs or not isinstance(body, str)
+                             or not body.strip() or len(body.encode("utf-8")) > 512_000):
+        raise ValueError("请填写有效的正文，大小不超过 500 KB")
+    updates = []
+    for key, spec in specs.items():
+        kind = field_type(spec)
+        flag = spec.option_strings[0]
+        if kind == "file":
+            uploads = request.files.getlist(f"file.{index}.{key}")
+            edit_body = key == "content_file" and body is not None
+            if key not in remove and not uploads and not edit_body:
+                continue
+            if key in remove and (uploads or spec.required):
+                raise ValueError(f"{FIELD_LABELS.get(key, flag)}为必填项或已指定替换文件")
+            if spec.nargs not in {"+", "*"} and len(uploads) > 1:
+                raise ValueError(f"{flag} 只接受一个文件")
+            folder = directory / str(index) / key
+            attachments = request.files.getlist(f"file.{index}.attachments") if key == "content_file" else []
+            for attachment in attachments:
+                save_file(attachment, folder, relative=True)
+            paths = [save_file(upload, folder if key == "content_file" else folder / str(i))
+                     for i, upload in enumerate(uploads)]
+            if edit_body:
+                original = Path(parser.parse_args(argv).content_file).resolve()
+                if uploads or not original.is_relative_to(directory.parent.resolve()):
+                    raise ValueError("正文编辑和替换原稿只能选择一种")
+                # Keep relative image links usable. Copy the source text before
+                # changing it so the previous attempt's files remain untouched.
+                copytree(original.parent, folder, copy_function=os.link,
+                         ignore=lambda path, names: {original.name} if Path(path) == original.parent else set())
+                source = folder / original.name
+                source.write_text(body, encoding="utf-8")
+                paths = [str(source)]
+            if key == "content_file" and paths:
+                document = load_article(paths[0])
+                if any(not image.is_relative_to(folder.resolve()) for image in document.images):
+                    raise ValueError("正文配图必须来自本次上传的素材")
+            if argv[1] == "upload-video" and key in VIDEO_COVER_FIELDS:
+                for path in paths:
+                    validate_video_cover(path, kuaishou=argv[0] == "kuaishou")
+            updates.append((spec.option_strings, [flag, *paths] if paths else []))
+        elif key in values:
+            value = values[key]
+            if kind == "checkbox":
+                if type(value) is not bool:
+                    raise ValueError(f"{flag} 必须是开关选项")
+                arguments = [flag] if value else []
+            elif kind == "browser":
+                if value not in ("headless", "headed"):
+                    raise ValueError("浏览器模式无效")
+                updates.append((["--headed", "--headless"], [f"--{value}"]))
+                continue
+            elif spec.nargs in {"+", "*"}:
+                if not isinstance(value, list) or any(type(part) not in {str, int} for part in value):
+                    raise ValueError(f"{flag} 必须是列表")
+                arguments = [flag, *map(str, value)] if value else []
+            elif value is None or value == "":
+                arguments = [f"{flag}="] if not spec.required and kind == "text" else []
+            elif type(value) in {str, int}:
+                arguments = [f"{flag}={value}"]
+            else:
+                raise ValueError(f"{flag} 的值无效")
+            updates.append((spec.option_strings, arguments))
+    edited = retry_replace_flags(argv, updates)
+    if any("\0" in argument for argument in edited):
+        raise ValueError("参数包含无效字符")
+    parsed = vars(parser.parse_args(edited))
+    if "title" in values and not (parsed.get("title") or "").strip():
+        raise ValueError("请填写作品标题")
+    rules = stored_publish_rules().get(tuple(argv[:2]), {})
+    prepared = prepare_publish_fields(argv[0], argv[1], parsed, {key: rule for key, rule in rules.items() if key in values})
+    replacements = {f"--{key.replace('_', '-')}": value for key, value in prepared.items()
+                    if key in values and value != parsed.get(key)}
+    edited = [f"{flag}={replacements[flag]}" if separator and flag in replacements else part
+              for part in edited for flag, separator, _ in [part.partition("=")]]
+    return edited, prepared
+
+
+@web.route("/jobs/<job_id>/retry", methods=["GET", "POST"])
 def retry_publish_job(job_id):
-    if request.headers.get("X-SAU-Web") != "1":
+    if request.method == "POST" and request.headers.get("X-SAU-Web") != "1":
         abort(403)
+    raw_config = request.form.get("config") if request.method == "POST" else None
     with jobs_lock:
         job = jobs.get(job_id)
         if job is None or job["action"] not in PUBLISH_ACTIONS or not job_visibility(job):
@@ -2003,6 +2146,17 @@ def retry_publish_job(job_id):
         argv = job.get("retry_argv")
         if not commands and not argv:
             return jsonify(error="此任务未保留可重试的发布参数，请重新提交"), 409
+        plans = [command[2] for command in commands] if commands else [argv]
+        if request.method == "GET":
+            member = workspace_member()
+            rows = []
+            for args in plans:
+                platform = args[0]
+                aliases = [alias for alias in account_aliases(platform) if member is None
+                           or account_group_id(BASE_DIR, platform, alias) in member["group_ids"]]
+                rows.append({"platform": platform, "accounts": aliases,
+                             "fields": retry_form_values(args, Path(job["temp"].name))})
+            return jsonify(plans=rows, author=job.get("author"), edit_author="video_path" in job)
         if commands:
             for platform, alias, _ in commands:
                 require_account(platform, alias)
@@ -2012,8 +2166,57 @@ def retry_publish_job(job_id):
         directory = Path(job["temp"].name)
         if not directory.is_dir():
             return jsonify(error="原任务素材已清理，请重新提交"), 409
+        staged = None
+        updated = []
+        metadata = {}
+        if raw_config is not None:
+            try:
+                config = json.loads(raw_config)
+                edits = config.get("plans") if isinstance(config, dict) else None
+                if not isinstance(edits, list) or len(edits) != len(plans) or not all(isinstance(edit, dict) for edit in edits):
+                    raise ValueError("重试表单与原任务不匹配")
+                author = config.get("author")
+                if author is not None:
+                    if not isinstance(author, str) or "video_path" not in job:
+                        raise ValueError("作者字段无效")
+                    metadata["author"] = author.strip()
+                staged = Path(mkdtemp(prefix="retry-", dir=directory))
+                failed_targets = {(platform, alias) for platform, alias, _ in commands or []}
+                retained = {(target["platform"], target["alias"]) for target in job.get("targets", [])
+                            if (target["platform"], target["alias"]) not in failed_targets}
+                for index, (args, edit) in enumerate(zip(plans, edits)):
+                    new_args, values = edited_retry_command(args, edit, staged, index)
+                    alias = values.get("account")
+                    require_account(args[0], alias)
+                    if alias not in account_aliases(args[0]):
+                        raise ValueError("请选择已集成的发布账号")
+                    destination = (args[0], alias)
+                    if destination in retained:
+                        raise ValueError("重试账号重复，或该账号已执行过发布")
+                    retained.add(destination)
+                    updated.append((*destination, new_args))
+                    if index == 0:
+                        metadata["title"] = values.get("title", job.get("title", ""))
+                        if "video_path" in job:
+                            path = Path(values["file"])
+                            metadata["description"] = values.get("desc") or ""
+                            if path != job["video_path"]:
+                                metadata.update(video_path=path, duration=video_duration(None, path))
+                        if not commands:
+                            metadata["account"] = alias
+                if not any(staged.iterdir()):
+                    staged.rmdir()
+                    staged = None
+            except Forbidden:
+                if staged is not None:
+                    rmtree(staged, ignore_errors=True)
+                raise
+            except (ValueError, OSError, RuntimeError) as exc:
+                if staged is not None:
+                    rmtree(staged, ignore_errors=True)
+                return jsonify(error=str(exc)), 400
         try:
-            for args in ([command[2] for command in commands] if commands else [argv]):
+            for args in plans:
                 for arg in args:
                     flag, _, value = arg.partition("=")
                     if flag in {"--result", "--output"} and value:
@@ -2023,15 +2226,26 @@ def retry_publish_job(job_id):
             for artifact in ("result.json", "note-results.zip"):
                 (directory / artifact).unlink(missing_ok=True)
         except OSError:
+            if staged is not None:
+                rmtree(staged, ignore_errors=True)
             return jsonify(error="无法清理上次发布的结果文件，请稍后重试"), 409
         if commands:
-            job["commands"] = job.pop("retry_commands")
-            retry_targets = {(platform, alias) for platform, alias, _ in commands}
+            job.pop("retry_commands")
+            job["commands"] = updated or commands
+            retry_targets = {(old[0], old[1]): new[1] for old, new in zip(commands, job["commands"])}
             for target in job["targets"]:
-                if (target["platform"], target["alias"]) in retry_targets:
+                original = (target["platform"], target["alias"])
+                if original in retry_targets:
+                    target["alias"] = retry_targets[original]
                     target["state"] = "queued"
         else:
-            job["argv"] = job.pop("retry_argv")
+            job.pop("retry_argv")
+            job["argv"] = updated[0][2] if updated else argv
+        if updated and workspace_member() is not None:
+            metadata["group_ids"] = sorted(set(job.get("group_ids", [])) | {
+                account_group_id(BASE_DIR, platform, alias) for platform, alias, _ in updated
+            })
+        job.update(metadata)
         job.update(state="queued", code=None)
         job["log"].append("已将失败的发布重新加入队列。\n")
         jobs[job_id] = jobs.pop(job_id)
