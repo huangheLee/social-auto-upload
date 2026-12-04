@@ -117,6 +117,8 @@
             <el-button v-if="row.platform !== 'bilibili'" v-show="false" text size="small"
               :disabled="running || maintenance.checking" @click="openSessionUpload(row)">上传会话</el-button>
             <el-button v-if="!row.loginState" text size="small" :disabled="running || submitting || maintenance.checking" @click="checkAccount(row)">检查</el-button>
+            <el-button v-if="canManageSharedSettings && !row.loginState" text type="danger" size="small"
+              :disabled="running || submitting || maintenance.checking || removingAccount" @click="removeAccount(row)">移除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -252,7 +254,11 @@
       <section class="panel history" aria-labelledby="history-heading">
         <div class="section-heading">
           <h2 id="history-heading">任务记录</h2>
-          <el-button text @click="refresh">刷新</el-button>
+          <div>
+            <el-button v-if="mode === 'accounts'" text type="danger" :loading="clearingHistory"
+              :disabled="!visibleJobs.some(job => !['running', 'queued'].includes(job.state))" @click="clearHistory">清空记录</el-button>
+            <el-button text @click="refresh">刷新</el-button>
+          </div>
         </div>
         <p v-if="historyError" class="hint">{{ historyError }}</p>
         <p v-if="!visibleJobs.length" class="hint">执行任务后，结果会显示在这里。</p>
@@ -331,6 +337,8 @@ const formContainer = computed(() => mode === 'accounts' ? {
 } : { class: 'panel', 'aria-labelledby': 'command-heading' })
 const savingGroup = ref(false)
 const maintenanceError = ref('')
+const removingAccount = ref(false)
+const clearingHistory = ref(false)
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
 const checkClock = ref(Date.now())
 const checkFreshness = 60 * 60 * 1000
@@ -339,13 +347,13 @@ const tableAccounts = computed(() => {
   const rows = [...accountOrder.items.value]
   const saved = new Set(rows.map(accountRowKey))
   for (const job of jobs.value) {
-    if (job.action !== 'login' || job.state === 'cancelled' || !job.account || job.group_id == null) continue
+    if (job.action !== 'login' || !job.account || job.group_id == null) continue
     if (!groups.value.some(group => group.id === job.group_id)) continue
     const row = { platform: job.platform, alias: job.account, group_id: job.group_id, loginState: job.state }
     const key = accountRowKey(row)
     if (saved.has(key)) continue
     saved.add(key)
-    rows.push(row)
+    if (!['cancelled', 'finished'].includes(job.state)) rows.push(row)
   }
   return rows.filter(row => !accountPageGroupIds.value.length || accountPageGroupIds.value.includes(row.group_id))
 })
@@ -784,6 +792,53 @@ function updateSession(row) {
   accountGroup.value = row.group_id
   submitError.value = ''
   accountDialog.value = true
+}
+
+async function removeAccount(row) {
+  if (removingAccount.value) return
+  try {
+    await ElMessageBox.confirm(`移除「${row.alias}」并删除已保存的登录会话？`, '移除账号', {
+      type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  removingAccount.value = true
+  maintenanceError.value = ''
+  try {
+    await request('/account-maintenance/account', jsonOptions('DELETE', { platform: row.platform, alias: row.alias }))
+    maintenanceRevision++
+    maintenance.value.accounts = maintenance.value.accounts.filter(account => accountRowKey(account) !== accountRowKey(row))
+    await refreshMaintenance(true)
+  } catch (error) {
+    maintenanceError.value = error.message
+  } finally {
+    removingAccount.value = false
+  }
+}
+
+async function clearHistory() {
+  if (clearingHistory.value) return
+  try {
+    await ElMessageBox.confirm('清空已结束的登录和检查记录？进行中的任务会保留。', '清空任务记录', {
+      type: 'warning', confirmButtonText: '清空', cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  clearingHistory.value = true
+  try {
+    const { removed } = await request('/account-maintenance/jobs', {
+      method: 'DELETE', headers: { 'X-SAU-Web': '1' },
+    })
+    jobsRevision++
+    jobs.value = jobs.value.filter(job => !removed.includes(job.id))
+    await refresh()
+  } catch (error) {
+    historyError.value = error.message
+  } finally {
+    clearingHistory.value = false
+  }
 }
 
 function trackJob(job) {

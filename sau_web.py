@@ -135,6 +135,7 @@ def enforce_member_endpoints():
         "cancel_video_target": ("/publish-video",),
         "preview_batch_video": ("/publish-video",),
         "cancel_login": ("/accounts",),
+        "clear_account_jobs": ("/accounts",),
     }
     if endpoint in permissions:
         require_menu(*permissions[endpoint])
@@ -700,6 +701,50 @@ def move_account():
             return jsonify(error=str(exc)), 400
         except OSError:
             return jsonify(error="移动会话文件失败"), 500
+    return jsonify(ok=True)
+
+
+@web.delete("/account-maintenance/account")
+def remove_integrated_account():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="请求参数无效"), 400
+    platform, alias = body.get("platform"), body.get("alias")
+    if (not isinstance(platform, str) or platform not in command_catalog()[1]
+            or platform == "article" or not isinstance(alias, str) or not account_name(alias)):
+        return jsonify(error="平台或账号无效"), 400
+    with jobs_lock:
+        if account_check_lock.locked() or any(job["state"] in {"queued", "running"} for job in jobs.values()):
+            return jsonify(error="请等待当前任务完成后再移除账号"), 409
+        if alias not in account_aliases(platform):
+            return jsonify(error="账号不存在"), 404
+        cookies = Path(BASE_DIR) / "cookies"
+        filename = f"{platform}_{alias}.json"
+        try:
+            with TemporaryDirectory(prefix=".removed-account-", dir=cookies) as staging:
+                moved = []
+                try:
+                    with account_database(BASE_DIR) as connection:
+                        connection.execute("BEGIN IMMEDIATE")
+                        for folder in [cookies, *cookies.iterdir()]:
+                            if folder.is_symlink() or not folder.is_dir():
+                                continue
+                            cookie = folder / filename
+                            for path in (cookie, cookie.with_suffix(".identity.json")):
+                                if path.is_file() and not path.is_symlink():
+                                    target = Path(staging) / str(len(moved))
+                                    path.rename(target)
+                                    moved.append((path, target))
+                        for table in ("accounts", "account_remarks"):
+                            connection.execute(f"DELETE FROM {table} WHERE platform = ? AND alias = ?", (platform, alias))
+                except (OSError, sqlite3.Error):
+                    for path, staged in reversed(moved):
+                        staged.rename(path)
+                    raise
+        except (OSError, sqlite3.Error):
+            return jsonify(error="移除账号失败"), 500
     return jsonify(ok=True)
 
 
@@ -1332,6 +1377,20 @@ def job_collection():
         else:
             Thread(target=run_job, args=(job, argv), daemon=True).start()
         return jsonify(snapshot(job_id, job)), 202
+
+
+@web.delete("/account-maintenance/jobs")
+def clear_account_jobs():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with jobs_lock:
+        completed = [job_id for job_id, job in jobs.items()
+                     if job["action"] in {"check", "login"} and job_visibility(job)
+                     and job["state"] not in {"running", "queued"}]
+        for job_id in completed:
+            jobs[job_id]["temp"].cleanup()
+            del jobs[job_id]
+    return jsonify(removed=completed)
 
 
 def batch_targets(platform_keys, group_ids):

@@ -119,6 +119,33 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(result["state"], "cancelled")
             self.assertIn("认证已结束", result["log"])
 
+    def test_remove_integrated_account_and_clear_only_completed_account_jobs(self):
+        with TemporaryDirectory() as temp, patch("sau_web.BASE_DIR", Path(temp)), patch("sau_web.jobs", {}) as history:
+            cookies = Path(temp) / "cookies"
+            group = cookies / "旧目录"
+            group.mkdir(parents=True)
+            files = [cookies / "douyin_old.json", group / "douyin_old.json", group / "douyin_old.identity.json"]
+            other = group / "douyin_keep.json"
+            for path in [*files, other]:
+                path.touch()
+            endpoint = "/web/account-maintenance"
+            response = self.client.delete(endpoint + "/account", json={"platform": "douyin", "alias": "old"},
+                                          headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(any(path.exists() for path in files))
+            self.assertTrue(other.exists())
+
+            removed = Mock()
+            history.update({
+                "done": {"action": "login", "state": "failed", "temp": removed},
+                "active": {"action": "check", "state": "running"},
+                "published": {"action": "upload-video", "state": "finished"},
+            })
+            response = self.client.delete(endpoint + "/jobs", headers=self.headers)
+            self.assertEqual(response.get_json()["removed"], ["done"])
+            self.assertEqual(set(history), {"active", "published"})
+            removed.cleanup.assert_called_once()
+
     def test_multi_image_command_keeps_order_and_literal_title(self):
         parser, commands = command_catalog()
         with TemporaryDirectory() as path, app.test_request_context(
