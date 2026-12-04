@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
     COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
-    dismiss_wechat_editor_guide, open_wechat_cover_library,
+    dismiss_wechat_editor_guide, open_wechat_cover_library, wait_for_wechat_publish_button,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
@@ -56,6 +56,25 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_publish_uses_the_actionable_editor_button_and_checks_for_overlays(self):
+        page = Mock(evaluate=AsyncMock())
+        buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
+        buttons.evaluate_all = AsyncMock(return_value=["可用", "不可用"])
+        candidate = buttons.nth.return_value
+        candidate.click = AsyncMock()
+        self.assertIs(await wait_for_wechat_publish_button(page), candidate)
+        buttons.nth.assert_called_once_with(0)
+        candidate.click.assert_awaited_once_with(trial=True, timeout=1200)
+
+    async def test_disabled_publish_reports_the_platform_validation_message(self):
+        page = Mock(evaluate=AsyncMock())
+        buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
+        buttons.evaluate_all = AsyncMock(return_value=["不可用"])
+        page.locator.return_value.all_text_contents = AsyncMock(return_value=["请补充摘要", " 请补充摘要 "])
+        with self.assertRaisesRegex(RuntimeError, r"按钮均不可用。页面提示：请补充摘要$"):
+            await wait_for_wechat_publish_button(page, timeout=0)
+        buttons.nth.assert_not_called()
+
     async def test_cover_preview_waits_for_new_image_after_crop_confirmation(self):
         page = Mock()
         dialogs = page.locator.return_value

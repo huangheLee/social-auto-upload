@@ -155,6 +155,51 @@ async def confirm_wechat_cover_preview(page: Page, cover_box, previous) -> None:
     raise RuntimeError(f"微信公众号已确认图片库选图，但编辑器未显示可识别的封面预览{detail}")
 
 
+async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
+    """Only use the visible editor action before entering the publish dialogs."""
+    dialog_ancestors = '[role="dialog"] *, [aria-modal="true"] *, .weui-desktop-dialog__wrp *, .dialog *'
+    buttons = page.get_by_role("button", name="发表", exact=True).or_(
+        page.locator("button, a, [role='button']").filter(has_text=re.compile(r"^发表$"))
+    ).and_(page.locator(f":not({dialog_ancestors})")).filter(visible=True)
+    await page.evaluate("() => document.activeElement?.blur()")
+    deadline = monotonic() + timeout
+    states = []
+    while True:
+        states = await buttons.evaluate_all("""nodes => nodes.map(node => {
+            const disabled = node.closest(':disabled, [aria-disabled="true"], [disabled], .disabled, '
+                + '.is-disabled, .weui-desktop-btn_disabled, .weui-desktop-btn_loading, [aria-busy="true"]');
+            return disabled || getComputedStyle(node).pointerEvents === 'none' ? '不可用' : '可用';
+        })""")
+        enabled = [index for index, state in enumerate(states) if state == "可用"]
+        if len(enabled) == 1:
+            candidate = buttons.nth(enabled[0])
+            try:
+                # Check that the editor action can receive clicks without
+                # triggering submission or bypassing a blocking overlay.
+                await candidate.click(trial=True, timeout=1200)
+                return candidate
+            except BrowserTimeoutError:
+                pass
+        if monotonic() >= deadline:
+            break
+        await asyncio.sleep(0.35)
+
+    errors = page.locator(
+        '[role="alert"]:visible, .weui-desktop-form__tips:visible, .weui-desktop-form__error:visible, '
+        '.weui-desktop-form__msg:visible, .weui-desktop-toast:visible, .weui-desktop-dialog__title:visible'
+    )
+    hints = "；".join(dict.fromkeys(" ".join(value.split()) for value in await errors.all_text_contents() if value.strip()))
+    if not states:
+        reason = "编辑器内未找到可见的「发表」按钮"
+    elif not enabled:
+        reason = f"编辑器内 {len(states)} 个「发表」按钮均不可用"
+    elif len(enabled) > 1:
+        reason = "编辑器内有多个可用的「发表」按钮，无法确定目标"
+    else:
+        reason = "「发表」按钮被页面浮层遮挡或仍在加载"
+    raise RuntimeError(f"微信公众号未开始发表：{reason}" + (f"。页面提示：{hints[:240]}" if hints else ""))
+
+
 def build_article_url(token: str) -> str:
     """用当前会话 token 构造新建图文地址。"""
     return (f"https://mp.weixin.qq.com{WECHAT_ARTICLE_PATH}"
@@ -456,8 +501,8 @@ class WechatArticle:
                     return result
 
                 # 发表后依次处理创作来源声明、发表方式与群发确认；每步只点一次。
-                publish = page.get_by_role("button", name="发表", exact=True).last
-                await expect(publish).to_be_enabled(timeout=30000)
+                print("正在等待微信公众号编辑器的「发表」按钮可用。", flush=True)
+                publish = await wait_for_wechat_publish_button(page)
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 await publish.click()
@@ -514,7 +559,7 @@ class WechatArticle:
                 result["error"] = str(exc)
                 if submitted:
                     result["status"] = "submission_unknown"
-                elif result["status"] == "preparing":
+                elif result["status"] in {"preparing", "prepared"}:
                     result["status"] = "failed_before_submit"
                 if self.debug and page is not None:
                     screenshot = result_file.with_suffix(".error.png")
