@@ -614,6 +614,7 @@ class WebWorkspaceTests(unittest.TestCase):
                 "confirmed": "1", "config": json.dumps(config),
             })
             self.assertEqual(response.status_code, 202, response.get_json())
+            self.assertGreater(response.get_json()["created_at"], 0)
             kwargs = thread.call_args.kwargs
             kwargs["target"](*kwargs["args"])
             job = self.client.get("/web/jobs/" + response.get_json()["id"]).get_json()
@@ -698,6 +699,7 @@ class WebWorkspaceTests(unittest.TestCase):
                     execute.assert_not_called()
                     response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                     self.assertEqual(response.status_code, 202, response.get_json())
+                    self.assertGreater(response.get_json()["created_at"], 0)
                     url = "/web/jobs/" + response.get_json()["id"]
                     deadline = time.monotonic() + 5
                     while time.monotonic() < deadline:

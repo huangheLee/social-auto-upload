@@ -1289,10 +1289,11 @@ def snapshot(job_id, job, include_log=True):
     response = {
         "id": job_id, "platform": job["platform"], "action": job["action"],
         "state": job["state"], "code": job["code"], "artifacts": artifacts,
+        "created_at": job.get("created_at"),
     }
     if job.get("cancel_requested") and job["state"] == "running":
         response["stopping"] = True
-    if job.get("account") and job["action"] in {"check", "login"}:
+    if job.get("account"):
         response["account"] = job["account"]
         if job["action"] == "login":
             response["group_id"] = job.get("group_id")
@@ -1425,9 +1426,12 @@ def job_collection():
             **job_owner(group_ids),
             "platform": platform, "action": operation, "state": "running",
             "account": request.form.get("account"), "group_id": group_id,
+            "created_at": time(),
             "code": None, "log": deque(["服务器已接收任务，正在启动 CLI。\n"], maxlen=250), "temp": temp,
             "attachments": [file.filename for file in request.files.getlist("attachments")],
         }
+        if operation.startswith("upload-") and request.form.get("title"):
+            job["title"] = request.form["title"].strip()
         jobs[job_id] = job
         if commands:
             job["targets"] = [{"platform": platform, "alias": alias, "state": "queued"} for alias in aliases]
@@ -1817,6 +1821,7 @@ def submit_note_batch():
         job = {
             **job_owner(config["groups"]),
             "platform": "batch", "action": "publish-note", "state": "queued", "code": None,
+            "created_at": time(),
             "title": config["title"].strip(), "commands": commands, "attachments": [], "temp": temp,
             "targets": [{"platform": platform, "alias": alias, "state": "queued"}
                         for platform, alias, _ in commands],
@@ -1834,6 +1839,7 @@ def submit_video_batch():
     if request.form.get("confirmed") != "1":
         return jsonify(error="请确认发布范围"), 400
     prepared = []
+    created_at = time()
     directories = []
     row_number = None
     try:
@@ -1882,6 +1888,7 @@ def submit_video_batch():
             prepared.append({
                 **job_owner(config["groups"]),
                 "platform": "batch", "action": "upload-video", "state": "queued", "code": None,
+                "created_at": created_at,
                 "title": video_config["shared"]["title"], "author": author.strip(),
                 "description": video_config["shared"].get("desc", ""),
                 "duration": duration, "video_path": video_path,

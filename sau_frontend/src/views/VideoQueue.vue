@@ -17,42 +17,55 @@
     <p v-if="!taskCount && !loading && !loadError" class="queue-empty">暂无发布任务</p>
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
-    <article v-for="job in orderedHistory" :key="job.id" class="published-video-row video-columns"
+    <article v-for="job in orderedHistory" :key="job.id" class="queue-card"
       :aria-label="job.title || '发布任务'">
-      <section class="video-info" aria-label="作品信息">
-        <p><strong>标题：</strong>{{ job.title || '未填写' }}</p>
-        <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
-        <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
-        <p v-if="job.video_name"><strong>文件：</strong>{{ job.video_name }}</p>
-        <p v-if="job.duration"><strong>时长：</strong>{{ formatDuration(job.duration) }}</p>
-        <p v-if="job.has_video">
-          <strong>视频链接：</strong><a :href="`${api}/video-batches/${job.id}/video`"
-            target="_blank" rel="noopener noreferrer">打开视频</a>
-        </p>
-        <p v-if="kind === 'note' && ['queued', 'running'].includes(job.state)">
-          <el-button size="small" type="danger" plain :loading="stopping === job.id || job.stopping"
-            @click="stopNote(job)">强制停止</el-button>
-        </p>
-        <p v-for="name in job.artifacts || []" :key="name">
-          <a :href="`${api}/jobs/${job.id}/files/${name}`" download>下载任务结果</a>
-        </p>
-        <ul class="video-job-targets" aria-label="发布账号">
-          <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || ''}`">
-            <span>{{ platformLabel(target.platform) }}{{ target.alias ? ` · ${target.alias}` : '' }}</span>
-            <small>{{ states[target.state] }}</small>
+      <header class="queue-card-header">
+        <h3 class="queue-card-title">{{ job.title || '未填写标题' }}</h3>
+        <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
+          aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
+        <span v-else class="queue-card-time">时间未知</span>
+        <ul class="queue-card-accounts" aria-label="发布账号">
+          <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || target.account || ''}`">
+            <span>{{ platformLabel(target.platform) }}{{ target.alias || target.account ? ` · ${target.alias || target.account}` : '' }}</span>
+            <small v-if="job.targets?.length > 1">{{ states[target.state] }}</small>
             <el-button v-if="kind === 'video' && target.state === 'queued' && target.alias" type="danger" text size="small"
               :loading="cancelling === cancelTargetKey(job, target)"
               :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
               @click="cancelTarget(job, target)">取消排队</el-button>
           </li>
         </ul>
-      </section>
-      <section class="video-job-log" aria-label="发布日志">
-        <div class="log-toolbar"><h3>发布日志</h3><CopyLogButton :text="jobDetails[job.id]?.log" /></div>
-        <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
-      </section>
-      <TaskBrowser :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
-        :placeholder="job.state === 'queued' ? '排队中，开始后显示画面' : '任务已结束'" />
+        <el-tag class="queue-card-status" :type="stateColors[job.state] || 'info'" size="small" effect="light">
+          {{ job.stopping ? '正在停止' : states[job.state] }}
+        </el-tag>
+      </header>
+      <div class="queue-card-content" :class="{ 'with-browser': ['queued', 'running'].includes(job.state) }">
+        <section class="video-job-log" aria-label="发布日志">
+          <div class="log-toolbar">
+            <h3>发布日志</h3>
+            <div class="log-actions">
+              <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
+                :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
+              <CopyLogButton :text="jobDetails[job.id]?.log" />
+            </div>
+          </div>
+          <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
+          <details v-if="job.author || job.description || job.video_name || job.duration || job.has_video || job.artifacts?.length"
+            class="job-materials">
+            <summary>作品信息与文件</summary>
+            <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
+            <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
+            <p v-if="job.video_name"><strong>文件：</strong>{{ job.video_name }}</p>
+            <p v-if="job.duration"><strong>时长：</strong>{{ formatDuration(job.duration) }}</p>
+            <p v-if="job.has_video"><a :href="`${api}/video-batches/${job.id}/video`" target="_blank" rel="noopener noreferrer">打开视频</a></p>
+            <p v-for="name in job.artifacts || []" :key="name">
+              <a :href="`${api}/jobs/${job.id}/files/${name}`" download>下载任务结果</a>
+            </p>
+          </details>
+        </section>
+        <TaskBrowser v-if="['queued', 'running'].includes(job.state)"
+          :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
+          placeholder="排队中，开始后显示画面" />
+      </div>
     </article>
   </section>
 </template>
@@ -88,6 +101,14 @@ let active = false
 let revision = 0
 
 const states = { queued: '排队中', running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已取消' }
+const stateColors = { queued: 'info', running: 'warning', finished: 'success', failed: 'danger', cancelled: 'info' }
+const startedAtFormatter = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+function formatStartedAt(timestamp) {
+  return startedAtFormatter.format(timestamp * 1000)
+}
 const history = computed(() => jobs.value.filter(job => kind.value === 'video'
   ? job.action === 'upload-video' : ['publish-note', 'upload-note', 'upload-article'].includes(job.action)))
 const orderedHistory = computed(() => [
@@ -217,7 +238,7 @@ onDeactivated(() => {
 
 <style scoped>
 .video-queue { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
-.surface { background: white; border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.5vw, 28px); box-shadow: 0 4px 16px #15294208; }
+.surface { background: #eef3f7; border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.5vw, 28px); box-shadow: 0 4px 16px #15294208; }
 .section-heading, .log-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .section-heading { margin-bottom: 15px; }
 h2 { margin: 0; font-size: 18px; }
@@ -231,18 +252,36 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .queue-warning span { white-space: normal; animation: none; } }
 .video-queue { container-type: inline-size; }
 .queue-empty { margin: 0; color: var(--muted); font-size: 13px; }
-.video-columns { display: grid; grid-template-columns: minmax(0, .5fr) minmax(0, 1.4fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
-.video-columns > * { min-width: 0; }
-.published-video-row { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
-.video-info p, .video-job-targets small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.video-info p { margin: 0 0 6px; }
-.video-info a { color: var(--accent); }
+.queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; overflow: hidden; }
+.queue-card-header {
+  display: grid; grid-template-columns: minmax(0, 1.35fr) max-content minmax(0, 1fr) max-content;
+  gap: 12px 18px; align-items: center; padding: 13px 16px; background: #f7f9fc; border-bottom: 1px solid var(--line);
+}
+.queue-card-title { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.queue-card-accounts { display: grid; gap: 3px; min-width: 0; list-style: none; padding: 0; margin: 0; font-size: 13px; }
+.queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.queue-card-accounts span { overflow-wrap: anywhere; }
+.queue-card-accounts small { color: var(--muted); }
+.queue-card-status { justify-self: end; }
+.queue-card-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
+.queue-card-content.with-browser { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.log-toolbar { margin-bottom: 8px; }
+.log-toolbar h3 { margin: 0; }
+.log-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.log-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.job-materials { margin-top: 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.job-materials summary { cursor: pointer; }
+.job-materials p { margin: 5px 0 0; }
+.job-materials a { color: var(--accent); }
 .published-video-description { white-space: pre-wrap; }
-.video-job-targets { display: grid; gap: 6px; list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); }
-.video-job-targets li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; font-size: 13px; }
-.video-job-targets span { overflow-wrap: anywhere; }
 .job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
-@container (max-width: 820px) {
-  .video-columns { grid-template-columns: minmax(0, 1fr); }
+@container (max-width: 700px) {
+  .queue-card-header { grid-template-columns: minmax(0, 1fr) max-content; }
+  .queue-card-title { grid-column: 1 / -1; }
+  .queue-card-time { grid-column: 1; }
+  .queue-card-accounts { grid-column: 1; }
+  .queue-card-status { grid-column: 2; grid-row: 2 / 4; }
+  .queue-card-content.with-browser { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
