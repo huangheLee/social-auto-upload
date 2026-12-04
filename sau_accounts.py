@@ -60,6 +60,13 @@ def account_database(base):
                 platform TEXT PRIMARY KEY,
                 settings TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS publish_field_rules (
+                platform TEXT NOT NULL,
+                action TEXT NOT NULL,
+                field TEXT NOT NULL,
+                rule TEXT NOT NULL,
+                PRIMARY KEY (platform, action, field)
+            );
         """)
         yield connection
 

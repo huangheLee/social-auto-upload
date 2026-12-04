@@ -14,6 +14,7 @@ TENCENT_SHORT_TITLE_RULE = (
     "中英文逗号统一替换为空格；留空时从作品标题生成。"
 )
 DOUYIN_NOTE_IMAGE_MAX = 35
+SHORT_TITLE_REPLACEMENTS = [[",", " "], ["，", " "], ["°C", "℃"], ["°c", "℃"]]
 
 # Bounds mirror the current uploaders. Unverified platform constraints are
 # intentionally left to the platform instead of being guessed here.
@@ -59,7 +60,8 @@ def field_constraints(platform, action, key):
     if (platform, action, key) == ("douyin", "upload-note", "images"):
         return {"maxItems": DOUYIN_NOTE_IMAGE_MAX}
     if (platform, action, key) == ("tencent", "upload-video", "short_title"):
-        return {"symbols": TENCENT_SHORT_TITLE_SYMBOLS}
+        return {"symbols": TENCENT_SHORT_TITLE_SYMBOLS, "min": 7, "max": 15, "mode": "characters",
+                "replacements": SHORT_TITLE_REPLACEMENTS, "collapseWhitespace": True}
     bounds = TEXT_BOUNDS.get((platform, action), {}).get(key)
     if bounds is None:
         return None
@@ -83,6 +85,8 @@ def length_rule(constraints):
 
 def field_rule(platform, action, key, kind):
     constraints = field_constraints(platform, action, key)
+    if (platform, action, key) == ("tencent", "upload-video", "short_title"):
+        return TENCENT_SHORT_TITLE_RULE
     if constraints and "max" in constraints:
         return length_rule(constraints)
     if action == "upload-video" and key in VIDEO_COVER_FIELDS:
@@ -95,8 +99,6 @@ def field_rule(platform, action, key, kind):
         return "须填写非空的视频简介。"
     if (platform, action, key) == ("dayu", "upload-video", "file"):
         return "支持本地上传或公开视频直链；必须提供视频封面、分类和信息来源。"
-    if (platform, action, key) == ("tencent", "upload-video", "short_title"):
-        return TENCENT_SHORT_TITLE_RULE
     if platform == "dayu" and key == "source_url":
         return "信息来源为转载时必填 HTTP 或 HTTPS 原文链接；其他来源留空。"
     if platform == "dayu" and key == "cover_indices":
@@ -176,3 +178,47 @@ def validate_publish_fields(platform, action, values):
         indices = values.get("cover_indices") or []
         if indices and (len(indices) not in {1, 3} or len(set(indices)) != len(indices) or min(indices) < 1):
             raise ValueError("正文封面序号须为 1 个或 3 个互不重复的正整数")
+
+
+def effective_field_constraints(platform, action, key, rule):
+    constraints = dict(field_constraints(platform, action, key) or {})
+    if rule.get("min") is not None:
+        constraints["min"] = max(rule["min"], constraints.get("min", 0))
+    if rule.get("max") is not None:
+        constraints["max"] = min(rule["max"], constraints.get("max", rule["max"]))
+    if rule.get("replacements"):
+        constraints["replacements"] = rule["replacements"] + constraints.get("replacements", [])
+    return constraints or None
+
+
+def prepare_publish_fields(platform, action, values, rules):
+    """Apply literal replacements once, then validate the value sent to the platform."""
+    result = values.copy()
+    keys = set(rules)
+    if (platform, action) == ("tencent", "upload-video"):
+        keys.add("short_title")
+    for key in sorted(keys):
+        value = result.get(key)
+        if not isinstance(value, str) or not value:
+            continue
+        constraint = effective_field_constraints(platform, action, key, rules.get(key, {})) or {}
+        for source, replacement in constraint.get("replacements", []):
+            value = value.replace(source, replacement)
+        if constraint.get("collapseWhitespace"):
+            value = " ".join(value.split())
+        mode = constraint.get("mode", "characters")
+        measured = value.strip() if key == "title" or mode != "characters" else value
+        length = len(measured)
+        if mode != "characters":
+            length = sum(.5 if ord(char) <= 255 else 1 for char in measured)
+            if mode == "half-rounded":
+                length = ceil(length)
+        label = FIELD_LABELS.get(key, key)
+        minimum, maximum = constraint.get("min"), constraint.get("max")
+        if minimum is not None and length < minimum:
+            raise ValueError(f"{label}最少 {minimum} 字，替换后当前 {length:g} 字")
+        if maximum is not None and length > maximum:
+            raise ValueError(f"{label}最多 {maximum} 字，替换后当前 {length:g} 字")
+        result[key] = value
+    validate_publish_fields(platform, action, result)
+    return result

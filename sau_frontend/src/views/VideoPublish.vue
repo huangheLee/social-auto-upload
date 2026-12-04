@@ -199,11 +199,14 @@
                     v-model="settings[item.key][field.key]" />
                   <el-input v-else :id="`${item.key}-${field.key}`" v-model="settings[item.key][field.key]"
                     :type="field.kind === 'number' ? 'number' : 'text'" :show-password="field.key === 'proxy'" />
-                  <small v-if="field.key === 'short_title' && field.rule" class="field-note">{{ field.rule }}</small>
+                  <small v-if="field.rule || field.customRule?.description" class="field-note">{{ fieldRuleHint(field) }}</small>
                 </label>
               </div>
             </section>
           </details>
+          <small v-for="hint in sharedFieldHints" :key="hint.key" class="field-note">
+            {{ hint.text }}
+          </small>
           <div v-if="error || progress || busy" class="publish-feedback">
             <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
             <span v-if="progress" role="status">{{ progress }}</span>
@@ -224,14 +227,15 @@
 </template>
 
 <script setup>
-import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
 import { Plus, UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { globalGroupId, usePageGroupIds } from '../stores/globalGroup'
 import OrderHandle from '../components/OrderHandle.vue'
-import { publishTextError } from '../utils/publishRules'
+import { notifyPublishQueued } from '../utils/publishQueueNotice'
+import { fieldRuleHint, publishTextError } from '../utils/publishRules'
 import { useDragOrder } from '../utils/listOrder'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -321,6 +325,10 @@ const advancedPlatformSettings = computed(() => options.value.filter(item => pla
     !common.has(field.key) && !platformPreferenceFields.has(field.key) && field.kind !== 'output' && !(collectionId.value && field.key === 'playlist')),
 })).filter(item => item.fields.length))
 const hasRequiredSettings = computed(() => advancedPlatformSettings.value.some(item => item.fields.some(field => field.required)))
+const sharedFieldHints = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key))
+  .flatMap(item => item.video.fields.filter(field => ['title', 'desc'].includes(field.key)
+    && (field.constraints || field.customRule?.description))
+    .map(field => ({ key: `${item.key}/${field.key}`, text: `${item.label} · ${field.label}，${fieldRuleHint(field)}` }))))
 const history = computed(() => jobs.value.filter(job => job.action === 'upload-video'))
 const queueCount = computed(() => history.value.reduce((sum, job) => sum
   + (job.targets?.length ? job.targets.filter(target => target.state === 'queued').length : Number(job.state === 'queued')), 0))
@@ -617,15 +625,7 @@ async function submit() {
     const ids = new Set(submitted.map(job => job.id))
     jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
     resetVideoDraft()
-    const notice = ElNotification({
-      title: '视频已提交',
-      message: h('span', ['视频已进入', h('a', {
-        href: router.resolve({ name: 'VideoQueue' }).href, onClick: () => notice.close(),
-      }, '发布队列')]),
-      type: 'success',
-      position: 'top-right',
-      duration: 8000,
-    })
+    notifyPublishQueued(router, 'video')
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
   } finally {
@@ -634,7 +634,7 @@ async function submit() {
   }
 }
 
-onMounted(async () => {
+onActivated(async () => {
   axios.get(api + '/collections').then(({ data }) => {
     collections.value = data.filter(item => item.kind === 'video')
   }).catch(cause => {
@@ -652,7 +652,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-  if (!disposed) timer = setInterval(refresh, 3000)
+  if (!disposed && !timer) timer = setInterval(refresh, 3000)
 })
 onUnmounted(() => {
   disposed = true

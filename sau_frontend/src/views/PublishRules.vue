@@ -24,7 +24,7 @@
         </el-table-column>
         <el-table-column label="内容规则" min-width="270">
           <template #default="{ row }">
-            <span>{{ row.rule }}</span>
+            <span>{{ fieldRuleHint(row) }}</span>
             <small v-if="row.help" class="rule-detail">{{ row.help }}</small>
             <details v-if="row.choices.length" class="rule-detail">
               <summary>可选值（{{ row.choices.length }}）</summary>
@@ -41,8 +41,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, ref, watch } from 'vue'
 import axios from 'axios'
+import { fieldRuleHint } from '../utils/publishRules'
 
 const publishActions = new Set(['upload-video', 'upload-note', 'upload-article'])
 const platforms = ref([])
@@ -57,7 +58,7 @@ watch(actions, list => {
   if (!list.some(action => action.key === actionKey.value)) actionKey.value = list[0]?.key || ''
 }, { flush: 'sync' })
 
-onMounted(async () => {
+onActivated(async () => {
   try {
     const { data } = await axios.get((import.meta.env.VITE_API_BASE_URL || '') + '/web/catalog')
     platforms.value = data.map(platform => ({

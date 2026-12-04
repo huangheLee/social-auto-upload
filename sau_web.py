@@ -35,7 +35,9 @@ from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
-from utils.publish_rules import FIELD_LABELS, field_rule, field_constraints, validate_publish_fields
+from utils.publish_rules import (
+    FIELD_LABELS, effective_field_constraints, field_rule, prepare_publish_fields, validate_publish_fields,
+)
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
 from utils.video_platform_options import (
     FIELDS as VIDEO_PLATFORM_FIELDS, LABELS as VIDEO_OPTION_LABELS, MANAGED_ARGUMENTS,
@@ -395,6 +397,7 @@ def no_cache(response):
 @web.get("/catalog")
 def catalog():
     _, platforms = command_catalog()
+    rules = stored_publish_rules()
     ordered_platforms = sorted(
         platforms.items(), key=lambda item: PLATFORM_PRIORITY.get(item[0], len(PLATFORM_PRIORITY)),
     )
@@ -421,7 +424,10 @@ def catalog():
                             "help": (action.help or "").replace("%%", "%"),
                             "label": FIELD_LABELS.get(action.dest, action.dest),
                             "rule": field_rule(platform, key, action.dest, field_type(action)),
-                            "constraints": field_constraints(platform, key, action.dest),
+                            "constraints": effective_field_constraints(
+                                platform, key, action.dest, rules.get((platform, key), {}).get(action.dest, {}),
+                            ),
+                            "customRule": rules.get((platform, key), {}).get(action.dest, {}),
                         }
                         for action in fields(command) if action.dest != "overwrite"
                         and not (action.dest == "headless" and action.option_strings == ["--headless"])
@@ -432,6 +438,52 @@ def catalog():
         }
         for platform, commands in ordered_platforms
     ])
+
+
+def stored_publish_rules():
+    rules = {}
+    with account_database(BASE_DIR) as connection:
+        for row in connection.execute("SELECT platform, action, field, rule FROM publish_field_rules"):
+            rules.setdefault((row["platform"], row["action"]), {})[row["field"]] = json.loads(row["rule"])
+    return rules
+
+
+@web.put("/platform-field-rules/<platform>/<operation>/<key>")
+def save_publish_field_rule(platform, operation, key):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    _, commands = command_catalog()
+    if (platform not in commands or operation not in {"upload-video", "upload-note", "upload-article"}
+            or operation not in commands[platform].choices):
+        abort(404)
+    selected = next((action for action in fields(commands[platform].choices[operation]) if action.dest == key), None)
+    if selected is None or key == "overwrite":
+        abort(404)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or body.keys() - {"min", "max", "replacements", "description"}:
+        return jsonify(error="字段规则无效"), 400
+    minimum, maximum = body.get("min"), body.get("max")
+    replacements, description = body.get("replacements", []), body.get("description", "")
+    if (any(value is not None and (type(value) is not int or not 0 <= value <= 100000) for value in (minimum, maximum))
+            or not isinstance(description, str) or len(description) > 1000 or "\0" in description
+            or not isinstance(replacements, list) or len(replacements) > 30
+            or any(not isinstance(pair, list) or len(pair) != 2 or not pair[0]
+                   or any(not isinstance(value, str) or len(value) > 200 or "\0" in value for value in pair)
+                   for pair in replacements)):
+        return jsonify(error="请检查字数限制、规则说明和替换文本"), 400
+    if (minimum is not None or maximum is not None or replacements) and (
+            field_type(selected) != "text" or key == "account" or selected.nargs in {"+", "*"}):
+        return jsonify(error="字数限制和替换只适用于单值文本字段"), 400
+    rule = {"min": minimum, "max": maximum, "replacements": replacements, "description": description.strip()}
+    effective = effective_field_constraints(platform, operation, key, rule) or {}
+    if "min" in effective and "max" in effective and effective["min"] > effective["max"]:
+        return jsonify(error="最短和最长字数与平台内置限制冲突"), 400
+    with account_database(BASE_DIR) as connection:
+        connection.execute("""
+            INSERT INTO publish_field_rules (platform, action, field, rule) VALUES (?, ?, ?, ?)
+            ON CONFLICT(platform, action, field) DO UPDATE SET rule = excluded.rule
+        """, (platform, operation, key, json.dumps(rule, ensure_ascii=False)))
+    return jsonify(rule=rule, constraints=effective or None)
 
 
 @web.get("/accounts/<platform>")
@@ -1330,7 +1382,13 @@ def job_collection():
         argv = command_args(platform, operation, platforms[platform].choices[operation], Path(temp.name),
                             account=aliases[0] if group_publish else None)
         parsed = parser.parse_args(argv)
-        validate_publish_fields(platform, operation, vars(parsed))
+        raw_values = vars(parsed)
+        rules = stored_publish_rules().get((platform, operation), {}) if operation.startswith("upload-") else {}
+        prepared = prepare_publish_fields(platform, operation, raw_values, rules)
+        changed = {f"--{key.replace('_', '-')}": value for key, value in prepared.items()
+                   if value != raw_values.get(key)}
+        argv = [f"{flag}={changed[flag]}" if separator and flag in changed else argument
+                for argument in argv for flag, separator, _ in [argument.partition("=")]]
         commands = []
         if len(aliases) > 1:
             account_index = argv.index(f"--account={aliases[0]}")
@@ -1417,7 +1475,7 @@ def validate_group_publish(platform, group_id, aliases):
 
 
 def video_batch_commands(parser, commands, config, directory, *, media_suffix="", collection_mappings=None,
-                         platform_preferences=None):
+                         platform_preferences=None, publish_rules=None):
     keys = config.get("platforms")
     groups = config.get("groups")
     advanced = config.get("advanced", {})
@@ -1435,12 +1493,19 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
         platform_preferences = apply_video_overrides(
             video_platform_preferences(dict.fromkeys(keys)), config.get("publish_overrides", {}),
         )
+    if publish_rules is None:
+        publish_rules = stored_publish_rules()
+    prepared_values = {}
     for platform in dict.fromkeys(keys):
         settings = advanced.get(platform, {})
         if not isinstance(settings, dict):
             raise ValueError(f"{PLATFORM_NAMES[platform]}平台设置无效")
         try:
-            validate_publish_fields(platform, "upload-video", {**settings, **shared})
+            prepared_values[platform] = prepare_publish_fields(
+                platform, "upload-video", {**settings, **shared}, publish_rules.get((platform, "upload-video"), {}),
+            )
+            if not prepared_values[platform]["title"].strip():
+                raise ValueError("替换后标题为空")
         except ValueError as exc:
             raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
     targets = batch_targets(list(dict.fromkeys(keys)), groups)
@@ -1506,7 +1571,7 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
                 if collection_mappings is not None and key in {"collection", "playlist"}:
                     value = collection_mappings.get(platform)
                 else:
-                    value = shared.get(key) if key in VIDEO_SHARED_FIELDS else settings.get(key)
+                    value = prepared_values[platform].get(key)
                 if isinstance(value, (str, int)) and not isinstance(value, bool) and (value != "" or action.required):
                     argv.append(f"{flag}={value}")
         by_platform[platform] = argv
@@ -1516,7 +1581,8 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
         if any("\x00" in value for value in argv):
             raise ValueError("参数包含无效字符")
         try:
-            parser.parse_args(argv)
+            parsed = parser.parse_args(argv)
+            validate_publish_fields(platform, "upload-video", vars(parsed))
         except ValueError as exc:
             raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
         result.append((platform, alias, argv))
@@ -1652,6 +1718,7 @@ def note_batch_commands(parser, catalog, config, directory):
         if document and any(not image.is_relative_to(article.resolve()) for image in document.images):
             raise ValueError("正文配图必须来自本次上传的素材")
 
+    rules = stored_publish_rules()
     commands = []
     for index, (platform, alias) in enumerate(targets, start=1):
         operation = "upload-note" if "upload-note" in catalog[platform].choices else "upload-article"
@@ -1662,8 +1729,16 @@ def note_batch_commands(parser, catalog, config, directory):
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
             commands.append((platform, alias, None))
             continue
-        argv = [platform, operation, f"--account={alias}", f"--title={title.strip()}"]
         shared = {"note": body, "images": images, "cover": cover_path, "content_file": article_path}
+        try:
+            values = prepare_publish_fields(
+                platform, operation, {**settings, **shared, "title": title.strip()}, rules.get((platform, operation), {}),
+            )
+            if not values["title"].strip():
+                raise ValueError("替换后标题为空")
+        except ValueError as exc:
+            raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
+        argv = [platform, operation, f"--account={alias}", f"--title={values['title']}"]
         visited = {"account", "title", "overwrite"}
         for action in fields(command):
             key = action.dest
@@ -1672,7 +1747,7 @@ def note_batch_commands(parser, catalog, config, directory):
             visited.add(key)
             flag = action.option_strings[0]
             kind = field_type(action)
-            value = shared[key] if key in shared else settings.get(key)
+            value = values.get(key)
             if kind == "file":
                 if key == "notef":
                     override = request.files.get(f"file.{platform}.{key}")
@@ -1781,6 +1856,7 @@ def submit_video_batch():
             video_platform_preferences(key for key, command in commands.items() if "upload-video" in command.choices),
             config.get("publish_overrides", {}),
         )
+        publish_rules = stored_publish_rules()
         for index, row in enumerate(rows if rows is not None else [{}]):
             row_number = index + 1 if rows is not None else None
             author = row.get("author", "")
@@ -1799,6 +1875,7 @@ def submit_video_batch():
                 media_suffix=f".{index}" if rows is not None else "",
                 collection_mappings=collection_mappings,
                 platform_preferences=preferences,
+                publish_rules=publish_rules,
             )
             duration = video_duration(row.get("duration", config.get("duration")), video_path)
             temp.link_other_groups()

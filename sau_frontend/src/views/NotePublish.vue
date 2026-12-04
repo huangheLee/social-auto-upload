@@ -58,6 +58,7 @@
           <p v-else-if="missing.length" class="scope-status scope-status-error" role="status">
             {{ groupIds.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : '请选择有发布账号的分组。' }}
           </p>
+          <small v-for="hint in sharedFieldHints" :key="hint.key" class="hint">{{ hint.text }}</small>
         </section>
 
         <section class="surface artwork" aria-labelledby="note-cover-label">
@@ -109,7 +110,7 @@
                 <input v-else-if="field.kind === 'schedule'" v-model="settings[item.key][field.key]" type="datetime-local">
                 <el-input v-else v-model="settings[item.key][field.key]"
                   :type="field.kind === 'number' && !field.multiple ? 'number' : 'text'" />
-                <small v-if="field.help">{{ field.help }}</small>
+                <small v-if="field.rule || field.help">{{ fieldRuleHint(field) || field.help }}</small>
               </label>
             </fieldset>
           </div>
@@ -127,17 +128,20 @@
 </template>
 
 <script setup>
-import { publishTextError } from '../utils/publishRules'
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { fieldRuleHint, publishTextError } from '../utils/publishRules'
+import { computed, onActivated, onUnmounted, reactive, ref, watch } from 'vue'
 import { Picture } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
+import { useRouter } from 'vue-router'
+import { notifyPublishQueued } from '../utils/publishQueueNotice'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import { usePageGroupIds } from '../stores/globalGroup'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
+const router = useRouter()
 const catalog = ref([])
 const accounts = ref([])
 const groups = ref([])
@@ -209,6 +213,9 @@ const settingsPlatforms = computed(() => selectedPlatforms.value.map(item => ({
   ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
     && (field.key !== 'theme' || /\.md(?:own|arkdown)?$/i.test(original.value?.name || ''))),
 })).filter(item => item.fields.length))
+const sharedFieldHints = computed(() => selectedPlatforms.value.flatMap(item => item.action.fields
+  .filter(field => ['title', 'note'].includes(field.key) && (field.constraints || field.customRule?.description))
+  .map(field => ({ key: `${item.key}/${field.key}`, text: `${item.label} · ${field.label}，${fieldRuleHint(field)}` }))))
 const hasArticles = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-article'))
 const hasImageNotes = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-note'))
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
@@ -353,7 +360,7 @@ async function submit() {
   }
   for (const item of selectedPlatforms.value) {
     const warning = publishTextError(item.action.fields, {
-      ...advanced[item.key], title: title.value.trim(),
+      ...advanced[item.key], title: title.value.trim(), note: text,
       images: [cover.value, ...images.value, ...files.values()].filter(Boolean),
     })
     if (warning) {
@@ -388,7 +395,7 @@ async function submit() {
       },
     })
     jobs.value = [response.data, ...jobs.value.filter(job => job.id !== response.data.id)]
-    ElMessage.success('图文任务已提交')
+    notifyPublishQueued(router, 'note')
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
   } finally {
@@ -396,7 +403,7 @@ async function submit() {
     submitting.value = false
   }
 }
-onMounted(async () => {
+onActivated(async () => {
   try {
     const { data } = await axios.get(api + '/catalog')
     catalog.value = data.flatMap(item => {
@@ -409,7 +416,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-  if (!disposed) timer = setInterval(refresh, 3000)
+  if (!disposed && !timer) timer = setInterval(refresh, 3000)
 })
 onUnmounted(() => {
   disposed = true

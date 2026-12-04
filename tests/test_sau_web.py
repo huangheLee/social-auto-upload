@@ -646,6 +646,12 @@ class WebWorkspaceTests(unittest.TestCase):
                     "platforms": ["douyin", "kuaishou"], "groups": [group_id],
                     "targets": selected, "shared": {"title": "标题", "collection": "合集"},
                 }
+                rule_path = "/web/platform-field-rules/kuaishou/upload-video/title"
+                rule = {"min": 3, "max": 5, "replacements": [["标题", "替换标题"]], "description": "测试发布规则"}
+                self.assertEqual(self.client.put(rule_path, json=rule, headers=self.headers).status_code, 200)
+                kuaishou_catalog = next(item for item in self.client.get("/web/catalog").get_json() if item["key"] == "kuaishou")
+                video_fields = next(action["fields"] for action in kuaishou_catalog["actions"] if action["key"] == "upload-video")
+                self.assertEqual(next(field["customRule"] for field in video_fields if field["key"] == "title"), rule)
                 preferences = "/web/video-platform-preferences"
                 platforms = {row["key"]: row for row in self.client.get(preferences).get_json()["platforms"]}
                 self.assertEqual(platforms["tencent"]["settings"]["originality"], "yes")
@@ -673,6 +679,11 @@ class WebWorkspaceTests(unittest.TestCase):
                             "cover": (io.BytesIO(cover.tobytes()), "cover.png")}
 
                 with patch("sau_web.execute_cli", side_effect=[0, 1]) as execute:
+                    invalid = data()
+                    invalid["config"] = json.dumps({**config, "shared": {"title": "短"}})
+                    rejected = self.client.post("/web/video-batches", data=invalid, headers=self.headers)
+                    self.assertEqual(rejected.status_code, 400)
+                    self.assertIn("快手：标题最少 3 字", rejected.get_json()["error"])
                     for width, height in ((400, 401), (401, 400)):
                         rejected = self.client.post("/web/video-batches", data=data(width, height), headers=self.headers)
                         self.assertEqual(rejected.status_code, 400)
@@ -702,6 +713,8 @@ class WebWorkspaceTests(unittest.TestCase):
                     self.assertEqual(*(args[args.index("--file") + 1] for args in argv))
                     self.assertEqual(*(args[args.index("--thumbnail") + 1] for args in argv))
                     self.assertIn("--allow-download=no", argv[0])
+                    self.assertIn("--title=标题", argv[0])
+                    self.assertIn("--title=替换标题", argv[1])
                     self.assertIn("--declaration=内容由AI生成", argv[0])
                     self.assertIn("--author-declaration=内容为AI生成", argv[1])
                     self.assertFalse(any(arg.startswith("--allow-download") for arg in argv[1]))

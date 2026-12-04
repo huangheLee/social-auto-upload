@@ -17,6 +17,7 @@
         </template>
       </el-table-column>
     </el-table>
+    <PlatformFieldRules />
   </main>
 </template>
 
@@ -24,6 +25,7 @@
 import { onActivated, reactive, ref } from 'vue'
 import axios from 'axios'
 import { workspaceRole } from '../stores/workspaceAccess'
+import PlatformFieldRules from '../components/PlatformFieldRules.vue'
 
 const endpoint = (import.meta.env.VITE_API_BASE_URL || '') + '/web/video-platform-preferences'
 const platforms = ref([])
