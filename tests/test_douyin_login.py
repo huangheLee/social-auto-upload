@@ -145,6 +145,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_web_login_waits_for_manual_verification_and_then_checks_session(self):
         page = Mock(url="https://creator.douyin.com/", is_closed=Mock(return_value=False))
+        page.locator.return_value.count = AsyncMock(return_value=0)
         page.get_by_text.return_value.first.is_visible = AsyncMock(side_effect=[
             douyin.PlaywrightError("Locator.is_visible: value: expected boolean, got object"), False,
         ])
@@ -161,6 +162,18 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(challenge.await_count, 5)
         page.context.cookies.assert_awaited_once()
         verify.assert_awaited_once_with(page, has_session=False)
+
+    async def test_web_login_pauses_traffic_while_douyin_reports_busy(self):
+        page = Mock(url="https://creator.douyin.com/")
+        page.locator.return_value.count = AsyncMock(return_value=1)
+        with patch.dict(douyin.os.environ, {douyin.LOGIN_BROWSER_ENV: "/browser"}):
+            result = await douyin._wait_for_douyin_login(
+                page, "account.json", {}, poll_interval=0, max_checks=9,
+            )
+        self.assertIn("系统繁忙", result["message"])
+        page.context.cookies.assert_not_called()
+        page.context.new_page.assert_not_called()
+        page.get_by_text.assert_not_called()
 
 
 class DouyinCookieCheckTests(unittest.IsolatedAsyncioTestCase):

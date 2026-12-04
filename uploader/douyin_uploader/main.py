@@ -39,6 +39,9 @@ DOUYIN_UPLOAD_INPUT = (
     'div[class^="container"] input[type="file"]'
 )
 DOUYIN_COOKIE_CHECK_TIMEOUT = 40
+DOUYIN_LOGIN_POLL_SECONDS = 2
+DOUYIN_LOGIN_TIMEOUT_SECONDS = 600
+DOUYIN_VERIFICATION_GRACE_SECONDS = 300
 DOUYIN_VIDEO_UPLOAD_TIMEOUT = 600
 DOUYIN_VIDEO_UPLOAD_RETRIES = 1
 DOUYIN_PUBLISH_CONFIRM_TIMEOUT = 120
@@ -250,6 +253,18 @@ async def _extract_douyin_qrcode_src(page: Page) -> str:
             continue
         src = await qrcode_img.get_attribute("src")
         if src:
+            if os.environ.get(LOGIN_BROWSER_ENV):
+                try:
+                    await qrcode_img.evaluate("""image => {
+                        const root = document.documentElement;
+                        if (!root.dataset.sauScanZoom && root.scrollWidth > root.clientWidth + 24) {
+                            root.dataset.sauScanZoom = '1';
+                            root.style.zoom = Math.max(0.6, root.clientWidth / root.scrollWidth);
+                        }
+                        image.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+                    }""", timeout=1500)
+                except (PlaywrightError, TimeoutError):
+                    pass
             return src
         last_err = RuntimeError(f"selector {sel} 命中但 src 为空")
 
@@ -361,22 +376,30 @@ async def _wait_for_douyin_login(
     next_probe = 0
     started_at = asyncio.get_running_loop().time()
     deadline = started_at + poll_interval * max_checks
-    verification_deadline = None
     refresh_attempted = False
     expired_qrcode_src = None
     next_auto_refresh_at = 0
     challenge_clear_polls = 0
+    busy_page = False
     for attempt in count():
         now = asyncio.get_running_loop().time()
-        if verification_deadline is not None:
-            if now >= verification_deadline:
-                break
-        elif attempt >= max_checks or (poll_interval > 0 and now >= deadline):
+        if (poll_interval > 0 and now >= deadline) or (poll_interval == 0 and attempt >= max_checks):
             break
 
         try:
+            if web_browser:
+                busy = bool(await page.locator(
+                    ':text-matches("系统繁忙.{0,30}(重启应用|刷新页面)"):visible'
+                ).count())
+                if busy:
+                    if not busy_page:
+                        douyin_logger.warning(_msg("⚠️", "抖音提示系统繁忙，已暂停自动刷新和后台检查，等待页面恢复"))
+                    busy_page = True
+                    await asyncio.sleep(poll_interval)
+                    continue
+                busy_page = False
             has_challenge = await _has_douyin_login_challenge(page)
-        except PlaywrightError:
+        except (PlaywrightError, TimeoutError):
             if page.is_closed():
                 raise
             await asyncio.sleep(poll_interval)
@@ -389,7 +412,7 @@ async def _wait_for_douyin_login(
                 douyin_logger.warning(_msg("⚠️", f"检测到抖音短信或安全验证，请在{browser_location}中完成确认"))
                 saw_2fa = True
                 if web_browser and poll_interval > 0:
-                    verification_deadline = max(deadline, now + 180)
+                    deadline = max(deadline, now + DOUYIN_VERIFICATION_GRACE_SECONDS)
             if web_browser:
                 await asyncio.sleep(poll_interval)
                 continue
@@ -412,7 +435,7 @@ async def _wait_for_douyin_login(
                 saw_scan = await page.get_by_text(
                     re.compile(r"^(已扫码|扫码成功|请在手机上确认|请在抖音(?:APP| App)上确认登录)[！!。]?$")
                 ).first.is_visible()
-            except PlaywrightError:
+            except (PlaywrightError, TimeoutError):
                 if page.is_closed():
                     raise
                 douyin_logger.debug("暂时无法读取抖音扫码提示，继续等待")
@@ -422,11 +445,19 @@ async def _wait_for_douyin_login(
                 douyin_logger.info(_msg("📱", "抖音登录页已收到扫码，请在手机上确认登录"))
 
         if attempt >= next_probe:
-            cookies = await page.context.cookies([DOUYIN_UPLOAD_URL])
+            try:
+                cookies = await asyncio.wait_for(page.context.cookies([DOUYIN_UPLOAD_URL]), timeout=5)
+            except (PlaywrightError, TimeoutError):
+                if page.is_closed():
+                    raise
+                await asyncio.sleep(poll_interval)
+                continue
             has_session = any(cookie["name"] in {"sessionid", "sessionid_ss"} and cookie["value"] for cookie in cookies)
             if has_session and not saw_session:
                 douyin_logger.info(_msg("🔍", "已收到抖音登录会话"))
                 saw_session = True
+                if web_browser and poll_interval > 0:
+                    deadline = max(deadline, now + DOUYIN_VERIFICATION_GRACE_SECONDS)
             if has_session:
                 try:
                     confirmed_here = await asyncio.wait_for(_douyin_current_page_confirms_login(page), timeout=3)
@@ -435,9 +466,7 @@ async def _wait_for_douyin_login(
                 if confirmed_here:
                     douyin_logger.success(_msg("🥳", "已在当前抖音创作者中心页面确认登录"))
                     return _build_login_result(True, "success", "抖音扫码登录成功", account_file, qrcode_info, page.url)
-            # Some layouts update neither the QR screen nor the cookies visible on this URL.
-            # Probe occasionally even without those signals, while leaving the QR tab open.
-            if has_session or saw_scan or (web_browser and saw_2fa) or attempt >= 7:
+            if has_session or saw_scan or (web_browser and saw_2fa) or (not web_browser and attempt >= 7):
                 next_probe = attempt + 7
                 douyin_logger.info(_msg("🔍", "正在用当前会话验证抖音创作者中心"))
                 if await _verify_douyin_login_in_context(page, has_session=has_session):
@@ -449,7 +478,7 @@ async def _wait_for_douyin_login(
         new_src = None
         try:
             qr_expired = await expired.is_visible()
-        except PlaywrightError:
+        except (PlaywrightError, TimeoutError):
             if page.is_closed():
                 raise
             await asyncio.sleep(poll_interval)
@@ -466,7 +495,7 @@ async def _wait_for_douyin_login(
                     douyin_logger.warning(_msg("⚠️", "抖音提示二维码失效，正在等待新二维码"))
                     try:
                         new_src = await _refresh_expired_douyin_qrcode(page, expired, expired_qrcode_src)
-                    except (TimeoutError, PlaywrightTimeoutError, RuntimeError):
+                    except (TimeoutError, PlaywrightError, RuntimeError):
                         pass
                 if not new_src:
                     douyin_logger.warning(_msg("⚠️", "未取得新二维码，请在登录窗口手动刷新"))
@@ -475,7 +504,7 @@ async def _wait_for_douyin_login(
                 candidate = await asyncio.wait_for(_extract_douyin_qrcode_src(page), timeout=3)
                 if candidate != expired_qrcode_src:
                     new_src = candidate
-            except (TimeoutError, PlaywrightTimeoutError, RuntimeError):
+            except (TimeoutError, PlaywrightError, RuntimeError):
                 pass
         if new_src:
             qrcode_info = await _save_douyin_qrcode(
@@ -487,7 +516,9 @@ async def _wait_for_douyin_login(
 
         await asyncio.sleep(poll_interval)
 
-    if saw_2fa:
+    if busy_page:
+        message = "等待期间抖音持续提示系统繁忙，请稍后再试"
+    elif saw_2fa:
         message = "等待抖音安全验证超时"
     elif saw_scan or saw_session:
         message = "抖音已收到扫码或会话信号，但创作者中心验证超时"
@@ -533,8 +564,8 @@ async def _fit_douyin_login_window(page):
 async def douyin_cookie_gen(
     account_file,
     qrcode_callback=None,
-    poll_interval: int = 2,
-    max_checks: int = 60,
+    poll_interval: int = DOUYIN_LOGIN_POLL_SECONDS,
+    max_checks: int = DOUYIN_LOGIN_TIMEOUT_SECONDS // DOUYIN_LOGIN_POLL_SECONDS,
     headless: bool = LOCAL_CHROME_HEADLESS,
     cdp_url: str | None = None,
 ):
@@ -576,7 +607,7 @@ async def douyin_cookie_gen(
             start_login_view(page, "douyin")
             qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_callback=qrcode_callback)
             qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
-            douyin_logger.info(_msg("🧍", "请扫码，正在等待登录完成"))
+            douyin_logger.info(_msg("🧍", f"请扫码，正在等待登录完成（扫码等待时间 {poll_interval * max_checks} 秒）"))
             result = await _wait_for_douyin_login(
                 page,
                 account_file,
@@ -591,7 +622,8 @@ async def douyin_cookie_gen(
             if result["success"]:
                 await context.storage_state(path=account_file)
         except Exception as exc:
-            result = _build_login_result(False, "failed", str(exc), account_file, current_url=page.url if "page" in locals() else "")
+            message = str(exc).strip() or f"抖音登录过程中发生 {type(exc).__name__}"
+            result = _build_login_result(False, "failed", message, account_file, current_url=page.url if "page" in locals() else "")
         finally:
             if remove_qrcode_file(qrcode_path):
                 douyin_logger.info(_msg("🧹", f"临时二维码文件已清理: {qrcode_path}"))
