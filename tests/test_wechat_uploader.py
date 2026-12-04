@@ -11,6 +11,7 @@ from patchright.async_api import TimeoutError as BrowserTimeoutError
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
     COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
+    confirm_wechat_cover_upload_ready,
     dismiss_wechat_editor_guide, log_wechat_failure_html, open_wechat_cover_library, set_wechat_source_declaration,
     wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
 )
@@ -227,11 +228,13 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
     async def test_cover_library_selects_existing_file_by_name(self):
         page = Mock()
         library = page.locator.return_value.filter.return_value
+        library.wait_for = AsyncMock()
         cards = library.locator.return_value
         named = cards.filter.return_value
         named.first.wait_for = AsyncMock()
         named.count = AsyncMock(return_value=3)
         named.and_.return_value.count = AsyncMock(return_value=0)
+        cards.and_.return_value.evaluate_all = AsyncMock(return_value=[["Snipaste_261204_173635.jpg", "thumbnail"]])
         thumb = named.first.locator.return_value
         thumb.click = AsyncMock()
         next_step = cards.get_by_role.return_value
@@ -248,10 +251,11 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
     async def test_cover_library_advances_when_upload_has_already_selected_the_card(self):
         page = Mock()
         library = page.locator.return_value.filter.return_value
+        library.wait_for = AsyncMock()
         cards = Mock()
         footer = Mock()
         file_input = Mock(count=AsyncMock(return_value=1), set_input_files=AsyncMock())
-        library.locator.side_effect = [cards, file_input, footer]
+        library.locator.side_effect = [cards, file_input, footer, Mock(count=AsyncMock(return_value=0))]
         library.get_by_text.return_value.filter.return_value.count = AsyncMock(return_value=0)
         named = cards.filter.return_value
         named.first.wait_for = AsyncMock(side_effect=BrowserTimeoutError("没有同名封面"))
@@ -259,16 +263,54 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         named.count = AsyncMock(return_value=1)
         selected = cards.and_.return_value
         selected.count = AsyncMock(return_value=0)
+        selected.evaluate_all = AsyncMock(return_value=[["封面.jpg", "thumbnail"]])
         named.and_.return_value.count = AsyncMock(return_value=1)
         footer.get_by_role.return_value.click = AsyncMock()
+        footer.get_by_role.return_value.is_enabled = AsyncMock(return_value=True)
         article = WechatArticle(title="标题", content_file=Path("正文.txt"), account_file=Path("account.json"),
                                 cover=Path("封面.jpg"))
-        with patch("uploader.wechat_uploader.article.expect") as expect:
+        with (
+            patch("uploader.wechat_uploader.article.expect") as expect,
+            patch("uploader.wechat_uploader.article.asyncio.sleep", new_callable=AsyncMock),
+        ):
             expect.return_value.to_have_count = AsyncMock()
             await article.select_uploaded_cover(page)
         file_input.set_input_files.assert_awaited_once_with(str(article.cover))
         named.first.locator.assert_not_called()
         footer.get_by_role.return_value.click.assert_awaited_once()
+
+    async def test_cover_upload_readiness_waits_for_three_stable_checks(self):
+        library = Mock()
+        progress = library.get_by_text.return_value.filter.return_value
+        progress.count = AsyncMock(side_effect=[1, 0, 0, 0, 0])
+        library.locator.return_value.count = AsyncMock(return_value=0)
+        selected = [["封面.jpg", "background-image: url(cover.jpg)"]]
+        cards = Mock(evaluate_all=AsyncMock(return_value=selected))
+        next_step = Mock(is_enabled=AsyncMock(side_effect=[False, True, True, True]))
+        with patch("uploader.wechat_uploader.article.asyncio.sleep", new_callable=AsyncMock):
+            self.assertEqual(await confirm_wechat_cover_upload_ready(library, cards, next_step, "selection"), selected)
+        self.assertEqual(cards.evaluate_all.await_count, 5)
+
+    async def test_cover_library_retries_next_when_same_selection_is_still_visible(self):
+        page = Mock()
+        library = page.locator.return_value.filter.return_value
+        library.is_visible = AsyncMock(return_value=True)
+        library.wait_for = AsyncMock(side_effect=[BrowserTimeoutError("仍在选择图片"), None])
+        cards, footer, mask = Mock(), Mock(), Mock(count=AsyncMock(return_value=1))
+        library.locator.side_effect = [cards, footer, mask]
+        named = cards.filter.return_value
+        named.first.wait_for = AsyncMock()
+        named.count = AsyncMock(return_value=1)
+        named.and_.return_value.count = AsyncMock(return_value=1)
+        cards.and_.return_value.evaluate_all = AsyncMock(return_value=[["封面.jpg", "thumbnail"]])
+        next_step = footer.get_by_role.return_value
+        next_step.click = AsyncMock()
+        article = Mock(cover=Path("封面.jpg"), upload_cover_to_library=AsyncMock())
+        with patch("uploader.wechat_uploader.article.expect") as expect:
+            expect.return_value.to_have_count = AsyncMock()
+            await WechatArticle.select_uploaded_cover(article, page)
+        self.assertEqual(next_step.click.await_count, 2)
+        article.upload_cover_to_library.assert_not_awaited()
 
     async def test_cover_library_prefers_the_visible_link_inside_the_cover_picker(self):
         page = Mock()

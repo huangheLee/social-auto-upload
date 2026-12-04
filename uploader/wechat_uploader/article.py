@@ -339,6 +339,32 @@ async def wait_for_wechat_cover_upload(library, ready, timeout: int = 180) -> No
     raise RuntimeError(f"微信公众号等待封面上传超时（{timeout} 秒），未发现可选中的本次上传图片")
 
 
+async def confirm_wechat_cover_upload_ready(library, selected_cards, next_step, selection_key, timeout: int = 30):
+    progress = library.get_by_text(
+        re.compile(r"^(?:正在上传(?:图片)?|上传中)(?:[.。… ]|\d{1,3}%)*$")
+    ).filter(visible=True)
+    indicators = library.locator(
+        '[role="progressbar"]:visible, .weui-desktop-upload:visible .weui-desktop-loading:visible'
+    )
+    deadline = monotonic() + timeout
+    stable = 0
+    previous = None
+    while monotonic() < deadline:
+        selection = await selected_cards.evaluate_all(selection_key)
+        if (len(selection) == 1 and selection[0][1] and not await progress.count()
+                and not await indicators.count() and await next_step.is_enabled(timeout=2000)):
+            stable = stable + 1 if selection == previous else 1
+            previous = selection
+            print(f"微信公众号封面上传完成检查 {stable}/3 · 图片保持选中，「下一步」可用。", flush=True)
+            if stable == 3:
+                return selection
+        else:
+            stable = 0
+            previous = None
+        await asyncio.sleep(2)
+    raise RuntimeError(f"微信公众号封面上传状态未稳定（等待 {timeout} 秒），未点击「下一步」")
+
+
 async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
     # 原创和创作来源是不同的设置，只在创作来源弹窗内选择声明。
     option_name = re.compile(r"^" + re.escape(declaration).replace("，", r"[，,]\s*")
@@ -608,6 +634,7 @@ class WechatArticle:
         matching_title = page.locator(".weui-desktop-img-picker__img-title").filter(has_text=filename)
         named_cards = cards.filter(has=matching_title)
         step = "查找同名图片"
+        uploaded = False
         try:
             await expect(library).to_have_count(1, timeout=10000)
             try:
@@ -617,6 +644,7 @@ class WechatArticle:
                     raise RuntimeError("微信公众号图片库已选中其他图片，未上传封面")
                 step = "上传本地封面"
                 await self.upload_cover_to_library(page, library)
+                uploaded = True
                 step = "等待本次上传的图片"
                 await wait_for_wechat_cover_upload(library, named_cards.or_(selected_cards))
             step = "选中封面"
@@ -629,7 +657,30 @@ class WechatArticle:
             await expect(selected_cards).to_have_count(1, timeout=5000)
             step = "点击图片库下一步"
             next_step = library.locator(".weui-desktop-dialog__ft").get_by_role("button", name="下一步", exact=True)
+            selection_key = """cards => cards.map(card => [
+                card.querySelector('.weui-desktop-img-picker__img-title')?.textContent.trim(),
+                card.querySelector('.weui-desktop-img-picker__img-thumb')?.getAttribute('style')
+            ])"""
+            if uploaded:
+                step = "复核封面上传完成"
+                before = await confirm_wechat_cover_upload_ready(library, selected_cards, next_step, selection_key)
+            else:
+                before = await selected_cards.evaluate_all(selection_key)
+            step = "点击图片库下一步"
             await next_step.click(timeout=5000)
+            step = "等待图片库进入编辑封面"
+            try:
+                await library.wait_for(state="hidden", timeout=8000)
+            except BrowserTimeoutError:
+                if await library.is_visible():
+                    current = await selected_cards.evaluate_all(selection_key)
+                    if len(current) != 1 or current != before:
+                        raise RuntimeError("微信公众号图片库停在原步骤，所选封面已变化")
+                    mask = library.locator(".image_upload_dnd_wrp_mask:visible")
+                    suffix = "，页面仍显示拖放区域" if await mask.count() else ""
+                    print(f"点击「下一步」后仍停在图片库，封面仍选中{suffix}，再次点击一次。", flush=True)
+                    await next_step.click(timeout=5000)
+                    await library.wait_for(state="hidden", timeout=15000)
         except (AssertionError, BrowserTimeoutError) as exc:
             detail = str(exc).strip().partition("\n")[0]
             raise RuntimeError(f"微信公众号封面「{self.cover.name}」处理失败（{step}）：{detail}") from exc
