@@ -67,6 +67,17 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         await set_wechat_source_declaration(page, "个人观点，仅供参考")
         select.select_option.assert_awaited_once_with(label="个人观点，仅供参考", timeout=5000)
 
+    async def test_source_declaration_reports_the_missing_option_and_visible_controls(self):
+        page = Mock()
+        visible_text = page.get_by_text.return_value.filter.return_value
+        visible_text.count = AsyncMock(return_value=1)
+        visible_text.first.wait_for = AsyncMock(side_effect=BrowserTimeoutError("选项不可见"))
+        control = page.locator.return_value.filter.return_value
+        control.count = AsyncMock(return_value=0)
+        control.all_text_contents = AsyncMock(return_value=["内容来源声明", "原创声明"])
+        with self.assertRaisesRegex(RuntimeError, "查找指定声明选项.*内容来源声明、原创声明"):
+            await set_wechat_source_declaration(page, "个人观点，仅供参考")
+
     async def test_cover_upload_keeps_waiting_after_first_poll_times_out(self):
         library = Mock()
         library.get_by_text.return_value.filter.return_value.count = AsyncMock(return_value=0)

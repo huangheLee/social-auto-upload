@@ -275,43 +275,68 @@ async def wait_for_wechat_cover_upload(library, ready, timeout: int = 180) -> No
 
 
 async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
-    # Originality is a separate option. Use the exact source-declaration choice.
+    # Originality is separate. Match the configured source declaration exactly.
     option_name = re.compile(r"^" + re.escape(declaration).replace("，", r"[，,]\s*")
                              .replace("AI", r"\s*AI\s*").replace("/", r"\s*[/／]\s*") + r"$")
     option = page.get_by_text(option_name).filter(visible=True)
-    section_label = re.compile(r"^(?:内容来源声明|创作来源声明|内容声明)[：:]?$")
+    label = r"(?:内容来源(?:声明)?|创作来源声明|来源声明|内容声明|创作声明|内容标注)"
+    step = "定位声明设置"
     try:
-        native = page.locator("select:visible").filter(
-            has=page.locator("option").filter(has_text=option_name),
-        )
+        native = page.locator("select:visible").filter(has=page.locator("option").filter(has_text=option_name))
         if await native.count() == 1:
             await native.select_option(label=declaration, timeout=5000)
         else:
             if not await option.count():
-                heading = page.get_by_text(section_label).filter(visible=True)
-                trigger = page.locator("button, a, [role='button']").filter(has_text=section_label, visible=True)
+                step = "打开声明选项"
+                heading = page.get_by_text(re.compile(rf"^{label}\s*[：:]?$")).filter(visible=True)
+                trigger = page.locator("button, a, [role='button'], [role='combobox']").filter(
+                    has_text=re.compile(rf"^(?:添加|设置|选择)?{label}\s*[：:]?$"), visible=True,
+                )
                 if not await trigger.count() and await heading.count() == 1:
-                    trigger = heading.locator("xpath=../..").get_by_text(
-                        re.compile(r"^(?:添加|设置|选择|声明|去声明|请选择|添加声明|设置声明|选择声明|未声明)$")
-                    ).filter(visible=True)
+                    row = heading.locator(
+                        "xpath=ancestor::*[contains(@class, 'form__control-group') or "
+                        "contains(@class, 'form-item') or contains(@class, 'declaration')][1]"
+                    )
+                    if not await row.count():
+                        row = heading.locator("xpath=../..")
+                    trigger = row.get_by_text(re.compile(
+                        r"^(?:添加|设置|选择|编辑|修改|声明|去声明|未声明|未设置|"
+                        r"请选(?:择|填)(?:内容来源(?:声明)?|声明)?|(?:添加|设置|选择)声明)$"
+                    )).filter(visible=True)
+                    if not await trigger.count():
+                        trigger = row.locator(
+                            '[role="combobox"], .weui-desktop-form__dropdown__inner-button, '
+                            '.weui-desktop-popover__target, .weui-desktop-icon-btn'
+                        ).filter(visible=True)
                     if not await trigger.count():
                         trigger = heading
                 await expect(trigger).to_have_count(1, timeout=5000)
                 await trigger.click(timeout=5000)
-            dialogs = page.locator(COVER_DIALOG).filter(
-                has=page.get_by_text(re.compile(r"^内容由\s*AI\s*生成$"))
-            )
+
+            step = "查找指定声明选项"
+            await option.first.wait_for(state="visible", timeout=7000)
+            dialogs = page.locator(COVER_DIALOG).filter(has=page.get_by_text(option_name))
+            controls = page.locator(
+                "label, [role='radio'], [role='option'], .weui-desktop-dropdown__list-ele__text"
+            ).filter(has_text=option_name, visible=True)
             popup_option = dialogs.get_by_text(option_name).filter(visible=True)
-            option = popup_option if await popup_option.count() else option
+            if await controls.count() == 1:
+                option = controls
+            elif await popup_option.count():
+                option = popup_option
             await expect(option).to_have_count(1, timeout=7000)
+            step = "勾选声明"
             selected = option.locator(
                 "xpath=ancestor-or-self::*[@aria-checked='true' or @aria-selected='true' or "
-                "contains(concat(' ', normalize-space(@class), ' '), ' is-checked ')][1]"
+                "contains(concat(' ', normalize-space(@class), ' '), ' is-checked ') or "
+                "contains(concat(' ', normalize-space(@class), ' '), ' checked ')][1]"
             ).or_(option.locator("xpath=ancestor-or-self::label[1]").locator("input:checked"))
             if not await selected.count():
                 await option.click(timeout=5000)
+
+            step = "确认声明"
             confirm = dialogs.locator("button, a, [role='button']").filter(
-                has_text=re.compile(r"^(?:确定|确认|完成|保存)$"), visible=True,
+                has_text=re.compile(r"^(?:确定|确认|完成|保存|我知道了)$"), visible=True,
             )
             if await confirm.count() == 1:
                 await confirm.click(timeout=5000)
@@ -319,7 +344,13 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
             elif await dialogs.count():
                 raise RuntimeError("微信公众号内容来源声明弹窗没有唯一的确认按钮")
     except (AssertionError, BrowserTimeoutError) as exc:
-        raise RuntimeError(f"微信公众号未能在发表前设置内容来源声明「{declaration}」") from exc
+        visible_controls = page.locator("label, button, a, [role='combobox'], .weui-desktop-dialog__title").filter(
+            has_text=re.compile(r"声明|来源|标注"), visible=True,
+        )
+        clues = "、".join(dict.fromkeys(" ".join(text.split())[:40] for text in await visible_controls.all_text_contents()
+                                      if text.strip()))[:160]
+        detail = f"。页面相关控件：{clues}" if clues else ""
+        raise RuntimeError(f"微信公众号内容来源声明「{declaration}」设置失败（{step}）{detail}") from exc
     print(f"微信公众号内容来源声明已选择：{declaration}", flush=True)
 
 
