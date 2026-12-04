@@ -120,7 +120,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <p class="hint account-check-note">{{ maintenance.checking ? '正在自动检查账号' : '每 3 小时自动检查登录状态' }}</p>
+      <p class="hint account-check-note">{{ maintenance.checking ? '正在自动检查账号' : '每 1 小时自动检查登录状态' }}</p>
       <el-dialog v-model="sessionUploadOpen" :title="sessionUpload.replace ? '替换账号会话' : '上传本地会话'"
         width="min(510px, 94vw)" :close-on-click-modal="!uploadingSession" append-to-body>
         <el-form label-position="top" @submit.prevent="uploadSession">
@@ -330,7 +330,7 @@ const savingGroup = ref(false)
 const maintenanceError = ref('')
 const statusLabels = { unchecked: '待检查', pending: '登录后待复查', valid: '有效', invalid: '已失效', error: '检查失败' }
 const checkClock = ref(Date.now())
-const checkFreshness = 3 * 60 * 60 * 1000
+const checkFreshness = 60 * 60 * 1000
 const accountOrder = useListOrder('accounts', computed(() => maintenance.value.accounts), accountRowKey)
 const tableAccounts = computed(() => {
   const rows = [...accountOrder.items.value]

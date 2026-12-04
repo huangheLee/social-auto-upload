@@ -174,7 +174,11 @@ class WebWorkspaceTests(unittest.TestCase):
             grants = {
                 "username": "publisher", "password": "member-password",
                 "menus": ["/publish-video", "/accounts", "/groups", "/collections"], "group_ids": [visible["id"]],
+                "default_group_id": visible["id"],
             }
+            self.assertEqual(admin.post("/web/users", json={
+                **grants, "default_group_id": hidden["id"],
+            }, headers=self.headers).status_code, 400)
             response = admin.post("/web/users", json=grants, headers=self.headers)
             self.assertEqual(response.status_code, 201, response.get_json())
             user = response.get_json()
@@ -183,6 +187,7 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(first.post("/sign-in", data={"username": grants["username"], "password": grants["password"]}).status_code, 303)
             self.assertEqual(first.get("/web/access").headers["X-SAU-Role"], "member")
             self.assertEqual(json.loads(first.get("/web/access").headers["X-SAU-Menus"]), grants["menus"])
+            self.assertEqual(json.loads(first.get("/web/access").headers["X-SAU-Default-Group"]), visible["id"])
             self.assertEqual(first.get("/web/users").status_code, 403)
             self.assertEqual(first.get("/getAccounts").status_code, 403)
             self.assertEqual(first.get("/web/legacy/accounts/douyin").status_code, 403)
@@ -217,7 +222,11 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(first.get("/web/video-batches/other/video").status_code, 404)
                 endpoint = f"/web/users/{user['id']}"
                 self.assertEqual(admin.put(endpoint, headers=self.headers, json={
-                    **grants, "password": "", "group_ids": [],
+                    **grants, "password": "", "group_ids": [visible["id"], 0], "default_group_id": 0,
+                }).get_json()["default_group_id"], 0)
+                self.assertEqual(json.loads(first.get("/web/access").headers["X-SAU-Default-Group"]), 0)
+                self.assertEqual(admin.put(endpoint, headers=self.headers, json={
+                    **grants, "password": "", "group_ids": [], "default_group_id": None,
                 }).status_code, 200)
                 self.assertEqual(first.get("/web/jobs/owned").status_code, 404)
             self.assertEqual(admin.put(endpoint, headers=self.headers, json={
@@ -403,7 +412,7 @@ class WebWorkspaceTests(unittest.TestCase):
                 with patch("sau_commands.arguments.BASE_DIR", base):
                     self.assertEqual(resolve_account_file("douyin", "test"), destination / "douyin_test.json")
 
-    def test_account_checks_are_due_every_three_hours_and_after_login(self):
+    def test_account_checks_are_due_every_hour_and_after_login(self):
         from sau_accounts import record_check, record_login
         from sau_web import next_account_check
 
@@ -415,11 +424,11 @@ class WebWorkspaceTests(unittest.TestCase):
             with patch("sau_web.BASE_DIR", base), patch("sau_accounts.time", return_value=10_000):
                 record_check(base, "douyin", "existing", "valid")
                 record_login(base, "douyin", "new", 0)
-                with patch("sau_web.time", return_value=20_799):
+                with patch("sau_web.time", return_value=13_599):
                     self.assertEqual(next_account_check(), ("douyin", "new"))
                     record_check(base, "douyin", "new", "valid")
                     self.assertIsNone(next_account_check())
-                with patch("sau_web.time", return_value=20_800):
+                with patch("sau_web.time", return_value=13_600):
                     self.assertEqual(next_account_check(), ("douyin", "existing"))
 
     def test_check_classifies_expired_and_execution_failures_separately(self):

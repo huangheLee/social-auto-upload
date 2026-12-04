@@ -41,9 +41,17 @@
             check-on-click-node aria-label="菜单权限" @check="updateMenuSelection" />
         </el-form-item>
         <el-form-item label="账号分组权限">
-          <el-checkbox-group v-model="draft.group_ids" aria-label="账号分组权限" :disabled="saving" class="permission-options">
+          <el-checkbox-group v-model="draft.group_ids" aria-label="账号分组权限" :disabled="saving"
+            class="permission-options" @change="updateDefaultGroup">
             <el-checkbox v-for="group in groups" :key="group.id" :value="group.id">{{ group.name }}</el-checkbox>
           </el-checkbox-group>
+        </el-form-item>
+        <el-form-item v-if="draft.group_ids.length > 1" label="默认全局分组">
+          <el-radio-group v-model="draft.default_group_id" aria-label="默认全局分组" :disabled="saving"
+            class="permission-options">
+            <el-radio v-for="group in groups.filter(group => draft.group_ids.includes(group.id))"
+              :key="group.id" :value="group.id">{{ group.name }}</el-radio>
+          </el-radio-group>
         </el-form-item>
         <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon />
         <div class="dialog-actions">
@@ -73,7 +81,7 @@ const saving = ref(false)
 const error = ref('')
 const formError = ref('')
 const editing = ref(false)
-const draft = ref({ username: '', password: '', menus: [], group_ids: [] })
+const draft = ref({ username: '', password: '', menus: [], group_ids: [], default_group_id: null })
 const menuNames = computed(() => new Map(menus.value.map(menu => [menu.key, menu.label])))
 const menuTree = computed(() => {
   const available = new Map(menus.value.map(menu => [menu.key, menu]))
@@ -92,6 +100,11 @@ function updateMenuSelection(_node, { checkedKeys }) {
 }
 
 const groupNames = computed(() => new Map(groups.value.map(group => [group.id, group.name])))
+
+function updateDefaultGroup() {
+  const { group_ids, default_group_id } = draft.value
+  if (!group_ids.includes(default_group_id)) draft.value.default_group_id = group_ids[0] ?? null
+}
 
 function names(keys, labels) {
   return keys.map(key => labels.get(key)).filter(Boolean).join('、') || '未分配'
@@ -117,7 +130,9 @@ function editUser(user) {
   draft.value = {
     id: user?.id, username: user?.username || '', password: '',
     menus: [...(user?.menus || [])], group_ids: [...(user?.group_ids || [])],
+    default_group_id: user?.default_group_id ?? null,
   }
+  updateDefaultGroup()
   formError.value = ''
   editing.value = true
 }
@@ -173,5 +188,5 @@ onActivated(loadUsers)
 .dialog-actions { justify-content: flex-end; margin-top: 16px; }
 .permission-tree { width: 100%; padding: 4px 8px; border: 1px solid #e0e7ed; border-radius: 8px; }
 .permission-options { display: flex; flex-wrap: wrap; gap: 6px 16px; }
-.permission-options :deep(.el-checkbox) { margin: 0; }
+.permission-options :deep(.el-checkbox), .permission-options :deep(.el-radio) { margin: 0; }
 </style>

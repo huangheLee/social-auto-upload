@@ -111,6 +111,7 @@ def web_access():
         headers["X-SAU-Role"] = "admin" if identity.get("admin") else "member"
         if not identity.get("admin"):
             headers["X-SAU-Menus"] = json.dumps(identity["menus"])
+            headers["X-SAU-Default-Group"] = json.dumps(identity["default_group_id"])
     return "", 204, headers
 
 

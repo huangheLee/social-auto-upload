@@ -23,9 +23,16 @@ def public_user(connection, row):
     groups = [item["group_id"] for item in connection.execute(
         "SELECT group_id FROM workspace_user_groups WHERE user_id = ? ORDER BY group_id", (row["id"],),
     )]
+    if row["allow_ungrouped"]:
+        groups.insert(0, 0)
+    saved_default = connection.execute(
+        "SELECT group_id FROM workspace_user_default_groups WHERE user_id = ?", (row["id"],),
+    ).fetchone()
+    default_group = (saved_default["group_id"] or 0) if saved_default else None
     return {
         "id": row["id"], "username": row["username"], "menus": json.loads(row["menus"]),
-        "group_ids": ([0] if row["allow_ungrouped"] else []) + groups,
+        "group_ids": groups,
+        "default_group_id": default_group if default_group in groups else None,
     }
 
 
@@ -71,6 +78,7 @@ def save_user(base, body, administrator, user_id=None):
         raise ValueError("用户信息无效")
     username, password = body.get("username"), body.get("password", "")
     menus, groups = body.get("menus"), body.get("group_ids")
+    default_group = body.get("default_group_id")
     if (not isinstance(username, str) or not 1 <= len(username) <= 64
             or any(not (char.isalnum() or char in "_.@-") for char in username)):
         raise ValueError("用户名须为 1–64 个字符，可用文字、数字和 _.@-")
@@ -82,6 +90,8 @@ def save_user(base, body, administrator, user_id=None):
         raise ValueError("菜单权限无效")
     if not isinstance(groups, list) or any(type(group) is not int or group < 0 for group in groups):
         raise ValueError("分组权限无效")
+    if default_group is not None and (type(default_group) is not int or default_group not in groups):
+        raise ValueError("默认全局分组必须在已授权的分组中")
     password_hash = generate_password_hash(password) if password else ""
     encoded = json.dumps(list(dict.fromkeys(menus)))
     try:
@@ -108,6 +118,22 @@ def save_user(base, body, administrator, user_id=None):
                 "INSERT INTO workspace_user_groups (user_id, group_id) VALUES (?, ?)",
                 ((user_id, group) for group in sorted(set(groups) - {0})),
             )
+            if "default_group_id" in body:
+                connection.execute("DELETE FROM workspace_user_default_groups WHERE user_id = ?", (user_id,))
+                if default_group is not None:
+                    connection.execute(
+                        "INSERT INTO workspace_user_default_groups (user_id, group_id) VALUES (?, ?)",
+                        (user_id, default_group or None),
+                    )
+            connection.execute("""
+                DELETE FROM workspace_user_default_groups
+                WHERE user_id = ? AND (
+                    (group_id IS NULL AND ? = 0) OR
+                    (group_id IS NOT NULL AND group_id NOT IN (
+                        SELECT group_id FROM workspace_user_groups WHERE user_id = ?
+                    ))
+                )
+            """, (user_id, 0 in groups, user_id))
             row = connection.execute("SELECT * FROM workspace_users WHERE id = ?", (user_id,)).fetchone()
             return public_user(connection, row)
     except sqlite3.IntegrityError as exc:

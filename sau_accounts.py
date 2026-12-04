@@ -5,7 +5,7 @@ import sqlite3
 from time import time
 
 
-CHECK_INTERVAL = 3 * 60 * 60
+CHECK_INTERVAL = 60 * 60
 
 
 @contextmanager
@@ -36,6 +36,10 @@ def account_database(base):
                 user_id INTEGER NOT NULL REFERENCES workspace_users(id) ON DELETE CASCADE,
                 group_id INTEGER NOT NULL REFERENCES account_groups(id) ON DELETE CASCADE,
                 PRIMARY KEY (user_id, group_id)
+            );
+            CREATE TABLE IF NOT EXISTS workspace_user_default_groups (
+                user_id INTEGER PRIMARY KEY REFERENCES workspace_users(id) ON DELETE CASCADE,
+                group_id INTEGER REFERENCES account_groups(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS accounts (
                 platform TEXT NOT NULL,

@@ -121,7 +121,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, Collection, Connection, Document, Files, Fold, Folder, Picture, Setting, User, UserFilled, VideoCamera } from '@element-plus/icons-vue'
-import { globalGroupId, globalGroups, updateGlobalGroups } from './stores/globalGroup'
+import { globalGroupId, globalGroups, setMemberDefaultGroup, updateGlobalGroups } from './stores/globalGroup'
 import { canOpenWorkspaceMenu, workspaceMenus, workspaceRole } from './stores/workspaceAccess'
 
 const route = useRoute()
@@ -158,7 +158,10 @@ onMounted(async () => {
     if (!response.ok) throw new Error('无法读取工作台访问权限')
     hasSession.value = response.headers.get('X-SAU-Session') === 'active'
     workspaceRole.value = response.headers.get('X-SAU-Role') || 'local'
-    if (workspaceRole.value === 'member') workspaceMenus.value = JSON.parse(response.headers.get('X-SAU-Menus') || '[]')
+    if (workspaceRole.value === 'member') {
+      workspaceMenus.value = JSON.parse(response.headers.get('X-SAU-Menus') || '[]')
+      setMemberDefaultGroup(JSON.parse(response.headers.get('X-SAU-Default-Group') || 'null'))
+    }
     accessReady.value = true
     const maintenance = await fetch(base + '/web/account-maintenance')
     if (maintenance.ok) {
