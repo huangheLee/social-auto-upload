@@ -14,7 +14,7 @@ const routes = [
   { path: '/groups', name: 'Groups', component: () => import('../views/GroupManagement.vue'), meta: { title: '分组管理' } },
   { path: '/collections', name: 'Collections', component: () => import('../views/CollectionManagement.vue'), meta: { title: '合集管理' } },
   { path: '/publish-rules', name: 'PublishRules', component: () => import('../views/PublishRules.vue'), meta: { title: '发布规则' } },
-  { path: '/api-sync', name: 'ApiSync', component: () => import('../views/ApiSync.vue'), meta: { title: '接口同步' } },
+  { path: '/api-sync', name: 'ApiSync', component: () => import('../views/ApiSync.vue'), meta: { title: '接口对接' } },
   {
     path: '/account-management',
     name: 'AccountManagement',

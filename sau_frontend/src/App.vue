@@ -10,21 +10,31 @@
           <el-menu
             :router="true"
             :default-active="activeMenu"
-            :default-openeds="['account-maintenance']"
+            :default-openeds="['content', 'account-maintenance']"
             :collapse="isCollapse"
             class="sidebar-menu"
             background-color="#001529"
             text-color="#fff"
             active-text-color="#409EFF"
           >
-            <el-menu-item index="/publish-video">
-              <el-icon><VideoCamera /></el-icon>
-              <span>发布视频</span>
-            </el-menu-item>
-            <el-menu-item index="/publish-note">
-              <el-icon><Picture /></el-icon>
-              <span>发布图文</span>
-            </el-menu-item>
+            <el-sub-menu index="content">
+              <template #title>
+                <el-icon><Files /></el-icon>
+                <span>内容</span>
+              </template>
+              <el-menu-item index="/publish-video">
+                <el-icon><VideoCamera /></el-icon>
+                <span>发布视频</span>
+              </el-menu-item>
+              <el-menu-item index="/publish-note">
+                <el-icon><Picture /></el-icon>
+                <span>发布图文</span>
+              </el-menu-item>
+              <el-menu-item index="/api-sync">
+                <el-icon><Connection /></el-icon>
+                <span>接口对接</span>
+              </el-menu-item>
+            </el-sub-menu>
             <el-sub-menu index="account-maintenance">
               <template #title>
                 <el-icon><Setting /></el-icon>
@@ -46,10 +56,6 @@
             <el-menu-item index="/publish-rules">
               <el-icon><Document /></el-icon>
               <span>发布规则</span>
-            </el-menu-item>
-            <el-menu-item index="/api-sync">
-              <el-icon><Connection /></el-icon>
-              <span>接口同步</span>
             </el-menu-item>
           </el-menu>
         </div>
@@ -101,7 +107,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowDown, Collection, Connection, Document, Fold, Folder, Picture, Setting, User, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowDown, Collection, Connection, Document, Files, Fold, Folder, Picture, Setting, User, VideoCamera } from '@element-plus/icons-vue'
 import { globalGroupId, globalGroups, updateGlobalGroups } from './stores/globalGroup'
 
 const route = useRoute()
