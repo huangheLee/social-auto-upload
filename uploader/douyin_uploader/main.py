@@ -459,7 +459,7 @@ async def douyin_cookie_gen(
             )
             native_window = bool(os.environ.get(LOGIN_BROWSER_ENV) and not options["headless"])
             if native_window:
-                options["args"] = ["--kiosk", f"--class={DOUYIN_WINDOW_CLASS}"]
+                options["args"] = ["--kiosk", "--force-device-scale-factor=1", f"--class={DOUYIN_WINDOW_CLASS}"]
             if os.environ.get(LOGIN_BROWSER_ENV):
                 mode = "无头" if options["headless"] else "有头"
                 douyin_logger.info(_msg("🌐", f"抖音登录正在使用{mode} Chromium"))

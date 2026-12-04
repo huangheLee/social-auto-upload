@@ -74,17 +74,15 @@ def login_route(raw_url, platform):
 
 
 async def native_douyin_click(page, event, viewport):
-    """Send one user click through X11 when the browser fills its own window."""
+    """Map a viewport click into the Chromium client window."""
     geometry = await page.evaluate("""() => ({
         width: window.innerWidth, height: window.innerHeight,
-        outerWidth: window.outerWidth, outerHeight: window.outerHeight
+        outerWidth: window.outerWidth, outerHeight: window.outerHeight,
+        scale: window.devicePixelRatio
     })""")
     width, height = viewport["width"], viewport["height"]
-    if (geometry["width"], geometry["height"], geometry["outerWidth"], geometry["outerHeight"]) != (
-        width, height, width, height,
-    ):
-        print(f"抖音容器鼠标不可用：网页视口 {width}×{height} 与浏览器窗口 "
-              f"{geometry['outerWidth']}×{geometry['outerHeight']} 不一致", flush=True)
+    if (geometry["width"], geometry["height"], geometry["scale"]) != (width, height, 1):
+        print("抖音容器鼠标不可用：网页视口尺寸或缩放比例发生变化", flush=True)
         return False
     query = await asyncio.create_subprocess_exec(
         "xdotool", "search", "--onlyvisible", "--class", f"^{DOUYIN_WINDOW_CLASS}$",
@@ -96,16 +94,24 @@ async def native_douyin_click(page, event, viewport):
     if query.returncode:
         print("抖音容器鼠标不可用：未找到抖音登录的 X11 窗口", flush=True)
         return False
-    if fields.get("WIDTH") != str(width) or fields.get("HEIGHT") != str(height):
-        print(f"抖音容器鼠标不可用：X11 窗口 {fields.get('WIDTH', '?')}×{fields.get('HEIGHT', '?')} "
-              f"与网页视口 {width}×{height} 不一致", flush=True)
-        return False
     window_id = fields.get("WINDOW", "")
-    if not window_id.isdecimal():
+    window_width, window_height = fields.get("WIDTH", ""), fields.get("HEIGHT", "")
+    if not all(value.isdecimal() for value in (window_id, window_width, window_height)):
         print("抖音容器鼠标不可用：未读取到有效的 X11 窗口编号", flush=True)
         return False
-    x = min(width - 1, int(event["x"] * width))
-    y = min(height - 1, int(event["y"] * height))
+    # X11 client coordinates exclude window manager decorations. Chromium may
+    # still draw side/bottom borders and put its toolbar above the viewport.
+    extra_width = int(window_width) - width
+    extra_height = int(window_height) - height
+    if not (0 <= extra_width <= 16 and extra_width % 2 == 0
+            and extra_width // 2 <= extra_height <= 200
+            and int(window_width) <= geometry["outerWidth"] and int(window_height) <= geometry["outerHeight"]):
+        print(f"抖音容器鼠标不可用：X11 窗口 {window_width}×{window_height} "
+              f"无法和网页视口 {width}×{height} 对齐", flush=True)
+        return False
+    border = extra_width // 2
+    x = border + min(width - 1, int(event["x"] * width))
+    y = extra_height - border + min(height - 1, int(event["y"] * height))
     mouse = await asyncio.create_subprocess_exec(
         "xdotool", "windowfocus", window_id, "mousemove", "--window", window_id, str(x), str(y),
         "sleep", "0.12", "click", "1", stderr=asyncio.subprocess.DEVNULL,
