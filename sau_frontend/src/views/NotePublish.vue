@@ -23,11 +23,6 @@
       </section>
 
       <aside class="publish-sidebar" aria-label="发布设置">
-        <header class="heading">
-          <router-link to="/accounts">管理账号分组</router-link>
-          <router-link :to="{ name: 'VideoQueue', query: { kind: 'note' } }">图文任务队列</router-link>
-        </header>
-
         <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
         <section class="surface scope" aria-label="发布范围">
           <div class="scope-field">
@@ -59,6 +54,31 @@
             {{ groupIds.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : '请选择有发布账号的分组。' }}
           </p>
           <small v-for="hint in sharedFieldHints" :key="hint.key" class="hint">{{ hint.text }}</small>
+        </section>
+
+        <section v-if="publicationPlatforms.length" class="surface publication-settings" aria-labelledby="note-settings-label">
+          <h2 id="note-settings-label">发布设置</h2>
+          <fieldset v-for="item in publicationPlatforms" :key="item.key">
+            <legend>{{ item.label }}</legend>
+            <div v-for="field in item.fields" :key="field.key" class="scope-field"
+              :class="{ 'publication-full-width': field.key === 'digest' }">
+              <label :for="`note-setting-${item.key}-${field.key}`">
+                {{ fieldLabels[field.key] || field.label }}
+                <span v-if="field.required" class="required">必填</span>
+              </label>
+              <el-select v-if="field.kind === 'select'" :id="`note-setting-${item.key}-${field.key}`"
+                v-model="settings[item.key][field.key]" :teleported="false" :disabled="submitting"
+                :clearable="!field.required && !field.default" placeholder="请选择">
+                <el-option v-for="choice in field.choices" :key="choice" :value="choice"
+                  :label="publicationChoiceLabel(field.key, choice)" />
+              </el-select>
+              <el-checkbox v-else-if="field.kind === 'checkbox'" :id="`note-setting-${item.key}-${field.key}`"
+                v-model="settings[item.key][field.key]" :disabled="submitting" />
+              <el-input v-else :id="`note-setting-${item.key}-${field.key}`" v-model="settings[item.key][field.key]"
+                :type="field.key === 'digest' ? 'textarea' : 'text'" :disabled="submitting" />
+              <small v-if="fieldRuleHint(field) || field.help" class="hint">{{ fieldRuleHint(field) || field.help }}</small>
+            </div>
+          </fieldset>
         </section>
 
         <section class="surface artwork" aria-labelledby="note-cover-label"
@@ -195,11 +215,13 @@ let disposed = false
 
 const imageAccept = 'image/jpeg,image/png,image/webp,image/gif'
 const sharedFields = new Set(['account', 'title', 'note', 'content_file', 'cover', 'images'])
+const publicationFields = ['author', 'declaration', 'author_declaration', 'originality', 'claim_original', 'digest']
 const fieldLabels = {
   tags: '标签', bgm: '背景音乐', schedule: '发布时间', headless: '浏览器模式', debug: '调试模式',
   notef: '正文文本文件', theme: 'Markdown 主题', source: '来源', source_url: '来源链接', author: '作者',
   cover_indices: '正文封面序号', visibility: '可见范围', declaration: '创作声明', digest: '摘要',
-  originality: '原创', prepare_only: '仅准备', no_broadcast: '关闭群发通知', proxy: '代理地址',
+  originality: '原创', claim_original: '原创', author_declaration: '创作声明',
+  prepare_only: '仅准备', no_broadcast: '关闭群发通知', proxy: '代理地址',
   page: '公共主页', qr_timeout: '扫码等待时间（秒）', upload_timeout: '上传超时（秒）',
 }
 const tools = [
@@ -214,9 +236,15 @@ const tools = [
 ]
 const availablePlatforms = computed(() => catalog.value.filter(item => accounts.value.some(row => row.platform === item.key)))
 const selectedPlatforms = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key)))
-const settingsPlatforms = computed(() => selectedPlatforms.value.map(item => ({
+const configuredPlatforms = computed(() => selectedPlatforms.value.map(item => ({
   ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
     && (field.key !== 'theme' || /\.md(?:own|arkdown)?$/i.test(original.value?.name || ''))),
+})).filter(item => item.fields.length))
+const publicationPlatforms = computed(() => configuredPlatforms.value.map(item => ({
+  ...item, fields: publicationFields.flatMap(key => item.fields.filter(field => field.key === key)),
+})).filter(item => item.fields.length))
+const settingsPlatforms = computed(() => configuredPlatforms.value.map(item => ({
+  ...item, fields: item.fields.filter(field => !publicationFields.includes(field.key)),
 })).filter(item => item.fields.length))
 const sharedFieldHints = computed(() => selectedPlatforms.value.flatMap(item => item.action.fields
   .filter(field => ['title', 'note'].includes(field.key) && (field.constraints || field.customRule?.description))
@@ -240,6 +268,10 @@ watch(selectedPlatforms, list => {
 }, { flush: 'sync' })
 
 function platformLabel(key) { return catalog.value.find(item => item.key === key)?.label || key }
+function publicationChoiceLabel(key, choice) {
+  if (key !== 'originality') return String(choice)
+  return { none: '不声明', original: '声明原创', repost: '转载' }[choice] || String(choice)
+}
 function imageExtension(file) {
   const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }
   if (extensions[file.type]) return extensions[file.type]
@@ -376,12 +408,12 @@ async function submit() {
     return
   }
   const advanced = {}
-  for (const item of settingsPlatforms.value) {
+  for (const item of configuredPlatforms.value) {
     advanced[item.key] = {}
     for (const field of item.fields) {
       const value = settings[item.key][field.key]
       if (field.required && (value === '' || value == null)) {
-        advancedOpen.value = true
+        if (!publicationFields.includes(field.key)) advancedOpen.value = true
         error.value = `${item.label}需要填写${fieldLabels[field.key] || field.flag}`
         return
       }
@@ -462,15 +494,14 @@ onUnmounted(() => {
 
 <style scoped>
 .note-workspace { max-width: 1580px; margin: 0 auto; color: #232a35; }
-.heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 h2 { margin: 0; font-size: 15px; }
 a, .cover-actions label { color: #236555; text-decoration: none; }
 .compose { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 22px; align-items: start; }
 .publish-sidebar { display: grid; gap: 12px; min-width: 0; }
-.publish-sidebar > .heading { justify-content: flex-end; gap: 12px; padding: 2px 0; }
-.publish-sidebar > .heading a { font-size: 13px; }
 .surface { background: #fff; border: 1px solid #e2e8e6; border-radius: 9px; padding: 15px; min-width: 0; }
 .scope { display: grid; gap: 12px; }
+.publication-settings { display: grid; gap: 12px; }
+.publication-full-width { grid-column: 1 / -1; }
 .scope-field, .advanced-fields label { display: grid; gap: 8px; min-width: 0; }
 .scope-field label, .advanced-fields label { font-size: 14px; font-weight: 650; }
 .scope-status { margin: 0; color: #526477; font-size: 13px; }
