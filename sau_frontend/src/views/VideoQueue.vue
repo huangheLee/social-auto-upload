@@ -20,16 +20,18 @@
     <article v-for="job in orderedHistory" :key="job.id" class="queue-card"
       :aria-label="job.title || '发布任务'">
       <header class="queue-card-header">
-        <h3 class="queue-card-title">{{ job.title || '未填写标题' }}</h3>
-        <ul class="queue-card-accounts" aria-label="发布账号">
-          <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || target.account || ''}`">
-            <span>{{ platformLabel(target.platform) }}{{ target.alias || target.account ? ` · ${target.alias || target.account}` : '' }}</span>
-            <small v-if="job.targets?.length > 1">{{ states[target.state] }}</small>
-          </li>
-        </ul>
-        <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
-          aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
-        <span v-else class="queue-card-time">时间未知</span>
+        <div class="queue-card-metadata">
+          <h3 class="queue-card-title">{{ job.title || '未填写标题' }}</h3>
+          <ul class="queue-card-accounts" aria-label="发布账号">
+            <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || target.account || ''}`">
+              <span>{{ platformLabel(target.platform) }}{{ target.alias || target.account ? ` · ${target.alias || target.account}` : '' }}</span>
+              <small v-if="job.targets?.length > 1">{{ states[target.state] }}</small>
+            </li>
+          </ul>
+          <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
+            aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
+          <span v-else class="queue-card-time">时间未知</span>
+        </div>
         <div class="queue-card-actions">
           <template v-if="kind === 'video'">
             <el-button v-for="target in job.targets?.filter(item => item.state === 'queued' && item.alias) || []"
@@ -429,15 +431,16 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; overflow: hidden; }
 .queue-card-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(max-content, 0.65fr) minmax(0, 244px);
-  column-gap: clamp(10px, 1.8cqw, 24px);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 12px;
   align-items: center;
   padding: 14px 16px;
   background: #f7f9fc;
   border-bottom: 1px solid var(--line);
 }
+.queue-card-metadata { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: 12px; }
 .queue-card-title { margin: 0; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
-.queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: center; }
+.queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: center; }
 .queue-card-accounts { display: grid; gap: 3px; min-width: 0; list-style: none; padding: 0; margin: 0; font-size: 13px; text-align: center; }
 .queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
 .queue-card-accounts span { overflow-wrap: anywhere; }
@@ -475,9 +478,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .published-video-description { white-space: pre-wrap; }
 .job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 700px) {
-  .queue-card-header { grid-template-columns: minmax(0, 1fr) max-content; gap: 6px 16px; }
-  .queue-card-title { grid-column: 1 / -1; }
-  .queue-card-actions { grid-column: 1 / -1; }
+  .queue-card-header { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .queue-card-content.with-browser { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
