@@ -1,12 +1,13 @@
 """CLI 共用的路径、标签和时间参数规则。"""
 from __future__ import annotations
 import argparse
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 from conf import BASE_DIR
-from sau_accounts import resolve_cookie_path
+from sau_accounts import LOGIN_GROUP_ENV, grouped_cookie_path, resolve_cookie_path
 
 SCHEDULE_FORMAT = "%Y-%m-%d %H:%M"
 
@@ -15,7 +16,11 @@ def has_interactive_terminal() -> bool:
 
 
 def resolve_account_file(platform: str, account_name: str) -> Path:
-    account_file = resolve_cookie_path(Path(BASE_DIR), platform, account_name)
+    base = Path(BASE_DIR)
+    account_file = resolve_cookie_path(base, platform, account_name)
+    login_group = os.environ.get(LOGIN_GROUP_ENV)
+    if login_group is not None and not account_file.exists():
+        account_file = grouped_cookie_path(base, platform, account_name, int(login_group))
     account_file.parent.mkdir(parents=True, exist_ok=True)
     return account_file
 

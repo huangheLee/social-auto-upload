@@ -28,7 +28,7 @@ from conf import BASE_DIR
 from sau_cli import build_parser
 from sau_collections import collection_database, collection_record
 from sau_accounts import (
-    CHECK_INTERVAL, account_database, account_group_id, group_folder_names, grouped_cookie_path,
+    CHECK_INTERVAL, LOGIN_GROUP_ENV, account_database, account_group_id, group_folder_names, grouped_cookie_path,
     record_check, record_login, record_login_in_alias_group, resolve_cookie_path, set_cookie_group,
 )
 from sau_commands.arguments import existing_file_path
@@ -1036,6 +1036,7 @@ def execute_cli(job, argv, environment=None):
 
 def run_job(job, argv):
     environment = os.environ.copy()
+    environment.pop(LOGIN_GROUP_ENV, None)
     environment.pop(WEB_LOGIN_QR_ENV, None)
     environment.pop(LOGIN_BROWSER_ENV, None)
     environment.pop(TASK_BROWSER_ENV, None)
@@ -1044,6 +1045,8 @@ def run_job(job, argv):
         environment[WEB_LOGIN_QR_ENV] = str(qr_path)
     if job["action"] == "login" and job["platform"] in LOGIN_DOMAINS:
         environment[LOGIN_BROWSER_ENV] = job["temp"].name
+    if job["action"] == "login" and job.get("group_id") is not None:
+        environment[LOGIN_GROUP_ENV] = str(job["group_id"])
     code = execute_cli(job, argv, environment)
     # Several article commands print the result used by their verify command.
     if code == 0 and job["action"].startswith("upload-"):
@@ -1092,7 +1095,7 @@ def run_job(job, argv):
     qr_path.unlink(missing_ok=True)
     for name in ("browser.jpg", "browser-next.jpg", "browser-click.json", "browser-click-processing.json",
                  "browser-route", "browser-viewing", "browser-click.tmp", "browser-input-result.json",
-                 "browser-input-result.tmp"):
+                 "browser-input-result.tmp", "browser-unavailable"):
         qr_path.with_name(name).unlink(missing_ok=True)
 
 

@@ -6,6 +6,7 @@ from time import time
 
 
 CHECK_INTERVAL = 60 * 60
+LOGIN_GROUP_ENV = "SAU_LOGIN_GROUP_ID"
 
 
 @contextmanager
