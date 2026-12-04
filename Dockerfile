@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip install 'setuptools==80.9.0' 'wheel==0.45.1'
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg xvfb xauth \
+    && apt-get install -y --no-install-recommends ffmpeg xvfb xauth xdotool \
     && rm -rf /var/lib/apt/lists/*
 
 # Install runtime dependencies from project metadata before copying app code.

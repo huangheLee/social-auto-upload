@@ -158,7 +158,9 @@ async function sendInput(input) {
     if (response.ok) {
       const { id } = await response.json()
       const delivered = await waitForDelivery(id)
-      inputStatus.value = delivered ? '浏览器已执行操作，请查看页面反馈' : ''
+      inputStatus.value = delivered
+        ? (lastResult?.input_mode === 'x11' ? '已通过容器鼠标点击，请查看页面反馈' : '浏览器已执行操作，请查看页面反馈')
+        : ''
       if (!delivered && !browserNotice.value) error.value = '浏览器未确认收到操作，请等待画面刷新后重试'
       return delivered
     }

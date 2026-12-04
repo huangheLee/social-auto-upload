@@ -75,6 +75,24 @@ class WebWorkspaceTests(unittest.TestCase):
         with patch.dict(os.environ, {LOGIN_BROWSER_ENV: "/tmp/login", "SAU_WEB_CONTAINER": "1", "DISPLAY": ""}):
             self.assertTrue(web_login_launch_options(use_container_display=True, headless=False)["headless"])
 
+    def test_douyin_login_sends_click_to_matching_x11_window(self):
+        from utils.login_browser_view import apply_login_input
+
+        page = Mock(viewport_size=None, bring_to_front=AsyncMock(), mouse=Mock(click=AsyncMock()))
+        page.evaluate = AsyncMock(side_effect=[
+            {"width": 1600, "height": 1000},
+            {"width": 1600, "height": 1000, "outerWidth": 1600, "outerHeight": 1000},
+        ])
+        query = Mock(returncode=0, communicate=AsyncMock(return_value=(
+            b"WINDOW=42\nWIDTH=1600\nHEIGHT=1000\n", None,
+        )))
+        mouse = Mock(wait=AsyncMock(return_value=0))
+        with patch("utils.login_browser_view.asyncio.create_subprocess_exec", side_effect=[query, mouse]) as spawn:
+            result = asyncio.run(apply_login_input(page, {"x": 0.25, "y": 0.5}, focus_page=True, native_window=True))
+        self.assertEqual(result, "x11")
+        self.assertEqual(spawn.await_args.args[:8], ("xdotool", "windowfocus", "42", "mousemove", "--window", "42", "400", "500"))
+        page.mouse.click.assert_not_awaited()
+
     def test_login_browser_reports_click_delivery(self):
         from utils.login_browser_view import process_login_input
 

@@ -20,7 +20,9 @@ from utils.video_download_setting import set_video_download
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
-from utils.login_browser_view import LOGIN_BROWSER_ENV, start_login_view, web_login_launch_options, start_task_browser_view
+from utils.login_browser_view import (
+    DOUYIN_WINDOW_CLASS, LOGIN_BROWSER_ENV, start_login_view, web_login_launch_options, start_task_browser_view,
+)
 from utils.login_qrcode import WEB_LOGIN_QR_ENV, build_login_qrcode_path
 from utils.login_qrcode import decode_qrcode_from_path
 from utils.login_qrcode import print_terminal_qrcode
@@ -420,11 +422,14 @@ async def douyin_cookie_gen(
             options = web_login_launch_options(
                 use_container_display=True, headless=headless, channel="chromium",
             )
+            native_window = bool(os.environ.get(LOGIN_BROWSER_ENV) and not options["headless"])
+            if native_window:
+                options["args"] = ["--kiosk", f"--class={DOUYIN_WINDOW_CLASS}"]
             if os.environ.get(LOGIN_BROWSER_ENV):
                 mode = "无头" if options["headless"] else "有头"
                 douyin_logger.info(_msg("🌐", f"抖音登录正在使用{mode} Chromium"))
             browser = await playwright.chromium.launch(**options)
-            context = await browser.new_context()
+            context = await browser.new_context(no_viewport=True) if native_window else await browser.new_context()
             should_close_context = True
         context = await set_init_script(context)
         qrcode_path = None

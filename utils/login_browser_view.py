@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 
 LOGIN_BROWSER_ENV = "SAU_LOGIN_BROWSER_DIR"
+DOUYIN_WINDOW_CLASS = "sau-douyin-login"
 LOGIN_DOMAINS = {
     "tencent": ("channels.weixin.qq.com",),
     "alipay": ("alipay.com",),
@@ -59,15 +60,57 @@ def login_route(raw_url, platform):
     return host + path
 
 
-async def apply_login_input(page, event, *, focus_page=False):
+async def native_douyin_click(page, event, viewport):
+    """Send one user click through X11 when the browser fills its own window."""
+    geometry = await page.evaluate("""() => ({
+        width: window.innerWidth, height: window.innerHeight,
+        outerWidth: window.outerWidth, outerHeight: window.outerHeight
+    })""")
+    width, height = viewport["width"], viewport["height"]
+    if (geometry["width"], geometry["height"], geometry["outerWidth"], geometry["outerHeight"]) != (
+        width, height, width, height,
+    ):
+        return False
+    query = await asyncio.create_subprocess_exec(
+        "xdotool", "search", "--onlyvisible", "--class", f"^{DOUYIN_WINDOW_CLASS}$",
+        "getwindowgeometry", "--shell", "%1",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    raw, _ = await query.communicate()
+    fields = dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
+    if query.returncode or fields.get("WIDTH") != str(width) or fields.get("HEIGHT") != str(height):
+        return False
+    window_id = fields.get("WINDOW", "")
+    if not window_id.isdecimal():
+        return False
+    x = min(width - 1, int(event["x"] * width))
+    y = min(height - 1, int(event["y"] * height))
+    mouse = await asyncio.create_subprocess_exec(
+        "xdotool", "windowfocus", window_id, "mousemove", "--window", window_id, str(x), str(y),
+        "sleep", "0.12", "click", "1", stderr=asyncio.subprocess.DEVNULL,
+    )
+    if await mouse.wait() != 0:
+        raise RuntimeError("X11 鼠标输入失败")
+    return True
+
+
+async def apply_login_input(page, event, *, focus_page=False, native_window=False):
     if focus_page:
         await page.bring_to_front()
     if "text" in event:
         await page.keyboard.insert_text(event["text"])
     elif "key" in event:
         await page.keyboard.press(event["key"])
-    elif page.viewport_size:
-        viewport = page.viewport_size
+    else:
+        viewport = page.viewport_size or await page.evaluate(
+            "() => ({width: window.innerWidth, height: window.innerHeight})"
+        )
+        if native_window:
+            try:
+                if await native_douyin_click(page, event, viewport):
+                    return "x11"
+            except FileNotFoundError:
+                pass
         x = event["x"] * viewport["width"]
         y = event["y"] * viewport["height"]
         if focus_page:
@@ -76,11 +119,10 @@ async def apply_login_input(page, event, *, focus_page=False):
             await page.mouse.click(x, y, delay=100)
         else:
             await page.mouse.click(x, y)
-    else:
-        raise RuntimeError("登录浏览器没有可用的视口")
+        return "browser"
 
 
-async def process_login_input(page, route, pending, processing, result, *, focus_page=False):
+async def process_login_input(page, route, pending, processing, result, *, focus_page=False, native_window=False):
     try:
         pending.replace(processing)
     except FileNotFoundError:
@@ -88,14 +130,20 @@ async def process_login_input(page, route, pending, processing, result, *, focus
     try:
         event = json.loads(processing.read_text())
         delivered = False
+        input_mode = None
         if event["url"] == route and route.partition("#")[0].rstrip("/") != "/platform" and time() - event["at"] < 8:
             try:
-                await asyncio.wait_for(apply_login_input(page, event, focus_page=focus_page), timeout=2)
+                input_mode = await asyncio.wait_for(
+                    apply_login_input(page, event, focus_page=focus_page, native_window=native_window), timeout=4,
+                )
                 delivered = True
             except Exception:
                 pass
         temporary = result.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"id": event["id"], "delivered": delivered}))
+        receipt = {"id": event["id"], "delivered": delivered}
+        if native_window and input_mode:
+            receipt["input_mode"] = input_mode
+        temporary.write_text(json.dumps(receipt))
         temporary.replace(result)
     finally:
         processing.unlink(missing_ok=True)
@@ -148,6 +196,9 @@ async def serve_login_view(page, directory, platform="tencent"):
                     before = target.url
                     await process_login_input(
                         target, route, pending, processing, result, focus_page=platform == "douyin",
+                        native_window=(target is page and platform == "douyin"
+                                       and os.environ.get("SAU_WEB_CONTAINER") == "1"
+                                       and bool(os.environ.get("DISPLAY"))),
                     )
                     image = await asyncio.wait_for(target.screenshot(type="jpeg", quality=85, timeout=2000), timeout=3)
                     if target.url == before:
