@@ -83,6 +83,8 @@ async def native_douyin_click(page, event, viewport):
     if (geometry["width"], geometry["height"], geometry["outerWidth"], geometry["outerHeight"]) != (
         width, height, width, height,
     ):
+        print(f"抖音容器鼠标不可用：网页视口 {width}×{height} 与浏览器窗口 "
+              f"{geometry['outerWidth']}×{geometry['outerHeight']} 不一致", flush=True)
         return False
     query = await asyncio.create_subprocess_exec(
         "xdotool", "search", "--onlyvisible", "--class", f"^{DOUYIN_WINDOW_CLASS}$",
@@ -91,10 +93,16 @@ async def native_douyin_click(page, event, viewport):
     )
     raw, _ = await query.communicate()
     fields = dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
-    if query.returncode or fields.get("WIDTH") != str(width) or fields.get("HEIGHT") != str(height):
+    if query.returncode:
+        print("抖音容器鼠标不可用：未找到抖音登录的 X11 窗口", flush=True)
+        return False
+    if fields.get("WIDTH") != str(width) or fields.get("HEIGHT") != str(height):
+        print(f"抖音容器鼠标不可用：X11 窗口 {fields.get('WIDTH', '?')}×{fields.get('HEIGHT', '?')} "
+              f"与网页视口 {width}×{height} 不一致", flush=True)
         return False
     window_id = fields.get("WINDOW", "")
     if not window_id.isdecimal():
+        print("抖音容器鼠标不可用：未读取到有效的 X11 窗口编号", flush=True)
         return False
     x = min(width - 1, int(event["x"] * width))
     y = min(height - 1, int(event["y"] * height))
@@ -123,7 +131,7 @@ async def apply_login_input(page, event, *, focus_page=False, native_window=Fals
                 if await native_douyin_click(page, event, viewport):
                     return "x11"
             except FileNotFoundError:
-                pass
+                print("抖音容器鼠标不可用：容器未安装 xdotool", flush=True)
         x = event["x"] * viewport["width"]
         y = event["y"] * viewport["height"]
         if focus_page:

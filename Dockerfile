@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     python -m pip install 'setuptools==80.9.0' 'wheel==0.45.1'
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg xvfb xauth xdotool \
+    && apt-get install -y --no-install-recommends ffmpeg xvfb xauth xdotool openbox \
     && rm -rf /var/lib/apt/lists/*
 
 # Install runtime dependencies from project metadata before copying app code.
@@ -45,4 +45,4 @@ RUN python sau_cli.py article setup
 
 EXPOSE 5409
 
-CMD ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24 -nolisten tcp", "gunicorn", "--bind", "0.0.0.0:5409", "--workers", "1", "--threads", "8", "--graceful-timeout", "30", "sau_backend:create_web_service()"]
+CMD ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24 -nolisten tcp", "sh", "-c", "openbox --sm-disable & exec \"$@\"", "sau-web", "gunicorn", "--bind", "0.0.0.0:5409", "--workers", "1", "--threads", "8", "--graceful-timeout", "30", "sau_backend:create_web_service()"]
