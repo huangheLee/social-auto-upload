@@ -101,7 +101,7 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         option.locator.return_value = radio
         confirm = Mock(click=AsyncMock())
         dialog.locator.side_effect = [Mock(**{"filter.return_value": option}), Mock(**{"get_by_role.return_value": confirm})]
-        checkbox = Mock(count=AsyncMock(return_value=1), is_checked=AsyncMock(return_value=False), click=AsyncMock())
+        checkbox = Mock(count=AsyncMock(return_value=1), is_checked=AsyncMock(return_value=False), press=AsyncMock())
         content = Mock()
         page.locator.side_effect = {
             ".weui-desktop-dialog:visible": Mock(**{"filter.return_value": dialog}),
@@ -114,9 +114,11 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         with patch("uploader.wechat_uploader.article.expect") as expect:
             expect.return_value.to_have_count = AsyncMock()
             expect.return_value.to_be_checked = AsyncMock()
+            expect.return_value.to_be_enabled = AsyncMock()
             await set_wechat_source_declaration(page, "个人观点，仅供参考")
         self.assertIsNotNone(content.filter.call_args.kwargs["has_text"].fullmatch("个人观点，仅供参考"))
-        checkbox.click.assert_awaited_once()
+        expect.return_value.to_be_enabled.assert_awaited_once()
+        checkbox.press.assert_awaited_once_with("Space", timeout=5000)
         option.click.assert_awaited_once()
         expect.return_value.to_be_checked.assert_awaited_once()
         confirm.click.assert_awaited_once()

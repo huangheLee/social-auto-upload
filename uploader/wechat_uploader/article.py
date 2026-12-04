@@ -362,10 +362,12 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
                 step = "打开创作来源弹窗"
                 if await checkbox.count() == 1:
                     if not await checkbox.is_checked():
-                        # The editor opens the dialog on the checkbox click.
-                        # Checking its final state must wait until the dialog is saved.
-                        await checkbox.click(timeout=5000)
-                        print("已点击微信公众号编辑器的「创作来源」复选框。", flush=True)
+                        # The native checkbox may be positioned outside the
+                        # viewport by the custom checkbox style. Space invokes
+                        # its normal activation without needing pointer geometry.
+                        await expect(checkbox).to_be_enabled(timeout=5000)
+                        await checkbox.press("Space", timeout=5000)
+                        print("已用键盘激活微信公众号编辑器的「创作来源」复选框。", flush=True)
                     else:
                         edit = page.locator("label.claim_source_label_wrapper .js_claim_source_desc").filter(visible=True)
                         await edit.click(timeout=5000)
