@@ -5,7 +5,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from sau_cli import build_parser
-from uploader.wechat_uploader.article import EDUCATION_DIALOG, WechatArticle, build_article_url, dismiss_wechat_editor_guide
+from uploader.wechat_uploader.article import (
+    EDUCATION_DIALOG, WechatArticle, build_article_url, dismiss_wechat_editor_guide, open_wechat_cover_library,
+)
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
 
@@ -53,6 +55,23 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cover_library_prefers_the_visible_link_inside_the_cover_picker(self):
+        page = Mock()
+        cover = Mock(click=AsyncMock())
+        local = Mock(count=AsyncMock(return_value=1), click=AsyncMock())
+        cover.locator.return_value.filter.return_value = local
+        cover_selector = Mock()
+        cover_selector.filter.return_value.first = cover
+        global_selector = Mock()
+        page.locator.side_effect = [cover_selector, global_selector]
+        with patch("uploader.wechat_uploader.article.expect") as expect:
+            expect.return_value.to_have_count = AsyncMock()
+            await open_wechat_cover_library(page)
+        expect.assert_called_once_with(local)
+        cover.click.assert_awaited_once()
+        local.click.assert_awaited_once()
+        self.assertTrue(cover.locator.return_value.filter.call_args.kwargs["visible"])
+
     async def test_dismisses_only_the_editor_guide(self):
         page = Mock()
         dialog = page.locator.return_value.filter.return_value

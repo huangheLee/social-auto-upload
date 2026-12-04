@@ -30,6 +30,8 @@ TITLE_EDITOR = (
     '.title-editor__input[contenteditable="true"], input#title, input[name="title"]'
 )
 EDUCATION_DIALOG = ".weui-desktop-dialog__wrp.education-dialog"
+COVER_BOX = '.appmsg_cover, .cover, [class*="cover_area"]'
+COVER_LIBRARY_LABEL = "从图片库选择"
 BODY_EDITOR = (
     '#ueditor_0 .ProseMirror[contenteditable="true"], '
     '.ProseMirror[contenteditable="true"]:not(.title-editor__input, .title-editor__input *, #title-editor *)'
@@ -51,6 +53,24 @@ async def dismiss_wechat_editor_guide(page: Page) -> bool:
     await expect(dialog).to_have_count(0, timeout=5000)
     print("已关闭微信公众号编辑器的新手引导。", flush=True)
     return True
+
+
+async def open_wechat_cover_library(page: Page) -> None:
+    cover_box = page.locator(COVER_BOX).filter(visible=True).first
+    await cover_box.click(position={"x": 20, "y": 20})
+    # The toolbar action is an li. Only the cover popover uses this link.
+    links = page.locator("a.pop-opr__button.js_imagedialog").filter(
+        has_text=re.compile(f"^{COVER_LIBRARY_LABEL}$"), visible=True,
+    )
+    local_links = cover_box.locator("a.pop-opr__button.js_imagedialog").filter(
+        has_text=re.compile(f"^{COVER_LIBRARY_LABEL}$"), visible=True,
+    )
+    entry = local_links if await local_links.count() else links
+    try:
+        await expect(entry).to_have_count(1, timeout=5000)
+    except AssertionError as exc:
+        raise RuntimeError("微信公众号封面弹层没有唯一可见的「从图片库选择」入口，已停止提交") from exc
+    await entry.click(timeout=5000)
 
 
 def build_article_url(token: str) -> str:
@@ -229,10 +249,8 @@ class WechatArticle:
         if self.cover is None:
             return
         # 封面 "+" 框用真实鼠标点击才会弹出选图菜单；DOM click 实测无效。
-        cover_box = page.locator('.appmsg_cover, .cover, [class*="cover_area"]').first
-        await cover_box.click(position={"x": 20, "y": 20})
-        await page.get_by_text("从图片库选择", exact=True).click()
-        file_input = page.locator('.js_upload_btn_container input[type="file"]').first
+        await open_wechat_cover_library(page)
+        file_input = page.locator('.js_upload_btn_container:visible input[type="file"]')
         await expect(file_input).to_have_count(1, timeout=15000)
         await file_input.set_input_files(str(self.cover))
         await page.get_by_text(self.cover.name, exact=False).first.wait_for(state="visible", timeout=30000)
