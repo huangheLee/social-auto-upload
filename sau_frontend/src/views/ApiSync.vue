@@ -67,7 +67,7 @@ const docs = {
   video: {
     title: '批量发布视频',
     path: '/web/video-batches',
-    summary: '一次提交 1–12 条视频。每条视频生成一个任务，按顺序向选定账号发布。',
+    summary: '一次提交 1–12 条视频。每条视频为每个选定账号创建一个任务，按顺序发布。',
     fields: [
       ['rows', '必填。每行必须有 title，可填写 desc、video_url、cover_url 和以秒为单位的 duration。视频素材在文件上传与视频直链之间二选一，封面可省略。'],
       ['shared', '可选。所有视频共用的声明 declaration 和合集 collection，只传给支持对应字段的平台。'],
@@ -77,7 +77,7 @@ const docs = {
       ['cover.<行号>', '可选封面文件，例如 cover.0。也可通过该行 cover_url 提供公开的 JPG、PNG、WebP 或 GIF 图片直链。'],
       ['file.<平台>.<字段>', '可选的平台专用文件，例如 file.tencent.thumbnail_portrait，适用于该批次所有视频。'],
     ],
-    response: '成功提交返回 202 和任务数组。数组顺序对应 rows，每项包含 id。',
+    response: '成功提交返回 202 和任务数组。先按视频行排序，再按发布账号排序，每项包含 id。',
     config: {
       platforms: ['douyin', 'xiaohongshu'],
       groups: [1],
@@ -106,7 +106,7 @@ const docs = {
       ['attachments', '可重复传入的原稿配图，上传文件名须保留原稿引用的相对路径。'],
       ['file.<平台>.notef', '可选的平台专用正文文件，适用于提供 notef 字段的平台。'],
     ],
-    response: '成功提交返回 202 和一个任务对象，使用对象中的 id 查询整批任务。',
+    response: '成功提交返回 202。单账号返回一个任务对象，多账号返回任务数组。使用各任务的 id 查询发布结果。',
     config: {
       platforms: ['wechat', 'xiaohongshu'],
       groups: [1],

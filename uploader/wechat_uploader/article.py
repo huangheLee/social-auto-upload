@@ -291,20 +291,37 @@ class WechatArticle:
         if await dismiss_wechat_cover_notice(page) and not await file_input.count():
             await open_wechat_cover_library(page)
         await expect(file_input).to_have_count(1, timeout=15000)
-        library = file_input.locator(COVER_DIALOG_ANCESTOR)
         await file_input.set_input_files(str(self.cover))
-        preview = library.get_by_text(self.cover.name, exact=False).filter(visible=True).first
-        await preview.or_(notice).first.wait_for(state="visible", timeout=30000)
-        await dismiss_wechat_cover_notice(page)
-        await preview.wait_for(state="visible", timeout=30000)
-        submit = library.get_by_text(re.compile(r"^确定(?:\s*[（(]\s*\d+\s*[）)])?$")).filter(visible=True)
+        # The library can remount the upload input and render the selected
+        # image as a thumbnail without any visible filename.
+        selected_confirm = page.get_by_text(
+            re.compile(r"^确定\s*[（(]\s*1(?:\s*/\s*1)?\s*[）)]$")
+        ).filter(visible=True)
+        library = page.locator(".js_upload_btn_container:visible").locator(COVER_DIALOG_ANCESTOR)
+        filename = re.compile(rf"^{re.escape(self.cover.name)}$")
+        preview = library.get_by_text(filename).or_(library.get_by_title(filename)).or_(
+            library.get_by_alt_text(filename)
+        ).filter(visible=True).first
         try:
-            await expect(submit).to_have_count(1, timeout=5000)
-            await submit.click(timeout=5000)
+            await selected_confirm.or_(preview).or_(notice).first.wait_for(state="visible", timeout=30000)
+            if await dismiss_wechat_cover_notice(page):
+                await selected_confirm.or_(preview).first.wait_for(state="visible", timeout=30000)
+            confirmation = selected_confirm
+            if not await selected_confirm.count():
+                selected_item = preview.locator(
+                    "xpath=ancestor-or-self::*[@aria-selected='true' or @aria-checked='true' "
+                    "or contains(concat(' ', normalize-space(@class), ' '), ' selected ') "
+                    "or contains(concat(' ', normalize-space(@class), ' '), ' img_item_selected ')][1]"
+                )
+                if not await selected_item.count() and not await selected_confirm.count():
+                    await preview.click(timeout=5000)
+                plain_confirm = library.get_by_text("确定", exact=True).filter(visible=True)
+                if await selected_item.count():
+                    confirmation = selected_confirm.or_(plain_confirm)
+            await expect(confirmation).to_have_count(1, timeout=5000)
+            await confirmation.click(timeout=5000)
         except (AssertionError, BrowserTimeoutError) as exc:
-            if not await dismiss_wechat_cover_notice(page):
-                raise RuntimeError("微信公众号未能在当前图片库确认封面，已停止发表") from exc
-            await submit.click(timeout=5000)
+            raise RuntimeError("微信公众号图片库未确认已选中一张封面，已停止发表") from exc
         # 封面裁剪确认弹窗；不同账号可能不出现，仅在出现时点击。
         try:
             confirm = page.get_by_role("button", name="确认", exact=True)

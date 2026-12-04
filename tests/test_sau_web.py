@@ -614,15 +614,20 @@ class WebWorkspaceTests(unittest.TestCase):
                 "confirmed": "1", "config": json.dumps(config),
             })
             self.assertEqual(response.status_code, 202, response.get_json())
-            self.assertGreater(response.get_json()["created_at"], 0)
+            first, second = response.get_json()
+            self.assertGreater(first["created_at"], 0)
             kwargs = thread.call_args.kwargs
             kwargs["target"](*kwargs["args"])
-            job = self.client.get("/web/jobs/" + response.get_json()["id"]).get_json()
-            self.assertEqual([target["state"] for target in job["targets"]], ["failed", "finished"])
+            kwargs = thread.call_args.kwargs
+            kwargs["target"](*kwargs["args"])
+            failed = self.client.get("/web/jobs/" + first["id"]).get_json()
+            finished = self.client.get("/web/jobs/" + second["id"]).get_json()
+            self.assertEqual([failed["state"], finished["state"]], ["failed", "finished"])
             execute.assert_called_once()
             self.assertEqual(execute.call_args.args[1][:2], ["wechat", "upload-article"])
-            self.assertIn("当前的图文发布入口需要图片", job["log"])
-            kwargs["args"][0]["temp"].cleanup()
+            self.assertIn("当前的图文发布入口需要图片", failed["log"])
+            for call in thread.call_args_list:
+                call.kwargs["args"][0]["temp"].cleanup()
 
     def test_video_batch_uses_group_accounts_and_reuses_one_upload(self):
         import json
@@ -699,21 +704,23 @@ class WebWorkspaceTests(unittest.TestCase):
                     execute.assert_not_called()
                     response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                     self.assertEqual(response.status_code, 202, response.get_json())
-                    self.assertGreater(response.get_json()["created_at"], 0)
-                    url = "/web/jobs/" + response.get_json()["id"]
+                    first, second = response.get_json()
+                    self.assertGreater(first["created_at"], 0)
+                    url = "/web/jobs/" + second["id"]
                     deadline = time.monotonic() + 5
                     while time.monotonic() < deadline:
                         job = self.client.get(url).get_json()
-                        if job["state"] != "running":
+                        if job["state"] == "failed":
                             break
                         time.sleep(0.01)
-                    self.assertEqual([target["state"] for target in job["targets"]], ["finished", "failed"])
+                    self.assertEqual(job["state"], "failed")
+                    self.assertEqual(self.client.get("/web/jobs/" + first["id"]).get_json()["state"], "finished")
                     argv = [call.args[1] for call in execute.call_args_list]
                     self.assertEqual([args[:3] for args in argv],
                                      [["douyin", "upload-video", "--account=alpha"],
                                       ["kuaishou", "upload-video", "--account=beta"]])
-                    self.assertEqual(*(args[args.index("--file") + 1] for args in argv))
-                    self.assertEqual(*(args[args.index("--thumbnail") + 1] for args in argv))
+                    self.assertEqual(*(Path(args[args.index("--file") + 1]).stat().st_ino for args in argv))
+                    self.assertNotEqual(*(args[args.index("--thumbnail") + 1] for args in argv))
                     self.assertIn("--allow-download=no", argv[0])
                     self.assertIn("--title=标题", argv[0])
                     self.assertIn("--title=替换标题", argv[1])
@@ -773,14 +780,18 @@ class WebWorkspaceTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 202, response.get_json())
                     submitted = response.get_json()
                     self.assertEqual(submitted[0]["author"], "作者甲")
-                    self.assertNotIn("author", submitted[1])
+                    self.assertEqual(len(submitted), 6)
+                    self.assertNotIn("author", submitted[3])
                     detail = self.client.get("/web/jobs/" + submitted[0]["id"]).get_json()
                     self.assertEqual(detail["author"], "作者甲")
                     for job in jobs.values():
-                        commands = {platform: argv for platform, _, argv in job["commands"]}
-                        self.assertIn("--collection=抖音更新", commands["douyin"])
-                        self.assertIn("--playlist=YouTube 播放列表", commands["youtube"])
-                        self.assertFalse(any(arg.startswith("--collection=") for arg in commands["kuaishou"]))
+                        (platform, _, argv), = job["commands"]
+                        if platform == "douyin":
+                            self.assertIn("--collection=抖音更新", argv)
+                        elif platform == "youtube":
+                            self.assertIn("--playlist=YouTube 播放列表", argv)
+                        else:
+                            self.assertFalse(any(arg.startswith("--collection=") for arg in argv))
                     removed = self.client.delete(options + "/video/douyin", headers=self.headers)
                     self.assertEqual(removed.status_code, 200)
                     self.assertEqual(self.client.get(options).get_json(), [])
@@ -825,24 +836,26 @@ class WebWorkspaceTests(unittest.TestCase):
                     "video.1": (io.BytesIO(b"second-video"), "same-name.mp4"),
                 })
                 self.assertEqual(response.status_code, 202, response.get_json())
-                first, second = response.get_json()
+                first, first_kuaishou, second, second_kuaishou = response.get_json()
                 try:
                     self.assertTrue(started.wait(2))
-                    for job, expected in ((first, b"first-video"), (second, b"second-video")):
-                        self.assertEqual(len(job["targets"]), 2)
+                    for job, expected in ((first, b"first-video"), (first_kuaishou, b"first-video"),
+                                          (second, b"second-video"), (second_kuaishou, b"second-video")):
+                        self.assertEqual(len(job["targets"]), 1)
                         with self.client.get(f"/web/video-batches/{job['id']}/video") as media:
                             self.assertEqual(media.data, expected)
                     endpoint = f"/web/video-batches/{first['id']}/cancel-target"
                     running = self.client.post(endpoint, headers=self.headers, json={"platform": "douyin", "alias": "test"})
                     self.assertEqual(running.status_code, 409)
+                    endpoint = f"/web/video-batches/{first_kuaishou['id']}/cancel-target"
                     cancelled = self.client.post(endpoint, headers=self.headers, json={"platform": "kuaishou", "alias": "test"})
                     self.assertEqual(cancelled.status_code, 200)
-                    self.assertEqual([target["state"] for target in cancelled.get_json()["targets"]], ["running", "cancelled"])
+                    self.assertEqual(cancelled.get_json()["state"], "cancelled")
                 finally:
                     release.set()
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
-                    latest = self.client.get(f"/web/jobs/{second['id']}").get_json()
+                    latest = self.client.get(f"/web/jobs/{second_kuaishou['id']}").get_json()
                     if latest["state"] == "finished":
                         break
                     time.sleep(0.01)

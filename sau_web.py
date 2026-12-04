@@ -9,7 +9,7 @@ import math
 from mimetypes import guess_type
 import os
 from pathlib import Path, PurePosixPath
-from shutil import rmtree, which
+from shutil import copytree, rmtree, which
 import re
 import signal
 import sqlite3
@@ -1614,6 +1614,36 @@ def video_duration(value, path):
         return None
 
 
+def prepare_publish_jobs(job, commands, directories, group_ids):
+    """Give each destination its own lifecycle while sharing uploaded file data."""
+    source = Path(job["temp"].name)
+    prepared = []
+    for index, (platform, alias, argv) in enumerate(commands):
+        temp = job["temp"]
+        if index:
+            temp = GroupedUploadDirectory(BASE_DIR, group_ids)
+            directories.append(temp)
+            copytree(source, temp.name, copy_function=os.link, dirs_exist_ok=True)
+        destination = Path(temp.name)
+        if argv is not None and index:
+            prefix = f"{source}{os.sep}"
+            argv = [
+                argument.replace(prefix, f"{destination}{os.sep}", 1)
+                if argument.startswith(prefix) or argument.partition("=")[2].startswith(prefix)
+                else argument
+                for argument in argv
+            ]
+        prepared.append({
+            **job, "platform": platform, "temp": temp, "commands": [(platform, alias, argv)],
+            "targets": [{"platform": platform, "alias": alias, "state": "queued"}],
+            "log": deque(job["log"], maxlen=job["log"].maxlen),
+        })
+        if "video_path" in job:
+            prepared[-1]["video_path"] = destination / job["video_path"].relative_to(source)
+        temp.link_other_groups()
+    return prepared
+
+
 def run_publish_batch(job, commands):
     failures = 0
     executed = 0
@@ -1792,7 +1822,7 @@ def submit_note_batch():
         abort(403)
     if request.form.get("confirmed") != "1":
         return jsonify(error="请确认发布范围"), 400
-    temp = None
+    directories = []
     try:
         config = json.loads(request.form.get("config", ""))
         if not isinstance(config, dict) or not isinstance(config.get("groups"), list) or not config["groups"]:
@@ -1801,35 +1831,35 @@ def submit_note_batch():
             raise ValueError("请选择发布平台")
         require_groups(config["groups"])
         temp = GroupedUploadDirectory(BASE_DIR, config["groups"])
+        directories.append(temp)
         parser, catalog = command_catalog()
         commands = note_batch_commands(parser, catalog, config, Path(temp.name))
-        temp.link_other_groups()
+        prepared = prepare_publish_jobs({
+            **job_owner(config["groups"]),
+            "action": "publish-note", "state": "queued", "code": None,
+            "created_at": time(), "title": config["title"].strip(), "attachments": [], "temp": temp,
+            "log": deque(["服务器已接收图文发布任务。\n"], maxlen=250),
+        }, commands, directories, config["groups"])
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        if temp is not None:
-            temp.cleanup()
+        for directory in directories:
+            directory.cleanup()
         return jsonify(error=str(exc)), 400
     with jobs_lock:
         if workspace_member() is not None and any(
             account_group_id(BASE_DIR, platform, alias) not in config["groups"] for platform, alias, _ in commands
         ):
-            temp.cleanup()
+            for directory in directories:
+                directory.cleanup()
             return jsonify(error="账号分组已变化，请刷新后重新确认"), 409
-        if not make_job_history_space():
-            temp.cleanup()
+        if not make_job_history_space(len(prepared)):
+            for directory in directories:
+                directory.cleanup()
             return jsonify(error="任务队列已满"), 409
-        job_id = uuid4().hex
-        job = {
-            **job_owner(config["groups"]),
-            "platform": "batch", "action": "publish-note", "state": "queued", "code": None,
-            "created_at": time(),
-            "title": config["title"].strip(), "commands": commands, "attachments": [], "temp": temp,
-            "targets": [{"platform": platform, "alias": alias, "state": "queued"}
-                        for platform, alias, _ in commands],
-            "log": deque(["服务器已接收图文发布任务。\n"], maxlen=250),
-        }
-        jobs[job_id] = job
+        batch = {uuid4().hex: job for job in prepared}
+        jobs.update(batch)
         start_next_publish_batch()
-        return jsonify(snapshot(job_id, job)), 202
+        results = [snapshot(job_id, job) for job_id, job in batch.items()]
+        return jsonify(results if len(results) > 1 else results[0]), 202
 
 
 @web.post("/video-batches")
@@ -1884,20 +1914,16 @@ def submit_video_batch():
                 publish_rules=publish_rules,
             )
             duration = video_duration(row.get("duration", config.get("duration")), video_path)
-            temp.link_other_groups()
-            prepared.append({
+            prepared.extend(prepare_publish_jobs({
                 **job_owner(config["groups"]),
-                "platform": "batch", "action": "upload-video", "state": "queued", "code": None,
+                "action": "upload-video", "state": "queued", "code": None,
                 "created_at": created_at,
                 "title": video_config["shared"]["title"], "author": author.strip(),
                 "description": video_config["shared"].get("desc", ""),
                 "duration": duration, "video_path": video_path,
-                "commands": selected,
-                "targets": [{"platform": platform, "alias": alias, "state": "queued"}
-                            for platform, alias, _ in selected],
                 "attachments": [], "temp": temp,
                 "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=250),
-            })
+            }, selected, directories, config["groups"]))
     except (ValueError, OSError) as exc:
         for directory in directories:
             directory.cleanup()
@@ -1919,7 +1945,7 @@ def submit_video_batch():
         jobs.update(batch)
         start_next_publish_batch()
         results = [snapshot(job_id, job) for job_id, job in batch.items()]
-        return jsonify(results if rows is not None else results[0]), 202
+        return jsonify(results if rows is not None or len(results) > 1 else results[0]), 202
 
 
 def cancel_queued_batch(job):

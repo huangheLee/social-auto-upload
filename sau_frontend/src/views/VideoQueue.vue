@@ -34,20 +34,18 @@
               @click="cancelTarget(job, target)">取消排队</el-button>
           </li>
         </ul>
-        <el-tag class="queue-card-status" :type="stateColors[job.state] || 'info'" size="small" effect="light">
-          {{ job.stopping ? '正在停止' : states[job.state] }}
-        </el-tag>
+        <div class="queue-card-actions">
+          <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
+            :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
+          <CopyLogButton :text="jobDetails[job.id]?.log" />
+          <el-tag :type="stateColors[job.state] || 'info'" size="small" effect="light">
+            {{ job.stopping ? '正在停止' : states[job.state] }}
+          </el-tag>
+        </div>
       </header>
       <div class="queue-card-content" :class="{ 'with-browser': ['queued', 'running'].includes(job.state) }">
         <section class="video-job-log" aria-label="发布日志">
-          <div class="log-toolbar">
-            <h3>发布日志</h3>
-            <div class="log-actions">
-              <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
-                :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
-              <CopyLogButton :text="jobDetails[job.id]?.log" />
-            </div>
-          </div>
+          <h3 class="queue-log-heading">发布日志</h3>
           <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
           <details v-if="job.author || job.description || job.video_name || job.duration || job.has_video || job.artifacts?.length"
             class="job-materials">
@@ -239,7 +237,7 @@ onDeactivated(() => {
 <style scoped>
 .video-queue { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
 .surface { background: #eef3f7; border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.5vw, 28px); box-shadow: 0 4px 16px #15294208; }
-.section-heading, .log-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .section-heading { margin-bottom: 15px; }
 h2 { margin: 0; font-size: 18px; }
 h3 { margin: 0 0 10px; font-size: 14px; }
@@ -255,8 +253,8 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; overflow: hidden; }
 .queue-card-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) max-content minmax(0, 1fr) 76px;
-  column-gap: clamp(16px, 3cqw, 36px);
+  grid-template-columns: minmax(0, 1.5fr) max-content minmax(0, 1fr) max-content;
+  column-gap: clamp(12px, 2.5cqw, 32px);
   align-items: center;
   padding: 14px 16px;
   background: #f7f9fc;
@@ -268,13 +266,11 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .queue-card-accounts span { overflow-wrap: anywhere; }
 .queue-card-accounts small { color: var(--muted); }
-.queue-card-status { justify-self: end; }
+.queue-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.queue-card-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .queue-card-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
 .queue-card-content.with-browser { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-.log-toolbar { margin-bottom: 8px; }
-.log-toolbar h3 { margin: 0; }
-.log-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
-.log-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.queue-log-heading { margin: 0 0 8px; }
 .job-materials { margin-top: 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .job-materials summary { cursor: pointer; }
 .job-materials p { margin: 5px 0 0; }
@@ -286,7 +282,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
   .queue-card-title { grid-column: 1; }
   .queue-card-time { grid-column: 1; }
   .queue-card-accounts { grid-column: 1; }
-  .queue-card-status { grid-column: 2; grid-row: 1; align-self: start; }
+  .queue-card-actions { grid-column: 1 / -1; }
   .queue-card-content.with-browser { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

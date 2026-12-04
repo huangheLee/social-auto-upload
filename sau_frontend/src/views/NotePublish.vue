@@ -394,7 +394,9 @@ async function submit() {
         if (fraction != null) progress.value = fraction >= 1 ? '正在创建任务…' : `正在上传素材 ${Math.floor(fraction * 100)}%`
       },
     })
-    jobs.value = [response.data, ...jobs.value.filter(job => job.id !== response.data.id)]
+    const submitted = Array.isArray(response.data) ? response.data : [response.data]
+    const ids = new Set(submitted.map(job => job.id))
+    jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
     notifyPublishQueued(router, 'note')
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message

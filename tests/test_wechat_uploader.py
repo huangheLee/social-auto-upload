@@ -55,6 +55,30 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cover_confirms_a_selected_thumbnail_without_a_visible_filename(self):
+        page = Mock()
+        file_input, upload_container, notice, selected = Mock(), Mock(), Mock(), Mock()
+        file_input.set_input_files = AsyncMock()
+        file_input.or_.return_value.first.wait_for = AsyncMock()
+        selected.count = AsyncMock(return_value=1)
+        selected.click = AsyncMock()
+        selected.or_.return_value.or_.return_value.first.wait_for = AsyncMock()
+        page.locator.side_effect = [file_input, upload_container]
+        notice_text, selection_text = Mock(), Mock()
+        notice_text.filter.return_value = notice
+        selection_text.filter.return_value = selected
+        page.get_by_text.side_effect = [notice_text, selection_text]
+        cover = Path("Snipaste.jpg")
+        with (
+            patch("uploader.wechat_uploader.article.open_wechat_cover_library", new_callable=AsyncMock),
+            patch("uploader.wechat_uploader.article.dismiss_wechat_cover_notice", new_callable=AsyncMock, return_value=False),
+            patch("uploader.wechat_uploader.article.expect") as expect,
+        ):
+            expect.return_value.to_have_count = AsyncMock()
+            await WechatArticle.upload_cover(Mock(cover=cover), page)
+        file_input.set_input_files.assert_awaited_once_with(str(cover))
+        selected.click.assert_awaited_once()
+
     async def test_cover_library_prefers_the_visible_link_inside_the_cover_picker(self):
         page = Mock()
         cover = Mock(click=AsyncMock())
