@@ -1968,8 +1968,12 @@ def login_browser(job_id):
         route = directory / "browser-route"
         if request.method == "GET":
             (directory / "browser-viewing").touch()
-            if (directory / "browser-unavailable").exists():
-                return "", 204, {"X-SAU-Browser-Unavailable": "external-page", "Cache-Control": "no-store"}
+            try:
+                unavailable = (directory / "browser-unavailable").read_text()
+                reason = "screen-unavailable" if unavailable == "screen-unavailable" else "external-page"
+                return "", 204, {"X-SAU-Browser-Unavailable": reason, "Cache-Control": "no-store"}
+            except FileNotFoundError:
+                pass
             try:
                 path = route.read_text()
                 response = send_file(frame, mimetype="image/jpeg", conditional=False)

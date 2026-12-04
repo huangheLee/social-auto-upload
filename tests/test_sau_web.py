@@ -99,22 +99,23 @@ class WebWorkspaceTests(unittest.TestCase):
         with patch.dict(os.environ, {LOGIN_BROWSER_ENV: "/tmp/login", "SAU_WEB_CONTAINER": "1", "DISPLAY": ""}):
             self.assertTrue(web_login_launch_options(use_container_display=True, headless=False)["headless"])
 
-    def test_douyin_login_captures_the_full_x11_client_window(self):
-        from utils.login_browser_view import capture_login_window
+    def test_douyin_login_captures_the_full_x11_screen(self):
+        from utils.login_browser_view import LoginScreen, capture_login_screen
 
         process = Mock(returncode=0, communicate=AsyncMock(return_value=(b"jpeg", None)))
         with patch.dict(os.environ, {"DISPLAY": ":99"}), patch(
             "utils.login_browser_view.asyncio.create_subprocess_exec", return_value=process,
         ) as spawn:
-            self.assertEqual(asyncio.run(capture_login_window(("42", 1050, 980))), b"jpeg")
+            self.assertEqual(asyncio.run(capture_login_screen(LoginScreen("42", 120, 30, 1050, 980, 1600, 1000))), b"jpeg")
         args = spawn.await_args.args
-        self.assertEqual(args[args.index("-window_id") + 1], "42")
-        self.assertEqual(args[args.index("-video_size") + 1], "1050x980")
+        self.assertNotIn("-window_id", args)
+        self.assertEqual(args[args.index("-video_size") + 1], "1600x1000")
+        self.assertEqual(args[args.index("-i") + 1], ":99+0,0")
 
     def test_douyin_login_sends_click_in_full_x11_frame_coordinates(self):
-        from utils.login_browser_view import apply_login_input
+        from utils.login_browser_view import LoginScreen, apply_login_input
 
-        window = ("42", 1050, 980)
+        window = LoginScreen("42", 120, 30, 1050, 940, 1600, 1000)
         page = Mock(viewport_size={"width": 1042, "height": 889}, bring_to_front=AsyncMock(),
                     mouse=Mock(click=AsyncMock()))
         mouse = Mock(wait=AsyncMock(return_value=0))
@@ -126,7 +127,7 @@ class WebWorkspaceTests(unittest.TestCase):
                 asyncio.run(apply_login_input(page, {"x": 0.25, "y": 0.01}, focus_page=True, window=window))
         self.assertEqual(result, "x11")
         spawn.assert_awaited_once()
-        self.assertEqual(spawn.await_args.args[:6], ("xdotool", "mousemove", "--window", "42", "262", "490"))
+        self.assertEqual(spawn.await_args.args[:4], ("xdotool", "mousemove", "400", "500"))
         page.mouse.click.assert_not_awaited()
 
     def test_douyin_click_diagnostics_checks_iframes_without_logging_page_content(self):

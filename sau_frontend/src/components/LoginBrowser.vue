@@ -58,8 +58,11 @@ async function poll(version) {
   try {
     const response = await fetch(props.endpoint, { cache: 'no-store', signal: AbortSignal.timeout(6000) })
     if (version !== generation) return
-    browserNotice.value = response.headers.get('X-SAU-Browser-Unavailable') === 'external-page'
-      ? '浏览器已打开工作台无法显示的页面。若这是实名认证页面，请在抖音 App 或桌面浏览器完成认证后重试。' : ''
+    const unavailable = response.headers.get('X-SAU-Browser-Unavailable')
+    browserNotice.value = {
+      'external-page': '浏览器已打开工作台无法显示的页面。若这是实名认证页面，请在抖音 App 或桌面浏览器完成认证后重试。',
+      'screen-unavailable': '暂未取得抖音的完整屏幕画面，正在重试。可使用任务记录中的二维码扫码。',
+    }[unavailable] || ''
     if (browserNotice.value) {
       clearFrame()
       inputStatus.value = ''

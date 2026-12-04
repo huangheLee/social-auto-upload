@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from time import time
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 
@@ -73,6 +74,16 @@ def login_route(raw_url, platform):
     return host + path
 
 
+class LoginScreen(NamedTuple):
+    window_id: str
+    x: int
+    y: int
+    window_width: int
+    window_height: int
+    width: int
+    height: int
+
+
 async def focused_douyin_window():
     query = await asyncio.create_subprocess_exec(
         "xdotool", "search", "--onlyvisible", "--class", f"^{DOUYIN_WINDOW_CLASS}$",
@@ -83,31 +94,32 @@ async def focused_douyin_window():
         print("抖音容器鼠标不可用：未找到抖音登录的 X11 窗口", flush=True)
         return None
     focused = await asyncio.create_subprocess_exec(
-        "xdotool", "getwindowfocus", "getwindowgeometry", "--shell", "%1",
+        "xdotool", "getwindowfocus", "getwindowgeometry", "--shell", "%1", "getdisplaygeometry",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
     raw, _ = await focused.communicate()
-    fields = dict(line.split("=", 1) for line in raw.decode().splitlines() if "=" in line)
+    lines = raw.decode().splitlines()
+    fields = dict(line.split("=", 1) for line in lines if "=" in line)
     window_id = fields.get("WINDOW", "")
     if focused.returncode or window_id.encode() not in windows.split():
         print("抖音容器鼠标不可用：登录窗口未取得桌面焦点", flush=True)
         return None
-    window_width, window_height = fields.get("WIDTH", ""), fields.get("HEIGHT", "")
-    if not all(value.isdecimal() for value in (window_id, window_width, window_height)):
-        print("抖音容器鼠标不可用：未读取到有效的 X11 窗口编号", flush=True)
+    try:
+        width, height = map(int, lines[-1].split())
+        x, y, window_width, window_height = (int(fields[key]) for key in ("X", "Y", "WIDTH", "HEIGHT"))
+    except (IndexError, KeyError, ValueError):
+        print("抖音容器鼠标不可用：未读取到有效的 X11 屏幕尺寸", flush=True)
         return None
-    width, height = int(window_width), int(window_height)
-    if width < 1 or height < 1:
+    if not window_id.isdecimal() or min(width, height, window_width, window_height) < 1:
         return None
-    return window_id, width, height
+    return LoginScreen(window_id, x, y, window_width, window_height, width, height)
 
 
-async def capture_login_window(window):
-    window_id, width, height = window
+async def capture_login_screen(screen):
     capture = await asyncio.create_subprocess_exec(
         "ffmpeg", "-v", "error", "-f", "x11grab", "-framerate", "1",
-        "-window_id", window_id, "-video_size", f"{width}x{height}", "-draw_mouse", "0",
-        "-i", os.environ["DISPLAY"], "-frames:v", "1", "-threads", "1",
+        "-video_size", f"{screen.width}x{screen.height}", "-draw_mouse", "0",
+        "-i", os.environ["DISPLAY"] + "+0,0", "-frames:v", "1", "-threads", "1",
         "-vcodec", "mjpeg", "-f", "image2pipe", "pipe:1",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
     )
@@ -135,17 +147,18 @@ async def apply_login_input(page, event, *, focus_page=False, window=None):
         if window is not None:
             if await focused_douyin_window() != window:
                 raise RuntimeError("登录窗口已切换")
-            window_id, width, height = window
-            x = min(width - 1, int(event["x"] * width))
-            y = min(height - 1, int(event["y"] * height))
+            x = min(window.width - 1, int(event["x"] * window.width))
+            y = min(window.height - 1, int(event["y"] * window.height))
             # Keep browser chrome outside the interactive region while using
             # the full X11 image as the coordinate reference.
-            side = max(0, width - viewport["width"])
-            top = max(0, height - viewport["height"])
-            if not (side <= x < width - side and top <= y < height - side):
+            side = max(0, window.window_width - viewport["width"])
+            top = max(0, window.window_height - viewport["height"])
+            relative_x, relative_y = x - window.x, y - window.y
+            if not (side <= relative_x < window.window_width - side
+                    and top <= relative_y < window.window_height - side):
                 raise RuntimeError("点击位置不在登录网页内")
             mouse = await asyncio.create_subprocess_exec(
-                "xdotool", "mousemove", "--window", window_id, str(x), str(y),
+                "xdotool", "mousemove", str(x), str(y),
                 "sleep", "0.12", "click", "1", stderr=asyncio.subprocess.DEVNULL,
             )
             if await mouse.wait() != 0:
@@ -254,25 +267,29 @@ async def serve_login_view(page, directory, platform="tencent"):
                 if outside_window or (
                     platform == "douyin" and route is None and urlsplit(target.url).scheme in {"http", "https"}
                 ):
-                    unavailable.touch()
+                    unavailable.write_text("external-page")
                     route = None
-                else:
-                    unavailable.unlink(missing_ok=True)
                 if route is None:
                     frame.unlink(missing_ok=True)
                     pending.unlink(missing_ok=True)
                 else:
                     before = target.url
                     window = image = None
-                    if (platform == "douyin" and os.environ.get("SAU_WEB_CONTAINER") == "1"
-                            and os.environ.get("DISPLAY")):
+                    use_screen = (platform == "douyin" and os.environ.get("SAU_WEB_CONTAINER") == "1"
+                                  and os.environ.get("DISPLAY"))
+                    if use_screen:
                         try:
                             await asyncio.wait_for(target.bring_to_front(), timeout=2)
                             window = await asyncio.wait_for(focused_douyin_window(), timeout=2)
                             if window:
-                                image = await capture_login_window(window)
+                                image = await capture_login_screen(window)
                         except (FileNotFoundError, asyncio.TimeoutError):
                             pass
+                        if image is None:
+                            unavailable.write_text("screen-unavailable")
+                            frame.unlink(missing_ok=True)
+                            await asyncio.sleep(1.5)
+                            continue
                     if image is None:
                         window = None
                         image = await asyncio.wait_for(target.screenshot(type="jpeg", quality=85, timeout=2000), timeout=3)
@@ -288,6 +305,7 @@ async def serve_login_view(page, directory, platform="tencent"):
                         temporary.write_bytes(image)
                         (directory / "browser-route").write_text(route)
                         temporary.replace(frame)
+                        unavailable.unlink(missing_ok=True)
         except (FileNotFoundError, asyncio.TimeoutError):
             pass
         except Exception:
