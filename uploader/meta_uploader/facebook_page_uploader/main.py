@@ -163,8 +163,8 @@ class MetaBusinessUploader(BaseVideoUploader):
             raise ValueError(f"不支持的 Meta Business 平台: {platform}")
         if not title.strip():
             raise ValueError("标题不能为空")
-        if bool(video_file) == bool(image_files):
-            raise ValueError("必须且只能传入视频或图片文件")
+        if video_file and image_files:
+            raise ValueError("视频和图片文件不能混合提交")
         self.platform = platform
         self.account_file = Path(account_file)
         self.title = title.strip()
@@ -434,7 +434,8 @@ class MetaBusinessUploader(BaseVideoUploader):
                     raise RuntimeError("Business Suite 登录态失效，请先执行对应平台 login")
                 await dismiss_guidance_cards(page)
                 await self._select_publish_location(page)
-                await self._upload_files(page)
+                if self.video_file or self.image_files:
+                    await self._upload_files(page)
                 await self._fill_caption(page)
                 await self._advance_reels(page)
                 await self._fill_schedule(page)

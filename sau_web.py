@@ -1551,7 +1551,12 @@ def run_publish_batch(job, commands):
             target["state"] = "running"
             executed += 1
             job["log"].append(f"开始处理 {PLATFORM_NAMES[platform]} · {alias}\n")
-        code = execute_cli(job, argv)
+        if argv is None:
+            with jobs_lock:
+                job["log"].append("该平台当前的图文发布入口需要图片，本次正文未发送到该平台。\n")
+            code = 1
+        else:
+            code = execute_cli(job, argv)
         with jobs_lock:
             target["state"] = "failed" if code else "finished"
             failures += code != 0
@@ -1645,6 +1650,9 @@ def note_batch_commands(parser, catalog, config, directory):
         settings = advanced.get(platform, {})
         if not isinstance(settings, dict):
             raise ValueError("平台设置无效")
+        if not images and any(action.dest == "images" and action.required for action in fields(command)):
+            commands.append((platform, alias, None))
+            continue
         argv = [platform, operation, f"--account={alias}", f"--title={title.strip()}"]
         shared = {"note": body, "images": images, "cover": cover_path, "content_file": article_path}
         visited = {"account", "title", "overwrite"}

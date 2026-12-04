@@ -64,9 +64,9 @@ def register(platform_parsers):
         add_runtime_flags(upload_video_parser)
         upload_video_parser.set_defaults(headless=False)
 
-        upload_note_parser = meta_actions.add_parser("upload-note", help=f"Upload images to {meta_platform}")
+        upload_note_parser = meta_actions.add_parser("upload-note", help=f"Publish text or images to {meta_platform}")
         upload_note_parser.add_argument("--account", required=True)
-        upload_note_parser.add_argument("--images", required=True, nargs="+", type=existing_file_path)
+        upload_note_parser.add_argument("--images", default=[], nargs="+", type=existing_file_path)
         upload_note_parser.add_argument("--title", required=True)
         upload_note_parser.add_argument("--note", default="")
         upload_note_parser.add_argument("--tags", default="")

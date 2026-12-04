@@ -31,25 +31,30 @@
         <section class="surface scope" aria-label="发布范围">
           <div class="scope-field">
             <label for="note-platforms">平台</label>
-            <el-select automatic-dropdown id="note-platforms" v-model="platforms" multiple filterable clearable placeholder="选择发布平台"
-              :disabled="!catalog.length">
-              <el-option v-for="item in catalog" :key="item.key" :label="item.label" :value="item.key" />
+            <el-select id="note-platforms" v-model="platforms" multiple filterable clearable :teleported="false"
+              placeholder="选择发布平台" :disabled="!availablePlatforms.length">
+              <el-option v-for="item in availablePlatforms" :key="item.key" :label="item.label" :value="item.key" />
             </el-select>
           </div>
           <div class="scope-field">
             <label for="note-groups">分组</label>
-            <el-select automatic-dropdown id="note-groups" v-model="groupIds" multiple filterable clearable placeholder="选择账号分组"
+            <el-select id="note-groups" v-model="groupIds" multiple filterable clearable :teleported="false" placeholder="选择账号分组"
               :disabled="!groups.length">
               <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
             </el-select>
           </div>
-          <p v-if="targets.length && !missing.length" class="scope-status" role="status">
+          <div v-if="targets.length" class="scope-status" role="status">
             将发布到 {{ targets.length }} 个账号
-          </p>
-          <p v-else-if="!loading && !loadError && !hasPublishAccounts" class="scope-status scope-status-error" role="status">
+            <ul class="scope-accounts">
+              <li v-for="row in targets" :key="`${row.platform}/${row.alias}`">
+                {{ platformLabel(row.platform) }} · {{ row.alias }}
+              </li>
+            </ul>
+          </div>
+          <p v-if="!loading && !loadError && !availablePlatforms.length" class="scope-status scope-status-error" role="status">
             暂无可发布图文的账号，请先在账号集成中添加。
           </p>
-          <p v-else-if="platforms.length" class="scope-status scope-status-error" role="status">
+          <p v-else-if="missing.length" class="scope-status scope-status-error" role="status">
             {{ groupIds.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : '请选择有发布账号的分组。' }}
           </p>
         </section>
@@ -89,7 +94,7 @@
                 {{ fieldLabels[field.key] || field.flag }}
                 <span v-if="field.required" class="required">必填</span>
                 <el-checkbox v-if="field.kind === 'checkbox'" v-model="settings[item.key][field.key]" />
-                <el-select automatic-dropdown v-else-if="field.kind === 'select' || field.kind === 'browser'"
+                <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'" :teleported="false"
                   v-model="settings[item.key][field.key]" :aria-label="fieldLabels[field.key] || field.flag" :clearable="!field.required">
                   <template v-if="field.kind === 'browser'">
                     <el-option label="无头浏览器" value="headless" /><el-option label="显示浏览器" value="headed" />
@@ -221,8 +226,8 @@ const tools = [
   { label: '引用', active: 'blockquote', run: chain => chain.toggleBlockquote() },
   { label: '代码', active: 'codeBlock', run: chain => chain.toggleCodeBlock() },
 ]
-const hasPublishAccounts = computed(() => catalog.value.some(item => accounts.value.some(row => row.platform === item.key)))
-const selectedPlatforms = computed(() => catalog.value.filter(item => platforms.value.includes(item.key)))
+const availablePlatforms = computed(() => catalog.value.filter(item => accounts.value.some(row => row.platform === item.key)))
+const selectedPlatforms = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key)))
 const settingsPlatforms = computed(() => selectedPlatforms.value.map(item => ({
   ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
     && (field.key !== 'theme' || /\.md(?:own|arkdown)?$/i.test(original.value?.name || ''))),
@@ -235,6 +240,10 @@ const history = computed(() => jobs.value.filter(job => ['publish-note', 'upload
 const selected = computed(() => history.value.find(job => job.id === selectedId.value) || history.value[0])
 const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
 
+watch(availablePlatforms, available => {
+  const selected = platforms.value.filter(key => available.some(item => item.key === key))
+  if (selected.length !== platforms.value.length) platforms.value = selected
+})
 watch(selectedPlatforms, list => {
   for (const item of list) {
     settings[item.key] ??= Object.fromEntries(item.action.fields.map(field => [
@@ -360,10 +369,6 @@ async function submit() {
     error.value = '请填写标题和正文，文章平台也可提供长文原稿'
     return
   }
-  if (hasImageNotes.value && !cover.value && !images.value.length && !files.size) {
-    error.value = '图片图文至少需要一张图片，请选择封面、插图或追加图片'
-    return
-  }
   const advanced = {}
   for (const item of settingsPlatforms.value) {
     advanced[item.key] = {}
@@ -472,6 +477,7 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .scope-field, .advanced-fields label { display: grid; gap: 8px; min-width: 0; }
 .scope-field label, .advanced-fields label { font-size: 14px; font-weight: 650; }
 .scope-status { margin: 0; color: #526477; font-size: 13px; }
+.scope-accounts { margin: 5px 0 0; padding-inline-start: 18px; overflow-wrap: anywhere; }
 .scope-status.scope-status-error { color: var(--el-color-danger-dark-2, #b42318); }
 .writing { min-width: 0; min-height: calc(100dvh - 110px); padding: clamp(22px, 5vw, 68px); background: #fff; border: 1px solid #edf0ed; border-radius: 10px; }
 .document-title { width: 100%; margin-bottom: 20px; padding: 0; border: 0; background: none; outline: none; color: #202721; font-family: inherit; font-weight: 700; font-size: clamp(27px, 4vw, 40px); line-height: 1.3; }

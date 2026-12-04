@@ -575,6 +575,29 @@ class WebWorkspaceTests(unittest.TestCase):
         self.assertEqual(check_state(1, "platform response\ninvalid\n"), "invalid")
         self.assertEqual(check_state(1, "network timeout"), "error")
 
+    def test_note_batch_with_no_images_still_publishes_to_text_capable_targets(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
+            "sau_web.jobs", {},
+        ), patch("sau_web.Thread") as thread, patch("sau_web.execute_cli", return_value=0) as execute:
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            for platform in ("douyin", "wechat"):
+                (cookies / f"{platform}_test.json").touch()
+            config = {"platforms": ["douyin", "wechat"], "groups": [0],
+                      "targets": [["douyin", "test"], ["wechat", "test"]], "title": "测试标题", "body": "纯文字正文"}
+            response = self.client.post("/web/note-batches", headers=self.headers, data={
+                "confirmed": "1", "config": json.dumps(config),
+            })
+            self.assertEqual(response.status_code, 202, response.get_json())
+            kwargs = thread.call_args.kwargs
+            kwargs["target"](*kwargs["args"])
+            job = self.client.get("/web/jobs/" + response.get_json()["id"]).get_json()
+            self.assertEqual([target["state"] for target in job["targets"]], ["failed", "finished"])
+            execute.assert_called_once()
+            self.assertEqual(execute.call_args.args[1][:2], ["wechat", "upload-article"])
+            self.assertIn("当前的图文发布入口需要图片", job["log"])
+            kwargs["args"][0]["temp"].cleanup()
+
     def test_video_batch_uses_group_accounts_and_reuses_one_upload(self):
         import json
 

@@ -101,6 +101,8 @@ def field_rule(platform, action, key, kind):
         return "信息来源为转载时必填 HTTP 或 HTTPS 原文链接；其他来源留空。"
     if platform == "dayu" and key == "cover_indices":
         return "填写 1 个或 3 个互不重复的正文图片序号，从 1 开始。"
+    if (platform, action, key) == ("facebook-page", "upload-note", "images"):
+        return "图片选填，可从封面、正文插图或追加图片中选取。"
     common = {
         "account": "选择已有登录会话的账号；实际发布账号由所选平台和分组决定。",
         "title": "填写非空标题；平台界面可能另有长度或内容限制。",
