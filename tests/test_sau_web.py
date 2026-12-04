@@ -113,6 +113,17 @@ class WebWorkspaceTests(unittest.TestCase):
         self.assertEqual(spawn.await_args.args[:8], ("xdotool", "windowfocus", "42", "mousemove", "--window", "42", "400", "500"))
         page.mouse.click.assert_not_awaited()
 
+    def test_douyin_click_diagnostics_checks_iframes_without_logging_page_content(self):
+        from utils.login_browser_view import report_douyin_click
+
+        main = Mock(evaluate=AsyncMock(return_value=None))
+        frame = Mock(evaluate=AsyncMock(return_value={"at": 200, "tag": "button", "control": True, "secret": "not logged"}))
+        page = Mock(frames=[main, frame], url="https://creator.douyin.com/")
+        with patch("builtins.print") as log:
+            asyncio.run(report_douyin_click(page, "x11", 100, page.url))
+        self.assertFalse(frame.evaluate.await_args.kwargs["isolated_context"])
+        log.assert_called_once_with("抖音验证点击诊断：容器鼠标，页面收到原生点击，目标为 button（控件）", flush=True)
+
     def test_login_browser_reports_click_delivery(self):
         from utils.login_browser_view import process_login_input
 

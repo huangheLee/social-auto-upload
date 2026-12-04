@@ -9,6 +9,19 @@ from urllib.parse import urlsplit
 
 LOGIN_BROWSER_ENV = "SAU_LOGIN_BROWSER_DIR"
 DOUYIN_WINDOW_CLASS = "sau-douyin-login"
+DOUYIN_INPUT_OBSERVER = """() => {
+    let lastClick = null;
+    Object.defineProperty(globalThis, '__sauReadLoginClick', { value: () => lastClick });
+    window.addEventListener('click', (event) => {
+        if (!event.isTrusted) return;
+        const target = event.composedPath().find(node => node instanceof Element);
+        lastClick = {
+            at: Date.now(),
+            tag: target?.localName ?? '',
+            control: Boolean(target?.closest('button, a, input, label, [role="button"], [role="radio"], [role="tab"]'))
+        };
+    }, { capture: true, passive: true });
+}"""
 LOGIN_DOMAINS = {
     "tencent": ("channels.weixin.qq.com",),
     "alipay": ("alipay.com",),
@@ -122,7 +135,30 @@ async def apply_login_input(page, event, *, focus_page=False, native_window=Fals
         return "browser"
 
 
-async def process_login_input(page, route, pending, processing, result, *, focus_page=False, native_window=False):
+async def report_douyin_click(page, mode, started, before):
+    paths = {"x11": "容器鼠标", "browser": "浏览器鼠标"}
+    try:
+        events = await asyncio.gather(*(
+            frame.evaluate("() => globalThis.__sauReadLoginClick?.() ?? null", isolated_context=False)
+            for frame in page.frames
+        ), return_exceptions=True)
+        click = next((event for event in events if isinstance(event, dict) and event.get("at", 0) >= started), None)
+        if click:
+            tag = click["tag"]
+            target = tag if tag in {"button", "a", "input", "label", "div", "span", "body", "svg"} else "其他元素"
+            control = "控件" if click["control"] else "普通区域"
+            feedback = f"页面收到原生点击，目标为 {target}（{control}）"
+        elif before != page.url:
+            feedback = "点击后页面地址发生变化"
+        else:
+            feedback = "输入命令已执行，页面未观测到原生点击事件"
+        print(f"抖音验证点击诊断：{paths[mode]}，{feedback}", flush=True)
+    except Exception:
+        print(f"抖音验证点击诊断：{paths[mode]}，暂时无法读取页面事件", flush=True)
+
+
+async def process_login_input(page, route, pending, processing, result, *, focus_page=False, native_window=False,
+                              observe_click=False):
     try:
         pending.replace(processing)
     except FileNotFoundError:
@@ -133,10 +169,16 @@ async def process_login_input(page, route, pending, processing, result, *, focus
         input_mode = None
         if event["url"] == route and route.partition("#")[0].rstrip("/") != "/platform" and time() - event["at"] < 8:
             try:
+                started, before = int(time() * 1000), page.url
                 input_mode = await asyncio.wait_for(
                     apply_login_input(page, event, focus_page=focus_page, native_window=native_window), timeout=4,
                 )
                 delivered = True
+                if observe_click and input_mode:
+                    try:
+                        await asyncio.wait_for(report_douyin_click(page, input_mode, started, before), timeout=1)
+                    except asyncio.TimeoutError:
+                        print("抖音验证点击诊断：读取页面事件超时", flush=True)
             except Exception:
                 pass
         temporary = result.with_suffix(".tmp")
@@ -196,6 +238,7 @@ async def serve_login_view(page, directory, platform="tencent"):
                     before = target.url
                     await process_login_input(
                         target, route, pending, processing, result, focus_page=platform == "douyin",
+                        observe_click=platform == "douyin",
                         native_window=(target is page and platform == "douyin"
                                        and os.environ.get("SAU_WEB_CONTAINER") == "1"
                                        and bool(os.environ.get("DISPLAY"))),

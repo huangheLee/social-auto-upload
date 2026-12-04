@@ -21,7 +21,8 @@ from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
 from utils.login_browser_view import (
-    DOUYIN_WINDOW_CLASS, LOGIN_BROWSER_ENV, start_login_view, web_login_launch_options, start_task_browser_view,
+    DOUYIN_INPUT_OBSERVER, DOUYIN_WINDOW_CLASS, LOGIN_BROWSER_ENV,
+    start_login_view, web_login_launch_options, start_task_browser_view,
 )
 from utils.login_qrcode import WEB_LOGIN_QR_ENV, build_login_qrcode_path
 from utils.login_qrcode import decode_qrcode_from_path
@@ -432,6 +433,8 @@ async def douyin_cookie_gen(
             context = await browser.new_context(no_viewport=True) if native_window else await browser.new_context()
             should_close_context = True
         context = await set_init_script(context)
+        if os.environ.get(LOGIN_BROWSER_ENV):
+            await context.add_init_script(f"({DOUYIN_INPUT_OBSERVER})();")
         qrcode_path = None
         result = _build_login_result(False, "failed", "抖音登录失败", account_file)
         try:
