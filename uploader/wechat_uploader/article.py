@@ -6,11 +6,13 @@
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import re
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
 from patchright.async_api import Page, TimeoutError as BrowserTimeoutError, async_playwright, expect
@@ -48,6 +50,19 @@ COVER_DIALOG = (
     '[role="dialog"]:visible, .weui-desktop-dialog__wrp:visible, '
     '.weui-desktop-dialog:visible, .dialog:visible'
 )
+COVER_PREVIEW = r"""boxes => [...new Set(boxes.flatMap(box => {
+    const sources = [];
+    for (const node of [box, ...box.querySelectorAll('*')]) {
+        if (!node.getClientRects().length || getComputedStyle(node).visibility !== 'visible') continue;
+        if (node instanceof HTMLImageElement && node.complete && node.naturalWidth)
+            sources.push(node.currentSrc || node.src);
+        for (const pseudo of [null, '::before', '::after']) {
+            const background = getComputedStyle(node, pseudo).backgroundImage;
+            for (const match of background.matchAll(/url\(["']?(.*?)["']?\)/g)) sources.push(match[1]);
+        }
+    }
+    return sources.filter(Boolean);
+}))]"""
 
 
 async def dismiss_wechat_editor_guide(page: Page) -> bool:
@@ -111,6 +126,33 @@ async def open_wechat_cover_library(page: Page, cover_box) -> None:
     except AssertionError as exc:
         raise RuntimeError("微信公众号封面弹层没有唯一可见的「从图片库选择」入口") from exc
     await entry.click(timeout=5000)
+
+
+async def confirm_wechat_cover_preview(page: Page, cover_box, previous) -> None:
+    dialogs = page.locator(COVER_DIALOG)
+    crop_dialog = dialogs.filter(has_text=re.compile(
+        r"裁剪|裁切|选择封面尺寸|编辑封面|选择封面比例|封面比例"
+    )).or_(dialogs.filter(has=page.locator(".cropper-container:visible, .jcrop-holder:visible")))
+    buttons = crop_dialog.locator("button, a, [role='button']").filter(visible=True)
+    deadline = monotonic() + 20
+    clicked = set()
+    while monotonic() < deadline:
+        if await crop_dialog.count():
+            for label in ("下一步", "确定", "确认", "完成"):
+                action = buttons.filter(has_text=re.compile(rf"^{label}$"))
+                if label not in clicked and await action.count() == 1 and await action.is_enabled():
+                    await action.click(timeout=5000)
+                    clicked.add(label)
+                    print(f"微信公众号封面裁剪：已点击「{label}」。", flush=True)
+                    break
+        elif set(await cover_box.evaluate_all(COVER_PREVIEW)) - previous:
+            return
+        await asyncio.sleep(0.25)
+
+    labels = await dialogs.locator("button:visible, [role='button']:visible").all_text_contents()
+    actions = "、".join(dict.fromkeys(label.strip() for label in labels if label.strip()))[:120]
+    detail = f"。当前弹窗按钮：{actions}" if actions else ""
+    raise RuntimeError(f"微信公众号已确认图片库选图，但编辑器未显示可识别的封面预览{detail}")
 
 
 def build_article_url(token: str) -> str:
@@ -288,26 +330,10 @@ class WechatArticle:
         if self.cover is None:
             return
         cover_box = await find_wechat_cover_box(page)
-        applied = cover_box.locator("img[src]:visible")
-        existing = await applied.evaluate_all("(images) => images.map(image => image.getAttribute('src'))")
-        if existing:
-            excluded = ", ".join(f"[src={json.dumps(src, ensure_ascii=False)}]" for src in set(existing))
-            applied = applied.and_(page.locator(f"img:not({excluded})"))
+        existing = set(await cover_box.evaluate_all(COVER_PREVIEW))
         await open_wechat_cover_library(page, cover_box)
         await self.select_uploaded_cover(page)
-        # 等待异步出现的裁剪弹窗或已应用的封面。
-        crop = page.locator(COVER_DIALOG).filter(
-            has_text=re.compile(r"裁剪|选择封面尺寸")
-        ).locator("button, a").filter(
-            has_text=re.compile(r"^(?:确认|确定|完成)$"), visible=True,
-        )
-        try:
-            await crop.or_(applied).first.wait_for(state="visible", timeout=10000)
-            if await crop.count() == 1:
-                await crop.click(timeout=5000)
-            await applied.first.wait_for(state="visible", timeout=10000)
-        except BrowserTimeoutError as exc:
-            raise RuntimeError("微信公众号上传封面后未看到裁剪确认或封面预览") from exc
+        await confirm_wechat_cover_preview(page, cover_box, existing)
         print("微信公众号编辑器已显示封面预览。", flush=True)
 
     async def select_uploaded_cover(self, page: Page) -> None:

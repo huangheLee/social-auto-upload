@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
-    EDUCATION_DIALOG, WechatArticle, build_article_url, dismiss_wechat_editor_guide, open_wechat_cover_library,
+    COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
+    dismiss_wechat_editor_guide, open_wechat_cover_library,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
@@ -55,6 +56,20 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cover_preview_waits_for_new_image_after_crop_confirmation(self):
+        page = Mock()
+        dialogs = page.locator.return_value
+        crop = dialogs.filter.return_value.or_.return_value
+        crop.count = AsyncMock(side_effect=[1, 0])
+        buttons = crop.locator.return_value.filter.return_value
+        next_step = Mock(count=AsyncMock(return_value=0))
+        confirm = Mock(count=AsyncMock(return_value=1), is_enabled=AsyncMock(return_value=True), click=AsyncMock())
+        buttons.filter.side_effect = [next_step, confirm]
+        preview = Mock(evaluate_all=AsyncMock(return_value=["https://example.com/cover.jpg"]))
+        await confirm_wechat_cover_preview(page, preview, {"placeholder.svg"})
+        confirm.click.assert_awaited_once()
+        preview.evaluate_all.assert_awaited_once_with(COVER_PREVIEW)
+
     async def test_cover_library_selects_existing_file_by_name(self):
         page = Mock()
         library = page.locator.return_value
