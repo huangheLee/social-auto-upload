@@ -32,6 +32,7 @@ TITLE_EDITOR = (
 )
 EDUCATION_DIALOG = ".weui-desktop-dialog__wrp.education-dialog"
 COVER_BOX = '.appmsg_cover, .cover, [class*="cover_area"]'
+COVER_TRIGGER = re.compile(r"^(?:拖拽\s*或\s*选择封面|(?:选择|添加|更换)封面)$")
 COVER_LIBRARY_LABEL = "从图片库选择"
 COVER_NOTICE = re.compile(
     r"公共(?:图片库|图库|图片).{0,45}(?:下线|关闭|停用)|(?:下线|停用).{0,30}公共(?:图片库|图库|图片)",
@@ -74,18 +75,69 @@ async def dismiss_wechat_editor_guide(page: Page) -> bool:
     return True
 
 
+async def find_wechat_cover_box(page: Page):
+    boxes = page.locator(COVER_BOX).filter(visible=True)
+    indices = await boxes.evaluate_all("""boxes => {
+        const digest = document.querySelector('#js_description');
+        if (!digest) return [];
+        const right = digest.getBoundingClientRect();
+        return boxes.flatMap((box, index) => {
+            const left = box.getBoundingClientRect();
+            return left.right <= right.left + 4 && left.bottom > right.top && left.top < right.bottom
+                ? [{ index, gap: right.left - left.right, top: Math.abs(right.top - left.top), area: left.width * left.height }]
+                : [];
+        }).sort((a, b) => a.gap - b.gap || a.top - b.top || b.area - a.area).map(box => box.index);
+    }""")
+    if indices:
+        return boxes.nth(indices[0])
+    labelled = boxes.filter(has=page.get_by_text(COVER_TRIGGER))
+    if await labelled.count() == 1:
+        return labelled
+    editor_cover = page.locator(".appmsg_cover").filter(visible=True)
+    if await editor_cover.count() == 1:
+        return editor_cover
+    if await boxes.count() == 1:
+        return boxes
+    raise RuntimeError("微信公众号编辑器中无法定位摘要左侧的「选择封面」")
+
+
 async def open_wechat_cover_library(page: Page, cover: Path | None = None) -> bool:
-    cover_box = page.locator(COVER_BOX).filter(visible=True).first
-    await cover_box.click(position={"x": 20, "y": 20})
+    cover_box = await find_wechat_cover_box(page)
     if cover is not None:
-        upload = page.locator(".pop-opr__button").filter(
-            has_text=re.compile(r"^(?:本地上传|上传图片|上传封面|从本地上传|从电脑上传)$"), visible=True,
+        print(f"正在点击摘要左侧的「选择封面」，本地文件：{cover.name}", flush=True)
+        trigger = cover_box.get_by_text(COVER_TRIGGER).filter(visible=True)
+        try:
+            async with page.expect_file_chooser(timeout=1800) as chooser:
+                if await trigger.count() == 1:
+                    await trigger.click(timeout=5000)
+                else:
+                    await cover_box.click(position={"x": 20, "y": 20}, timeout=5000)
+        except BrowserTimeoutError:
+            # The cover button can open a menu instead of a native picker.
+            pass
+        else:
+            await (await chooser.value).set_files(str(cover))
+            print("已将本地封面交给微信公众号文件选择器。", flush=True)
+            return True
+        input_file = cover_box.locator('input[type="file"][accept*="image"]')
+        if await input_file.count() == 1:
+            await input_file.set_input_files(str(cover))
+            print("已将本地封面交给微信公众号封面上传控件。", flush=True)
+            return True
+        upload_label = re.compile(
+            r"^(?:本地上传|本地图片|上传本地图片|选择本地图片|上传图片|上传封面|从本地上传|从电脑上传|从本地选择)$"
         )
+        upload = cover_box.get_by_text(upload_label).filter(visible=True)
+        if not await upload.count():
+            upload = page.locator(".pop-opr__button").filter(has_text=upload_label, visible=True)
         if await upload.count() == 1:
             async with page.expect_file_chooser(timeout=8000) as chooser:
                 await upload.click(timeout=5000)
             await (await chooser.value).set_files(str(cover))
+            print("已通过「本地上传」选择原始封面文件。", flush=True)
             return True
+    else:
+        await cover_box.click(position={"x": 20, "y": 20}, timeout=5000)
     # The toolbar action is an li. Only the cover popover uses this link.
     links = page.locator("a.pop-opr__button.js_imagedialog").filter(
         has_text=re.compile(f"^{COVER_LIBRARY_LABEL}$"), visible=True,
@@ -302,7 +354,8 @@ class WechatArticle:
         """通过图片库上传独立封面；封面为可选项，失败时明确报错。"""
         if self.cover is None:
             return
-        applied = page.locator(COVER_BOX).filter(visible=True).first.locator("img[src]:visible")
+        cover_box = await find_wechat_cover_box(page)
+        applied = cover_box.locator("img[src]:visible")
         existing = await applied.evaluate_all("(images) => images.map(image => image.getAttribute('src'))")
         if existing:
             excluded = ", ".join(f"[src={json.dumps(src, ensure_ascii=False)}]" for src in set(existing))
@@ -333,12 +386,14 @@ class WechatArticle:
             await expect(body.locator(f"img[src={json.dumps(temporary_src)}]")).to_have_count(0, timeout=10000)
             await expect(applied.first).to_have_attribute("src", cover_src, timeout=10000)
             print("已通过正文选图设置封面，并恢复原稿正文。", flush=True)
+        else:
+            print("微信公众号编辑器已显示封面预览。", flush=True)
 
     async def select_cover_from_body(self, page: Page) -> str:
         """Use the supplied cover as a temporary editor image, then select that exact image."""
         print("公众号图片库没有可用的上传入口，改用「从正文选择」。", flush=True)
         body = page.locator(BODY_EDITOR).first
-        cover_box = page.locator(COVER_BOX).filter(visible=True).first
+        cover_box = await find_wechat_cover_box(page)
         step = "将封面粘贴到正文"
         try:
             # Some editor versions only show the body picker after an image
@@ -581,7 +636,8 @@ class WechatArticle:
                     screenshot = result_file.with_suffix(".error.png")
                     await page.screenshot(path=str(screenshot), full_page=True)
                     result["screenshot"] = str(screenshot)
-                raise RuntimeError(f"微信公众号阶段={result['status']}，结果文件={result_file}: {exc}") from exc
+                detail = str(exc).strip().partition("\n")[0] or type(exc).__name__
+                raise RuntimeError(f"微信公众号阶段={result['status']}，原因：{detail}\n结果文件={result_file}") from exc
             finally:
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 await browser.close()

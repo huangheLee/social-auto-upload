@@ -69,6 +69,8 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
             body.press.assert_awaited_with("ControlOrMeta+V")
 
         cover_box.filter.return_value.first.click = AsyncMock(side_effect=open_menu)
+        cover_box.filter.return_value.evaluate_all = AsyncMock(return_value=[0])
+        cover_box.filter.return_value.nth.return_value = cover_box.filter.return_value.first
         page.locator.side_effect = {
             BODY_EDITOR: Mock(first=body), COVER_BOX: cover_box, ".pop-opr__button:visible": picker,
         }.__getitem__
@@ -85,6 +87,8 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
     async def test_cover_uses_body_picker_and_refills_the_article_when_library_is_unavailable(self):
         page = Mock()
         selector = page.locator.return_value
+        selector.filter.return_value.evaluate_all = AsyncMock(return_value=[0])
+        selector.filter.return_value.nth.return_value = selector.filter.return_value.first
         applied = selector.filter.return_value.first.locator.return_value
         applied.evaluate_all = AsyncMock(return_value=[])
         applied.first.wait_for = AsyncMock()
@@ -110,12 +114,14 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
             "src", "https://example.com/cover-crop", timeout=10000,
         )
 
-    async def test_cover_prefers_local_upload_when_the_cover_menu_offers_it(self):
+    async def test_cover_supplies_the_local_file_to_the_picker_opened_by_select_cover(self):
         page = Mock()
-        page.locator.return_value.filter.return_value.first.click = AsyncMock()
-        upload = page.locator.return_value.filter.return_value
-        upload.count = AsyncMock(return_value=1)
-        upload.click = AsyncMock()
+        boxes = page.locator.return_value.filter.return_value
+        boxes.evaluate_all = AsyncMock(return_value=[1, 0])
+        box = boxes.nth.return_value
+        trigger = box.get_by_text.return_value.filter.return_value
+        trigger.count = AsyncMock(return_value=1)
+        trigger.click = AsyncMock()
         chooser = Mock(set_files=AsyncMock())
         context = page.expect_file_chooser.return_value = AsyncMock()
         chooser_event = Mock()
@@ -123,7 +129,9 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         context.__aenter__.return_value = chooser_event
         self.assertTrue(await open_wechat_cover_library(page, Path("封面.png")))
         chooser.set_files.assert_awaited_once_with("封面.png")
-        upload.click.assert_awaited_once()
+        boxes.nth.assert_called_once_with(1)
+        self.assertIsNotNone(box.get_by_text.call_args.args[0].fullmatch("拖拽或选择封面"))
+        trigger.click.assert_awaited_once()
 
     async def test_cover_confirms_a_selected_thumbnail_without_a_visible_filename(self):
         page = Mock()
@@ -158,6 +166,8 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         cover.locator.return_value.filter.return_value = local
         cover_selector = Mock()
         cover_selector.filter.return_value.first = cover
+        cover_selector.filter.return_value.evaluate_all = AsyncMock(return_value=[0])
+        cover_selector.filter.return_value.nth.return_value = cover
         global_selector = Mock()
         page.locator.side_effect = [cover_selector, global_selector]
         with patch("uploader.wechat_uploader.article.expect") as expect:
