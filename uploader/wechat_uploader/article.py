@@ -63,9 +63,18 @@ async def dismiss_wechat_editor_guide(page: Page) -> bool:
     return True
 
 
-async def open_wechat_cover_library(page: Page) -> None:
+async def open_wechat_cover_library(page: Page, cover: Path | None = None) -> bool:
     cover_box = page.locator(COVER_BOX).filter(visible=True).first
     await cover_box.click(position={"x": 20, "y": 20})
+    if cover is not None:
+        upload = page.locator(".pop-opr__button").filter(
+            has_text=re.compile(r"^(?:本地上传|上传图片|上传封面|从本地上传|从电脑上传)$"), visible=True,
+        )
+        if await upload.count() == 1:
+            async with page.expect_file_chooser(timeout=8000) as chooser:
+                await upload.click(timeout=5000)
+            await (await chooser.value).set_files(str(cover))
+            return True
     # The toolbar action is an li. Only the cover popover uses this link.
     links = page.locator("a.pop-opr__button.js_imagedialog").filter(
         has_text=re.compile(f"^{COVER_LIBRARY_LABEL}$"), visible=True,
@@ -79,6 +88,7 @@ async def open_wechat_cover_library(page: Page) -> None:
     except AssertionError as exc:
         raise RuntimeError("微信公众号封面弹层没有唯一可见的「从图片库选择」入口，已停止提交") from exc
     await entry.click(timeout=5000)
+    return False
 
 
 async def dismiss_wechat_cover_notice(page: Page) -> bool:
@@ -88,9 +98,11 @@ async def dismiss_wechat_cover_notice(page: Page) -> bool:
     dialog = notice.locator(COVER_DIALOG_ANCESTOR).filter(visible=True)
     if await dialog.count() != 1:
         raise RuntimeError("微信公众号提示公共图片库已下线，但无法定位提示弹窗")
-    dismiss = dialog.get_by_text(
-        re.compile(r"^(?:我知道了|知道了|好的|取消|关闭|暂不使用|暂不体验|稍后再说|以后再说)$")
-    ).filter(visible=True)
+    dismiss = dialog.get_by_text(re.compile(r"^(?:我知道了|知道了|好的|我已了解)$")).filter(visible=True)
+    if not await dismiss.count():
+        dismiss = dialog.get_by_text(
+            re.compile(r"^(?:取消|关闭|暂不使用|暂不体验|稍后再说|以后再说)$")
+        ).filter(visible=True)
     if await dismiss.count() != 1:
         dismiss = dialog.locator(
             '.weui-desktop-dialog__close-btn, [aria-label="关闭"], [title="关闭"]'
@@ -280,41 +292,84 @@ class WechatArticle:
         """通过图片库上传独立封面；封面为可选项，失败时明确报错。"""
         if self.cover is None:
             return
-        # 封面 "+" 框用真实鼠标点击才会弹出选图菜单；DOM click 实测无效。
-        await open_wechat_cover_library(page)
+        applied = page.locator(COVER_BOX).filter(visible=True).first.locator("img[src]:visible")
+        existing = await applied.evaluate_all("(images) => images.map(image => image.getAttribute('src'))")
+        if existing:
+            excluded = ", ".join(f"[src={json.dumps(src, ensure_ascii=False)}]" for src in set(existing))
+            applied = applied.and_(page.locator(f"img:not({excluded})"))
+        direct = await open_wechat_cover_library(page, self.cover)
+        if not direct:
+            await self.select_uploaded_cover(page)
+        # 等待异步出现的裁剪弹窗或已应用的封面。
+        crop = page.locator(
+            '[role="dialog"]:visible, .weui-desktop-dialog__wrp:visible, .dialog:visible'
+        ).filter(has_text=re.compile(r"裁剪|选择封面尺寸")).locator("button, a").filter(
+            has_text=re.compile(r"^(?:确认|确定|完成)$"), visible=True,
+        )
+        try:
+            await crop.or_(applied).first.wait_for(state="visible", timeout=10000)
+            if await crop.count() == 1:
+                await crop.click(timeout=5000)
+            await applied.first.wait_for(state="visible", timeout=10000)
+        except BrowserTimeoutError as exc:
+            raise RuntimeError("微信公众号上传封面后未看到裁剪确认或封面预览") from exc
+
+    async def select_uploaded_cover(self, page: Page) -> None:
         file_input = page.locator('.js_upload_btn_container:visible input[type="file"]')
         notice = page.get_by_text(COVER_NOTICE).filter(visible=True)
         try:
             await file_input.or_(notice).first.wait_for(state="attached", timeout=15000)
         except BrowserTimeoutError as exc:
             raise RuntimeError("微信公众号未打开封面图片库") from exc
-        if await dismiss_wechat_cover_notice(page) and not await file_input.count():
-            await open_wechat_cover_library(page)
-        await expect(file_input).to_have_count(1, timeout=15000)
+        if await dismiss_wechat_cover_notice(page):
+            personal_library = page.get_by_role(
+                "tab", name=re.compile(r"^(?:我的图片|我的图库|个人图库|我的素材|本地素材)$"), selected=False
+            ).filter(visible=True)
+            if await personal_library.count() == 1:
+                await personal_library.click(timeout=5000)
+        try:
+            await expect(file_input).to_have_count(1, timeout=15000)
+        except AssertionError as exc:
+            raise RuntimeError("微信公众号没有打开可上传的自有图片库，已停止提交") from exc
+        library = page.locator(".js_upload_btn_container:visible").locator(COVER_DIALOG_ANCESTOR)
+        thumbnails = library.locator(
+            '.img_item img[src]:visible, .media_item img[src]:visible, [role="option"] img[src]:visible'
+        )
+        previous = await thumbnails.evaluate_all("(images) => images.map(image => image.getAttribute('src'))")
+        new_thumbnails = None
+        if previous:
+            exclusions = ", ".join(f"[src={json.dumps(src, ensure_ascii=False)}]" for src in set(previous))
+            new_thumbnails = thumbnails.and_(page.locator(f"img:not({exclusions})"))
         await file_input.set_input_files(str(self.cover))
         # The library can remount the upload input and render the selected
         # image as a thumbnail without any visible filename.
         selected_confirm = page.get_by_text(
             re.compile(r"^确定\s*[（(]\s*1(?:\s*/\s*1)?\s*[）)]$")
         ).filter(visible=True)
-        library = page.locator(".js_upload_btn_container:visible").locator(COVER_DIALOG_ANCESTOR)
         filename = re.compile(rf"^{re.escape(self.cover.name)}$")
         preview = library.get_by_text(filename).or_(library.get_by_title(filename)).or_(
             library.get_by_alt_text(filename)
         ).filter(visible=True).first
         try:
-            await selected_confirm.or_(preview).or_(notice).first.wait_for(state="visible", timeout=30000)
+            uploaded = selected_confirm.or_(preview)
+            if new_thumbnails is not None:
+                uploaded = uploaded.or_(new_thumbnails)
+            await uploaded.or_(notice).first.wait_for(state="visible", timeout=30000)
             if await dismiss_wechat_cover_notice(page):
-                await selected_confirm.or_(preview).first.wait_for(state="visible", timeout=30000)
+                if not await file_input.count() and not await uploaded.count():
+                    raise RuntimeError("微信公众号下线提示关闭了封面图片库，未能确认本次上传")
+                await uploaded.first.wait_for(state="visible", timeout=30000)
             confirmation = selected_confirm
             if not await selected_confirm.count():
-                selected_item = preview.locator(
+                candidate = new_thumbnails if new_thumbnails is not None and not await preview.count() else preview
+                await expect(candidate).to_have_count(1, timeout=5000)
+                selected_item = candidate.locator(
                     "xpath=ancestor-or-self::*[@aria-selected='true' or @aria-checked='true' "
                     "or contains(concat(' ', normalize-space(@class), ' '), ' selected ') "
                     "or contains(concat(' ', normalize-space(@class), ' '), ' img_item_selected ')][1]"
                 )
                 if not await selected_item.count() and not await selected_confirm.count():
-                    await preview.click(timeout=5000)
+                    await candidate.click(timeout=5000)
                 plain_confirm = library.get_by_text("确定", exact=True).filter(visible=True)
                 if await selected_item.count():
                     confirmation = selected_confirm.or_(plain_confirm)
@@ -322,13 +377,6 @@ class WechatArticle:
             await confirmation.click(timeout=5000)
         except (AssertionError, BrowserTimeoutError) as exc:
             raise RuntimeError("微信公众号图片库未确认已选中一张封面，已停止发表") from exc
-        # 封面裁剪确认弹窗；不同账号可能不出现，仅在出现时点击。
-        try:
-            confirm = page.get_by_role("button", name="确认", exact=True)
-            if await confirm.count() and await confirm.last.is_visible():
-                await confirm.last.click()
-        except Exception:
-            pass
 
     async def main(self) -> dict:
         """填写并可发表；扫码验证由管理员完成，程序在二维码处暂停等待。"""

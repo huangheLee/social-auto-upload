@@ -8,8 +8,8 @@
       <el-button v-if="taskCount" text @click="refresh">刷新</el-button>
     </div>
     <el-tabs v-model="kind" aria-label="任务类型">
-      <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-video')" label="视频" name="video" />
-      <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-note')" label="图文" name="note" />
+      <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-video')" :label="`视频（${runningCounts.video}）`" name="video" />
+      <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-note')" :label="`图文（${runningCounts.note}）`" name="note" />
     </el-tabs>
     <div v-if="publishingPlatforms.length" class="queue-warning" role="status" tabindex="0">
       <span>本地登录{{ publishingPlatforms.join('、') }}的创作者平台，可能导致批量发布失败。</span>
@@ -74,7 +74,7 @@
 </template>
 
 <script setup>
-import { computed, onActivated, onDeactivated, reactive, ref } from 'vue'
+import { computed, onActivated, onDeactivated, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRoute, useRouter } from 'vue-router'
 import { canOpenWorkspaceMenu } from '../stores/workspaceAccess'
@@ -93,15 +93,24 @@ const cancelling = ref('')
 const stopping = ref('')
 const route = useRoute()
 const router = useRouter()
+const menuKind = ref('video')
 const kind = computed({
-  get: () => (route.query.kind === 'note' && canOpenWorkspaceMenu('/publish-note')) || !canOpenWorkspaceMenu('/publish-video')
-    ? 'note' : 'video',
-  set: value => router.replace({ name: 'VideoQueue', query: value === 'note' ? { kind: 'note' } : {} }),
+  get: () => {
+    if (!canOpenWorkspaceMenu('/publish-video')) return 'note'
+    if (!canOpenWorkspaceMenu('/publish-note')) return 'video'
+    return explicitKind() || menuKind.value
+  },
+  set: value => router.replace({ name: 'VideoQueue', query: { ...route.query, kind: value } }),
 })
 let timer
 let refreshing = false
 let active = false
 let revision = 0
+let chooseMenuKind = false
+
+function explicitKind() {
+  return ['video', 'note'].includes(route.query.kind) ? route.query.kind : undefined
+}
 
 const states = { queued: '排队中', running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已取消' }
 const stateColors = { queued: 'info', running: 'warning', finished: 'success', failed: 'danger', cancelled: 'info' }
@@ -112,8 +121,15 @@ const startedAtFormatter = new Intl.DateTimeFormat('zh-CN', {
 function formatStartedAt(timestamp) {
   return startedAtFormatter.format(timestamp * 1000)
 }
-const history = computed(() => jobs.value.filter(job => kind.value === 'video'
-  ? job.action === 'upload-video' : ['publish-note', 'upload-note', 'upload-article'].includes(job.action)))
+const historyByKind = computed(() => ({
+  video: jobs.value.filter(job => job.action === 'upload-video'),
+  note: jobs.value.filter(job => ['publish-note', 'upload-note', 'upload-article'].includes(job.action)),
+}))
+const runningCounts = computed(() => ({
+  video: historyByKind.value.video.filter(job => job.state === 'running').length,
+  note: historyByKind.value.note.filter(job => job.state === 'running').length,
+}))
+const history = computed(() => historyByKind.value[kind.value])
 const orderedHistory = computed(() => [
   ...history.value.filter(job => job.state === 'running'),
   ...history.value.filter(job => job.state === 'queued').reverse(),
@@ -160,6 +176,13 @@ async function refresh() {
     if (current !== revision) return
     jobs.value = data
     loadError.value = ''
+    if (chooseMenuKind && active && route.name === 'VideoQueue') {
+      chooseMenuKind = false
+      if (!explicitKind()) {
+        const { video, note } = runningCounts.value
+        if (Boolean(video) !== Boolean(note)) menuKind.value = video ? 'video' : 'note'
+      }
+    }
     await refreshJobDetails(current)
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '暂时无法加载发布任务'
@@ -224,6 +247,7 @@ async function stopNote(job) {
 
 onActivated(() => {
   active = true
+  chooseMenuKind = !explicitKind()
   if (!Object.keys(labels.value).length) {
     axios.get(api + '/catalog').then(({ data }) => {
       labels.value = Object.fromEntries(data.map(item => [item.key, item.label]))
@@ -231,6 +255,12 @@ onActivated(() => {
   }
   refresh()
   timer = setInterval(refresh, 3000)
+})
+
+watch(() => route.fullPath, () => {
+  if (!active || route.name !== 'VideoQueue') return
+  chooseMenuKind = !explicitKind()
+  refresh()
 })
 
 onDeactivated(() => {
