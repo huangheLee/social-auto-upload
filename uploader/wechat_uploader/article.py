@@ -255,7 +255,7 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
                 # Check that the editor action can receive clicks without
                 # triggering submission or bypassing a blocking overlay.
                 await candidate.click(trial=True, timeout=3000)
-                return candidate, None
+                return candidate, None, False
             except BrowserTimeoutError as exc:
                 if monotonic() < deadline and await dismiss_wechat_editor_guide(page):
                     continue
@@ -267,15 +267,22 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
                     const height = node.clientHeight;
                     const ownerAt = (x, y) => document.elementFromPoint(left + x, top + y);
                     const center = ownerAt(width / 2, height / 2);
+                    const hasModal = [...document.querySelectorAll('.weui-desktop-dialog, [role="dialog"], [aria-modal="true"]')]
+                        .some(dialog => dialog.getClientRects().length && getComputedStyle(dialog).visibility === 'visible'
+                            && !dialog.closest('[aria-hidden="true"]'));
+                    const keyboardReady = node.matches('button.mass_send:not(:disabled)') && !hasModal
+                        && node.contains(center) && rect.top >= 0 && rect.left >= 0
+                        && rect.bottom <= document.documentElement.clientHeight
+                        && rect.right <= document.documentElement.clientWidth;
                     const blocker = center && !node.contains(center)
                         ? [center.tagName.toLowerCase(), center.id && '#' + center.id,
                            ...Array.from(center.classList).slice(0, 3).map(name => '.' + name)].filter(Boolean).join('')
                         : '';
                     for (const [dx, dy] of [[0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]]) {
                         const point = { x: width * dx, y: height * dy };
-                        if (node.contains(ownerAt(point.x, point.y))) return { point, blocker };
+                        if (node.contains(ownerAt(point.x, point.y))) return { point, blocker, keyboardReady };
                     }
-                    return { point: null, blocker };
+                    return { point: null, blocker, keyboardReady };
                 }""", timeout=1500)
                 if hit["blocker"]:
                     blocker = f"按钮中心的拦截元素：{hit['blocker']}"
@@ -286,9 +293,14 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
                 if hit["point"]:
                     try:
                         await candidate.click(trial=True, position=hit["point"], timeout=1800)
-                        return candidate, hit["point"]
+                        return candidate, hit["point"], False
                     except BrowserTimeoutError:
                         pass
+                if hit.get("keyboardReady"):
+                    await candidate.focus(timeout=3000)
+                    if await candidate.evaluate("node => node.ownerDocument.activeElement === node", timeout=1500):
+                        print("微信公众号「发表」按钮完整可见并已获得焦点，将使用回车键提交。", flush=True)
+                        return candidate, None, True
         if monotonic() >= deadline:
             break
         await asyncio.sleep(0.35)
@@ -764,11 +776,22 @@ class WechatArticle:
 
                 # 发表后依次处理原创声明、发表方式与群发确认；每步只点一次。
                 print("正在等待微信公众号编辑器的「发表」按钮可用。", flush=True)
-                publish, position = await wait_for_wechat_publish_button(page)
+                publish, position, use_keyboard = await wait_for_wechat_publish_button(page)
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-                await publish.click(position=position)
-                debug_step("已点击编辑器发表，正在检查原创声明和群发确认。")
+                if use_keyboard:
+                    await publish.press("Enter", timeout=5000)
+                else:
+                    await publish.click(position=position)
+                debug_step("已触发编辑器发表，正在等待页面回应。")
+                feedback = page.locator(COVER_DIALOG).filter(
+                    has_text=re.compile(r"发表|群发|原创|扫码|验证")
+                ).or_(page.get_by_text(re.compile(r"^(?:发表成功|已发表|提交成功|扫码验证|请扫码验证)[！!。]?$")).filter(visible=True))
+                try:
+                    await feedback.first.wait_for(state="visible", timeout=15000)
+                except BrowserTimeoutError as exc:
+                    if await publish.is_visible():
+                        raise RuntimeError("已触发「发表」，但页面未出现确认弹窗或成功提示，提交结果未知") from exc
 
                 try:
                     original_dialog = page.locator(COVER_DIALOG).filter(has_text=re.compile(r"原创声明|声明原创"))
