@@ -37,11 +37,6 @@ EDUCATION_DIALOG = ".weui-desktop-dialog__wrp.education-dialog"
 COVER_BOX = '.appmsg_cover, .cover, [class*="cover_area"]'
 COVER_TRIGGER = re.compile(r"^(?:拖拽\s*或\s*选择封面|(?:选择|添加|更换)封面)$")
 COVER_LIBRARY_LABEL = "从图片库选择"
-COVER_DIALOG_ANCESTOR = (
-    "xpath=ancestor::*[@role='dialog' or contains(concat(' ', normalize-space(@class), ' '), "
-    "' weui-desktop-dialog__wrp ') or contains(concat(' ', normalize-space(@class), ' '), "
-    "' weui-desktop-dialog ') or contains(concat(' ', normalize-space(@class), ' '), ' dialog ')][1]"
-)
 BODY_EDITOR = (
     '#ueditor_0 .ProseMirror[contenteditable="true"], '
     '.ProseMirror[contenteditable="true"]:not(.title-editor__input, .title-editor__input *, #title-editor *)'
@@ -515,64 +510,43 @@ class WechatArticle:
         print("微信公众号编辑器已显示封面预览。", flush=True)
 
     async def select_uploaded_cover(self, page: Page) -> None:
-        library = page.locator(COVER_DIALOG)
+        library = page.locator(".weui-desktop-dialog:visible").filter(
+            has=page.locator(".weui-desktop-dialog__title").filter(has_text=re.compile(r"^选择图片$")),
+        )
+        cards = library.locator("#js_image_dialog_list_wrp .weui-desktop-img-picker__item:visible")
+        selected_cards = cards.and_(page.locator(".weui-desktop-img-picker__item.selected"))
         filename = re.compile(rf"^(?:{re.escape(self.cover.name)}|{re.escape(self.cover.stem)})$", re.I)
-        named_images = library.get_by_title(filename).or_(library.get_by_alt_text(filename)).or_(
-            library.locator(f"[data-filename={json.dumps(self.cover.name, ensure_ascii=False)}]")
-        ).or_(library.get_by_text(filename)).filter(visible=True)
-        selected_confirm = library.locator("button, a, [role='button']").filter(
-            has_text=re.compile(r"^(?:确定|确认|下一步)\s*[（(]\s*1(?:\s*/\s*1)?\s*[）)]$"),
-            visible=True,
-        )
+        matching_title = page.locator(".weui-desktop-img-picker__img-title").filter(has_text=filename)
+        named_cards = cards.filter(has=matching_title)
         step = "查找同名图片"
-        uploaded = False
         try:
+            await expect(library).to_have_count(1, timeout=10000)
             try:
-                await named_images.first.wait_for(state="visible", timeout=5000)
+                await named_cards.first.wait_for(state="visible", timeout=5000)
             except BrowserTimeoutError:
-                step = "上传本地封面"
-                if await selected_confirm.count():
+                if await selected_cards.count():
                     raise RuntimeError("微信公众号图片库已选中其他图片，未上传封面")
-                new_images = await self.upload_cover_to_library(page, library)
-                uploaded = True
+                step = "上传本地封面"
+                await self.upload_cover_to_library(page, library)
                 step = "等待本次上传的图片"
-                await wait_for_wechat_cover_upload(
-                    library, named_images.or_(new_images).or_(selected_confirm),
-                )
-                if not await named_images.count() and not await selected_confirm.count():
-                    await expect(new_images).to_have_count(1, timeout=5000)
-                    named_images = new_images
-            step = "确认封面"
-            if uploaded and not await named_images.count() and await selected_confirm.count() == 1:
-                confirm = selected_confirm
-            else:
-                image = named_images.first
-                dialog = image.locator(COVER_DIALOG_ANCESTOR)
-                selected = image.locator(
-                    "xpath=ancestor-or-self::*[@aria-selected='true' or @aria-checked='true' "
-                    "or contains(concat(' ', normalize-space(@class), ' '), ' selected ') "
-                    "or contains(concat(' ', normalize-space(@class), ' '), ' img_item_selected ')][1]"
-                )
-                if not await selected.count():
-                    await image.click(timeout=5000)
-                confirm = dialog.locator("button, a, [role='button']").filter(
-                    has_text=re.compile(r"^(?:确定|确认|下一步)(?:\s*[（(]\s*1(?:\s*/\s*1)?\s*[）)])?$"),
-                    visible=True,
-                )
-            await expect(confirm).to_have_count(1, timeout=5000)
-            await confirm.click(timeout=5000)
+                await wait_for_wechat_cover_upload(library, named_cards.or_(selected_cards))
+            step = "选中封面"
+            if await named_cards.count():
+                card = named_cards.and_(selected_cards)
+                if not await card.count():
+                    card = named_cards.first
+                    await card.locator(".weui-desktop-img-picker__img-thumb").click(timeout=5000)
+                await expect(card.and_(selected_cards)).to_have_count(1, timeout=5000)
+            await expect(selected_cards).to_have_count(1, timeout=5000)
+            step = "点击图片库下一步"
+            next_step = library.locator(".weui-desktop-dialog__ft").get_by_role("button", name="下一步", exact=True)
+            await next_step.click(timeout=5000)
         except (AssertionError, BrowserTimeoutError) as exc:
-            raise RuntimeError(f"微信公众号封面「{self.cover.name}」处理失败（{step}）") from exc
-        print(f"已在微信公众号图片库选择封面：{self.cover.name}", flush=True)
+            detail = str(exc).strip().partition("\n")[0]
+            raise RuntimeError(f"微信公众号封面「{self.cover.name}」处理失败（{step}）：{detail}") from exc
+        print(f"已在微信公众号图片库选中封面并点击下一步：{self.cover.name}", flush=True)
 
-    async def upload_cover_to_library(self, page: Page, library):
-        thumbnails = library.locator(
-            '.img_item img[src]:visible, .media_item img[src]:visible, [role="option"] img[src]:visible'
-        )
-        existing = await thumbnails.evaluate_all("(images) => images.map(image => image.getAttribute('src'))")
-        if existing:
-            excluded = ", ".join(f"[src={json.dumps(src, ensure_ascii=False)}]" for src in set(existing))
-            thumbnails = thumbnails.and_(page.locator(f"img:not({excluded})"))
+    async def upload_cover_to_library(self, page: Page, library) -> None:
         file_input = library.locator('.js_upload_btn_container:visible input[type="file"]')
         if not await file_input.count():
             file_input = library.locator('input[type="file"][accept*="image"]')
@@ -586,7 +560,6 @@ class WechatArticle:
                 await upload.click(timeout=5000)
             await (await chooser.value).set_files(str(self.cover))
         print(f"图片库未找到同名封面，已提交本地文件上传：{self.cover.name}", flush=True)
-        return thumbnails
 
     async def main(self) -> dict:
         """填写并可发表；扫码验证由管理员完成，程序在二维码处暂停等待。"""
