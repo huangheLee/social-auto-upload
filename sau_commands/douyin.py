@@ -54,6 +54,7 @@ def register(platform_parsers):
         help="Exact Douyin self-declaration option text; omitted means do not set one",
     )
     upload_video_parser.add_argument("--collection", default=None, help="Optional collection name to add the work into (must already exist)")
+    upload_video_parser.add_argument("--allow-download", choices=("yes", "no"), help="Set video download permission")
     add_runtime_flags(upload_video_parser)
 
     upload_note_parser = douyin_actions.add_parser("upload-note", help="Upload one note to Douyin")
@@ -86,6 +87,7 @@ class DouyinVideoUploadRequest:
     headless: bool = True
     declaration: str | None = None
     collection_name: str | None = None
+    allow_download: str | None = None
 
 
 @dataclass(slots=True)
@@ -139,6 +141,7 @@ async def upload_video(request: DouyinVideoUploadRequest) -> Path:
         debug=request.debug,
         headless=request.headless,
         collection_name=request.collection_name,
+        allow_download=request.allow_download,
     )
     await app.douyin_upload_video()
     return account_file
@@ -196,6 +199,7 @@ async def run(args):
             debug=args.debug,
             headless=args.headless,
             collection_name=args.collection,
+            allow_download=args.allow_download,
         )
         await upload_video(request)
         print(f"Douyin video upload submitted: {request.video_file}")

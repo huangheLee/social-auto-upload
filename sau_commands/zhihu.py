@@ -55,10 +55,10 @@ def register(platform_parsers):
     zhihu_video.add_argument("--desc", default="", help="可选视频简介，最多 300 字")
     zhihu_video.add_argument("--category", choices=ZHIHU_VIDEO_CATEGORIES,
                              help="所属领域；省略时在终端按编号选择，提交前核对实时菜单")
-    zhihu_video.add_argument("--video-mark", choices=ZHIHU_VIDEO_MARKS,
+    zhihu_video.add_argument("--video-mark", choices=(*ZHIHU_VIDEO_MARKS, "none"),
                              help="视频声明；省略时在终端按编号选择")
     zhihu_video.add_argument("--show-options", action="store_true", help="上传素材后列出全部领域和视频标记，保存到结果 JSON 后退出，不发布")
-    zhihu_video.add_argument("--originality", choices=ZHIHU_ORIGINALITY, required=True,
+    zhihu_video.add_argument("--originality", choices=(*ZHIHU_ORIGINALITY, "none"), required=True,
                              help="内容为原创或转载")
     zhihu_video.add_argument("--schedule", type=schedule_value,
                              help=f"实验性定时发布，格式 {schedule_help}，北京时间 {ZHIHU_SCHEDULE_MINUTES} 分钟后至 {ZHIHU_SCHEDULE_MAX_HOURS} 小时内")

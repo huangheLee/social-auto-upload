@@ -90,7 +90,7 @@
               <div class="action-icon">
                 <el-icon><UserFilled /></el-icon>
               </div>
-              <div class="action-title">账号管理</div>
+              <div class="action-title">账号集成</div>
               <div class="action-desc">管理所有平台账号</div>
             </el-card>
           </el-col>

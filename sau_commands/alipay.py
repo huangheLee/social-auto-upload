@@ -34,6 +34,7 @@ def register(platform_parsers):
     alipay_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     alipay_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional cover image path")
     alipay_upload_video_parser.add_argument("--collection", default=None, help="Optional collection name to add the work into (must already exist)")
+    alipay_upload_video_parser.add_argument("--author-declaration", choices=("none", "内容由AI生成"), default="内容由AI生成")
     add_runtime_flags(alipay_upload_video_parser)
 
 
@@ -48,6 +49,7 @@ class AlipayVideoUploadRequest:
     collection_name: str | None = None
     debug: bool = True
     headless: bool = True
+    author_declaration: str = "内容由AI生成"
 
 
 async def login_alipay_account(account_name: str, headless: bool = True, qrcode_callback=None) -> dict:
@@ -78,6 +80,7 @@ async def upload_alipay_video(request: AlipayVideoUploadRequest) -> Path:
         desc=request.description,
         thumbnail_path=str(request.thumbnail_file) if request.thumbnail_file else None,
         collection_name=request.collection_name,
+        author_declaration=request.author_declaration,
         debug=request.debug,
         headless=request.headless,
     )
@@ -110,6 +113,7 @@ async def run(args):
             tags=parse_tags(args.tags),
             thumbnail_file=args.thumbnail,
             collection_name=args.collection,
+            author_declaration=args.author_declaration,
             debug=args.debug,
             headless=args.headless,
         )

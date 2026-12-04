@@ -75,7 +75,7 @@ class ZhihuVideo:
             raise ValueError("知乎视频话题不能为空")
         if self.topics:
             raise ValueError("知乎视频暂不支持自动选择话题，请使用简介描述内容")
-        if self.originality not in ZHIHU_ORIGINALITY:
+        if self.originality not in (*ZHIHU_ORIGINALITY, "none"):
             raise ValueError("原创标记必须为 original 或 reprint")
         self.schedule = validate_zhihu_schedule(self.schedule)
         if not self.account_file.is_file():
@@ -98,6 +98,10 @@ class ZhihuVideo:
         categories = [text.strip() for text in await menu.get_by_role("option").all_inner_texts()
                       if text.strip() and text.strip() != "选择领域"]
         await control.click()
+        if not categories or len(categories) != len(set(categories)):
+            raise RuntimeError("知乎领域候选为空或重复，无法安全生成选择菜单")
+        if self.video_mark == "none" and not self.show_options:
+            return {"category": categories}
         mark_field = page.locator(".VideoUploadForm-item").filter(has=page.get_by_text("视频标记", exact=True))
         await mark_field.get_by_role("button", name="选择视频标记", exact=True).click()
         modal = page.locator(".VideoUploadForm-videoTypeModal:visible")
@@ -107,8 +111,8 @@ class ZhihuVideo:
         # 只读完选项后取消弹层，不把第一个候选当成用户选择。
         await modal.get_by_role("button", name="取消", exact=True).click()
         await expect(modal).to_be_hidden()
-        if not categories or not marks or len(categories) != len(set(categories)) or len(marks) != len(set(marks)):
-            raise RuntimeError("知乎候选为空或重复，无法安全生成选择菜单")
+        if not marks or len(marks) != len(set(marks)):
+            raise RuntimeError("知乎视频标记候选为空或重复，无法安全生成选择菜单")
         return {"category": categories, "video_mark": marks}
 
     async def select_option(self, label: str, value: str | None, choices: list[str]) -> str:
@@ -134,6 +138,8 @@ class ZhihuVideo:
         await control.click()
         await page.locator(".VideoUploadForm-selectList:visible").get_by_role("option", name=self.category, exact=True).click()
         await expect(control).to_contain_text(self.category)
+        if self.video_mark == "none":
+            return
         mark_field = page.locator(".VideoUploadForm-item").filter(has=page.get_by_text("视频标记", exact=True))
         await mark_field.get_by_role("button", name="选择视频标记", exact=True).click()
         modal = page.locator(".VideoUploadForm-videoTypeModal:visible")
@@ -167,6 +173,8 @@ class ZhihuVideo:
 
         # 原创/转载是页面的独立 checkbox；按参数状态设置，不依赖控件视觉顺序。
         # 按“原创视频”业务行限定，避免与定时发布等其它 checkbox 混淆。
+        if self.originality == "none":
+            return
         originality = page.locator(".VideoUploadForm-item").filter(
             has=page.get_by_text("原创视频", exact=True),
         ).get_by_role("checkbox")
@@ -229,7 +237,8 @@ class ZhihuVideo:
                     result["status"] = "options_listed"
                     return result
                 self.category = await self.select_option("所属领域", self.category, choices["category"])
-                self.video_mark = await self.select_option("视频标记", self.video_mark, choices["video_mark"])
+                if self.video_mark != "none":
+                    self.video_mark = await self.select_option("视频标记", self.video_mark, choices["video_mark"])
                 result.update(category=self.category, video_mark=self.video_mark)
                 await self.fill_video_form(page)
                 if await read_zhihu_identity(page) != self.identity:

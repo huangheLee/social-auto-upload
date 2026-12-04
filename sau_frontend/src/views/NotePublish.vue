@@ -47,7 +47,7 @@
             将发布到 {{ targets.length }} 个账号
           </p>
           <p v-else-if="!loading && !loadError && !hasPublishAccounts" class="scope-status scope-status-error" role="status">
-            暂无可发布图文的账号，请先在账号管理中添加。
+            暂无可发布图文的账号，请先在账号集成中添加。
           </p>
           <p v-else-if="platforms.length" class="scope-status scope-status-error" role="status">
             {{ groupIds.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : '请选择有发布账号的分组。' }}

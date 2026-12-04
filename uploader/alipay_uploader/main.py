@@ -277,6 +277,7 @@ class AlipayVideo(BaseVideoUploader):
         desc: str | None = None,
         thumbnail_path: str | None = None,
         collection_name: str | None = None,
+        author_declaration: str = "内容由AI生成",
         debug: bool = True,
         headless: bool = LOCAL_CHROME_HEADLESS,
     ):
@@ -287,6 +288,7 @@ class AlipayVideo(BaseVideoUploader):
         self.desc = desc or ""
         self.thumbnail_path = thumbnail_path
         self.collection_name = collection_name
+        self.author_declaration = author_declaration
         self.debug = debug
         self.headless = headless
         self.local_executable_path = LOCAL_CHROME_PATH
@@ -416,6 +418,8 @@ class AlipayVideo(BaseVideoUploader):
             alipay_logger.warning(_msg("😵", f"选择合集失败，跳过归集继续发布: {exc}"))
 
     async def check_ai_label(self, page: Page) -> None:
+        if self.author_declaration == "none":
+            return
         # 作者声明是 radio 组（默认"内容无需标注"NO_STATEMENT），用 radio.check() 选中"内容由AI生成"(A_AG3)
         ai_label = page.locator('label.antd5-radio-wrapper', has_text="内容由AI生成").first
         try:

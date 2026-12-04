@@ -10,7 +10,9 @@ from pathlib import Path
 from patchright.async_api import Page
 from patchright.async_api import Playwright
 from patchright.async_api import TimeoutError as BrowserTimeoutError
-from patchright.async_api import async_playwright
+from patchright.async_api import async_playwright, expect
+
+from utils.video_download_setting import set_video_download
 
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
@@ -545,6 +547,8 @@ class KSVideo(KSBaseUploader):
         thumbnail_path=None,
         desc: str | None = None,
         collection_name: str | None = None,
+        allow_download: str | None = None,
+        author_declaration: str = "none",
     ):
         super().__init__(
             publish_date=publish_date,
@@ -559,6 +563,20 @@ class KSVideo(KSBaseUploader):
         self.thumbnail_path = thumbnail_path
         self.desc = desc or ""
         self.collection_name = collection_name
+        self.allow_download = allow_download
+        self.author_declaration = author_declaration
+
+    async def apply_author_declaration(self, page: Page) -> None:
+        if self.author_declaration == "none":
+            return
+        trigger = page.locator('label:text-is("作者声明")').locator(
+            "xpath=following-sibling::div[contains(@class,'ant-select')]"
+        ).locator(".ant-select-selector")
+        await trigger.click(timeout=8000)
+        option = page.locator(".ant-select-dropdown:visible").get_by_text(self.author_declaration, exact=True)
+        await option.click(timeout=8000)
+        await expect(trigger).to_contain_text(self.author_declaration)
+        kuaishou_logger.success(f"作者声明：{self.author_declaration}")
 
     async def apply_collection(self, page: Page) -> None:
         """在发布表单页选择"加入合集"下拉框（Ant Design Select，label 属性=合集名）。
@@ -754,6 +772,8 @@ class KSVideo(KSBaseUploader):
             await self.set_thumbnail(page)
 
             await self.apply_collection(page)
+            await self.apply_author_declaration(page)
+            await set_video_download(page, self.allow_download, kuaishou_logger)
 
             if self.publish_strategy == KUAISHOU_PUBLISH_STRATEGY_SCHEDULED and self.publish_date != 0:
                 await self.set_schedule_time(page, self.publish_date)

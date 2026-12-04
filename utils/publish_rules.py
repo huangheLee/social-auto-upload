@@ -120,7 +120,7 @@ def field_rule(platform, action, key, kind):
         "source": "按作品实际来源选择平台要求的标注。",
         "product_link": "填写可用的商品链接。",
         "product_title": "填写商品挂载卡片上的短标题。",
-        "claim_original": "默认关闭。仅在作品符合平台原创条件时开启。",
+        "claim_original": "工作台按平台配置设置原创状态。仅在作品符合平台原创条件时开启。",
         "declaration": "填写平台编辑器中可选的声明原文。",
     }
     if key in common:

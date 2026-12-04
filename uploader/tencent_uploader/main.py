@@ -885,6 +885,8 @@ class TencentBaseUploader(BaseVideoUploader):
         # 依平台合规要求如实选「含AI生成内容」（与「内容为转载」等并列，选定即可、无需填写来源）。
         # 视频标注与独立的「声明原创」复选框分别处理。
         label_text = getattr(self, "content_label", None) or "含AI生成内容"
+        if label_text == "none":
+            return
         try:
             entry = page.get_by_text("选择视频标注", exact=True).first
             if not await entry.count():
@@ -1105,6 +1107,8 @@ class TencentVideo(TencentBaseUploader):
         headless: bool = LOCAL_CHROME_HEADLESS,
         collection_name: str | None = None,
         claim_original: bool = False,
+        originality_state: str | None = None,
+        author_declaration: str = "含AI生成内容",
     ):
         super().__init__(
             publish_date=publish_date,
@@ -1125,9 +1129,11 @@ class TencentVideo(TencentBaseUploader):
         self.thumbnail_portrait_path = thumbnail_portrait_path or thumbnail_path
         self.short_title = short_title
         self.claim_original = claim_original
+        self.originality_state = originality_state
+        self.content_label = author_declaration
 
     async def set_originality_claim(self, page: Page) -> None:
-        if not self.claim_original:
+        if not self.claim_original and self.originality_state is None:
             return
 
         clock = asyncio.get_running_loop().time
@@ -1169,7 +1175,8 @@ class TencentVideo(TencentBaseUploader):
         return control, caption
 
     async def _check_originality_control(self, page, checkbox, activator):
-        if not await checkbox.is_checked():
+        wanted = self.originality_state != "no"
+        if await checkbox.is_checked() != wanted:
             if await checkbox.is_disabled() or await activator.is_disabled():
                 await self._raise_originality_error(page, "「声明原创」复选框当前不可用")
             try:
@@ -1182,8 +1189,8 @@ class TencentVideo(TencentBaseUploader):
         deadline = clock() + 3
         while clock() < deadline:
             try:
-                if await checkbox.is_checked():
-                    tencent_logger.success(_msg("🏷️", "已勾选声明原创"))
+                if await checkbox.is_checked() == wanted:
+                    tencent_logger.success(_msg("🏷️", "已勾选声明原创" if wanted else "已取消声明原创"))
                     return
             except Exception:
                 # Some forms replace the control when saving its new value.
@@ -1191,10 +1198,10 @@ class TencentVideo(TencentBaseUploader):
             await asyncio.sleep(.2)
         for frame in page.frames:
             current = await self._find_originality_control(frame)
-            if current and await current[0].is_checked():
-                tencent_logger.success(_msg("🏷️", "已勾选声明原创"))
+            if current and await current[0].is_checked() == wanted:
+                tencent_logger.success(_msg("🏷️", "已勾选声明原创" if wanted else "已取消声明原创"))
                 return
-        await self._raise_originality_error(page, "点击了「声明原创」，但平台未确认选中")
+        await self._raise_originality_error(page, "平台未确认「声明原创」的目标状态")
 
     async def _raise_originality_error(self, page, reason):
         feedback = await self._publish_feedback(page)

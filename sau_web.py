@@ -37,6 +37,10 @@ from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 from utils.publish_rules import FIELD_LABELS, field_rule, field_constraints, validate_publish_fields
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
+from utils.video_platform_options import (
+    FIELDS as VIDEO_PLATFORM_FIELDS, LABELS as VIDEO_OPTION_LABELS, MANAGED_ARGUMENTS,
+    field_options, platform_defaults, publish_arguments,
+)
 from utils.video_url import download_cover_url, download_video_url
 from utils.login_browser_view import (
     LOGIN_BROWSER_ENV, LOGIN_DOMAINS, LOGIN_KEYS, TASK_BROWSER_ENV, TASK_BROWSER_FRAME,
@@ -121,6 +125,7 @@ def enforce_member_endpoints():
     permissions = {
         "list_collections": ("/collections", "/publish-video"),
         "list_collection_platform_options": ("/collections",),
+        "list_video_platform_preferences": ("/platform-settings",),
         "accounts": ("/accounts",),
         "edit_account_remark": ("/accounts",),
         "upload_account_session": ("/accounts",),
@@ -194,6 +199,59 @@ def collection_platforms(kind):
         if "upload-video" in group.choices
         and any(field.dest in {"collection", "playlist"} for field in fields(group.choices["upload-video"]))
     }
+
+
+def video_platform_preferences(platforms):
+    with account_database(BASE_DIR) as connection:
+        stored = {
+            row["platform"]: json.loads(row["settings"])
+            for row in connection.execute("SELECT platform, settings FROM video_platform_preferences")
+        }
+    return {
+        platform: {
+            field: value if (value := stored.get(platform, {}).get(field)) in field_options(platform, field) else default
+            for field, default in platform_defaults(platform).items()
+        }
+        for platform in platforms
+    }
+
+
+@web.get("/video-platform-preferences")
+def list_video_platform_preferences():
+    _, commands = command_catalog()
+    platforms = [key for key, command in commands.items() if "upload-video" in command.choices]
+    preferences = video_platform_preferences(platforms)
+    return jsonify(
+        fields=[{"key": key, "label": label} for key, (label, _) in VIDEO_PLATFORM_FIELDS.items()],
+        platforms=[{
+            "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
+            "settings": preferences[platform],
+            "choices": {
+                field: [{"value": value, "label": VIDEO_OPTION_LABELS.get(value, value)}
+                        for value in field_options(platform, field)]
+                for field in VIDEO_PLATFORM_FIELDS
+            },
+        } for platform in platforms],
+    )
+
+
+@web.put("/video-platform-preferences/<platform>")
+def save_video_platform_preferences(platform):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    _, commands = command_catalog()
+    if platform not in commands or "upload-video" not in commands[platform].choices:
+        return jsonify(error="请选择支持视频发布的平台"), 400
+    body = request.get_json(silent=True)
+    if (not isinstance(body, dict) or body.keys() != VIDEO_PLATFORM_FIELDS.keys()
+            or any(value not in field_options(platform, field) for field, value in body.items())):
+        return jsonify(error="请选择有效的平台配置选项"), 400
+    with account_database(BASE_DIR) as connection:
+        connection.execute("""
+            INSERT INTO video_platform_preferences (platform, settings) VALUES (?, ?)
+            ON CONFLICT (platform) DO UPDATE SET settings = excluded.settings
+        """, (platform, json.dumps(body, ensure_ascii=False)))
+    return jsonify(body)
 
 
 @web.get("/collections")
@@ -857,9 +915,11 @@ def command_args(platform, operation, command, directory, *, account=None):
             raise ValueError("请确认执行此操作")
 
     seen = set()
+    if operation == "upload-video":
+        argv.extend(publish_arguments(platform, video_platform_preferences([platform])[platform]))
     for action in fields(command):
         key = action.dest
-        if key in seen or key == "overwrite":
+        if key in seen or key == "overwrite" or (operation == "upload-video" and key in MANAGED_ARGUMENTS):
             continue
         seen.add(key)
         kind = field_type(action)
@@ -1232,7 +1292,8 @@ def validate_group_publish(platform, group_id, aliases):
         raise ValueError("分组账号已变更，请刷新后重新确认发布范围")
 
 
-def video_batch_commands(parser, commands, config, directory, *, media_suffix="", collection_mappings=None):
+def video_batch_commands(parser, commands, config, directory, *, media_suffix="", collection_mappings=None,
+                         platform_preferences=None):
     keys = config.get("platforms")
     groups = config.get("groups")
     advanced = config.get("advanced", {})
@@ -1246,6 +1307,8 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
         raise ValueError("作品信息无效")
     if not shared.get("title", "").strip():
         raise ValueError("请填写作品标题")
+    if platform_preferences is None:
+        platform_preferences = video_platform_preferences(dict.fromkeys(keys))
     for platform in dict.fromkeys(keys):
         settings = advanced.get(platform, {})
         if not isinstance(settings, dict):
@@ -1288,9 +1351,9 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
         extra = specs.keys() - VIDEO_SHARED_FIELDS
         if not isinstance(settings, dict) or set(settings) - extra:
             raise ValueError(f"{PLATFORM_NAMES[platform]}包含未知选项")
-        argv = []
+        argv = publish_arguments(platform, platform_preferences[platform])
         for key, action in specs.items():
-            if key == "account":
+            if key == "account" or key in MANAGED_ARGUMENTS:
                 continue
             flag = action.option_strings[0]
             kind = field_type(action)
@@ -1574,6 +1637,9 @@ def submit_video_batch():
             raise ValueError("作品信息无效")
         collection_mappings = video_collection_mappings(config.get("collection_id"), config.get("platforms"))
         parser, commands = command_catalog()
+        preferences = video_platform_preferences(
+            key for key, command in commands.items() if "upload-video" in command.choices
+        )
         for index, row in enumerate(rows if rows is not None else [{}]):
             row_number = index + 1 if rows is not None else None
             author = row.get("author", "")
@@ -1591,6 +1657,7 @@ def submit_video_batch():
                 parser, commands, video_config, Path(temp.name),
                 media_suffix=f".{index}" if rows is not None else "",
                 collection_mappings=collection_mappings,
+                platform_preferences=preferences,
             )
             duration = video_duration(row.get("duration", config.get("duration")), video_path)
             temp.link_other_groups()

@@ -21,6 +21,7 @@ from sau_commands.arguments import (
     schedule_value,
 )
 
+from utils.video_platform_options import KUAISHOU_DECLARATIONS
 from utils.login_qrcode import web_login_qrcode_options
 
 
@@ -45,6 +46,8 @@ def register(platform_parsers):
     kuaishou_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     kuaishou_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
     kuaishou_upload_video_parser.add_argument("--collection", default=None, help="Optional collection name to add the work into (must already exist)")
+    kuaishou_upload_video_parser.add_argument("--allow-download", choices=("yes", "no"), help="Set video download permission")
+    kuaishou_upload_video_parser.add_argument("--author-declaration", choices=("none", *KUAISHOU_DECLARATIONS), default="none")
     add_runtime_flags(kuaishou_upload_video_parser)
 
     kuaishou_upload_note_parser = kuaishou_actions.add_parser("upload-note", help="Upload one note to Kuaishou")
@@ -70,6 +73,8 @@ class KuaishouVideoUploadRequest:
     debug: bool = True
     headless: bool = True
     collection_name: str | None = None
+    allow_download: str | None = None
+    author_declaration: str = "none"
 
 
 @dataclass(slots=True)
@@ -120,6 +125,8 @@ async def upload_kuaishou_video(request: KuaishouVideoUploadRequest) -> Path:
         debug=request.debug,
         headless=request.headless,
         collection_name=request.collection_name,
+        allow_download=request.allow_download,
+        author_declaration=request.author_declaration,
     )
     await app.main()
     return account_file
@@ -177,6 +184,8 @@ async def run(args):
             debug=args.debug,
             headless=args.headless,
             collection_name=args.collection,
+            allow_download=args.allow_download,
+            author_declaration=args.author_declaration,
         )
         await upload_kuaishou_video(request)
         print(f"Kuaishou video upload submitted: {request.video_file}")

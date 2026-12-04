@@ -15,6 +15,8 @@ from patchright.async_api import Playwright
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from patchright.async_api import async_playwright
 
+from utils.video_download_setting import set_video_download
+
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from utils.base_social_media import set_init_script
@@ -825,6 +827,7 @@ class DouYinVideo(DouYinBaseUploader):
         debug: bool = DEBUG_MODE,
         headless: bool = LOCAL_CHROME_HEADLESS,
         declaration: str | None = None,
+        allow_download: str | None = None,
     ):
         super().__init__(
             publish_date=publish_date,
@@ -842,6 +845,7 @@ class DouYinVideo(DouYinBaseUploader):
         self.productTitle = productTitle
         self.desc = desc or ""
         self.collection_name = collection_name
+        self.allow_download = allow_download
         self.declaration = declaration.strip() if declaration and declaration.strip() else None
 
     async def apply_self_declaration(self, page: Page) -> None:
@@ -1308,6 +1312,8 @@ class DouYinVideo(DouYinBaseUploader):
 
         if self.declaration:
             await run_stage("设置自主声明", self.apply_self_declaration(page), 60)
+        if self.allow_download is not None:
+            await run_stage("设置下载权限", set_video_download(page, self.allow_download, douyin_logger), 30)
 
         # 先归集：此时尚未打开封面弹窗，避免 dy-creator-content-portal 封面浮层拦截合集下拉
         # （实测：封面弹窗在 headless 下常滞留"检测中"未关闭，会盖住"添加合集"下拉）

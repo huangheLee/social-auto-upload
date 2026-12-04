@@ -55,6 +55,10 @@ def account_database(base):
                 remark TEXT NOT NULL,
                 PRIMARY KEY (platform, alias)
             );
+            CREATE TABLE IF NOT EXISTS video_platform_preferences (
+                platform TEXT PRIMARY KEY,
+                settings TEXT NOT NULL
+            );
         """)
         yield connection
 

@@ -153,23 +153,6 @@
                 <el-option v-for="group in availableGroups" :key="group.id" :label="group.name" :value="group.id" />
               </el-select>
             </label>
-            <label class="field" for="video-declaration">
-              <span>创作声明</span>
-              <el-input id="video-declaration" v-model="declaration" placeholder="填写抖音的声明选项原文" />
-              <small v-if="!supports('declaration')" class="field-note">创作声明适用于抖音。</small>
-            </label>
-            <div v-if="platforms.includes('tencent') || platforms.includes('zhihu')" class="field">
-              <span>原创标识</span>
-              <el-checkbox v-if="platforms.includes('tencent') && settings.tencent"
-                v-model="settings.tencent.claim_original" :disabled="submitting">
-                微信视频号：声明原创
-              </el-checkbox>
-              <el-select v-if="platforms.includes('zhihu') && settings.zhihu" v-model="settings.zhihu.originality"
-                aria-label="知乎原创标识" placeholder="选择知乎作品来源" :disabled="submitting">
-                <el-option label="知乎：原创" value="original" />
-                <el-option label="知乎：转载" value="reprint" />
-              </el-select>
-            </div>
             <label class="field" for="video-collection">
               <span>合集</span>
               <el-select automatic-dropdown id="video-collection" v-model="collectionId" filterable clearable
@@ -288,7 +271,6 @@ const options = ref([])
 const accounts = ref([])
 const groups = ref([])
 const platforms = ref([])
-const declaration = ref('')
 const collectionId = ref()
 const collections = ref([])
 const collectionError = ref('')
@@ -324,9 +306,9 @@ const states = { queued: '排队中', running: '运行中', finished: '命令完
 const common = new Set(['account', 'file', 'thumbnail', 'title', 'desc', 'declaration', 'collection'])
 const fieldLabels = {
   schedule: '定时发布', tags: '标签（逗号分隔）', thumbnail_landscape: '横版封面', thumbnail_portrait: '竖版封面',
-  category: '分类 / 领域', tid: '分区 ID', source: '来源', source_url: '原文链接', originality: '原创声明',
+  category: '分类 / 领域', tid: '分区 ID', source: '来源', source_url: '原文链接',
   product_link: '商品链接', product_title: '商品标题', short_title: '短标题', draft: '保存为草稿',
-  page: '公共主页', visibility: '可见范围', playlist: '播放列表', video_mark: '视频标记',
+  page: '公共主页', visibility: '可见范围', playlist: '播放列表',
   prepare_only: '仅准备', show_options: '查看平台选项', upload_timeout: '上传等待时间（秒）',
   proxy: '代理地址', headless: '浏览器模式', debug: '调试模式',
 }
@@ -360,13 +342,11 @@ const collectionSummary = computed(() => platforms.value.map(key => {
   const name = selectedCollection.value?.mappings[key]
   return `${platformLabel(key)}：${name || '未关联'}`
 }).join('；'))
-const platformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
+const platformPreferenceFields = new Set(['allow_download', 'claim_original', 'originality_state',
+  'originality', 'author_declaration', 'video_mark'])
+const advancedPlatformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
   ...item, fields: item.video.fields.filter(field =>
-    !common.has(field.key) && field.kind !== 'output' && !(collectionId.value && field.key === 'playlist')),
-})).filter(item => item.fields.length))
-const primarySettings = new Set(['claim_original', 'originality'])
-const advancedPlatformSettings = computed(() => platformSettings.value.map(item => ({
-  ...item, fields: item.fields.filter(field => !primarySettings.has(field.key)),
+    !common.has(field.key) && !platformPreferenceFields.has(field.key) && field.kind !== 'output' && !(collectionId.value && field.key === 'playlist')),
 })).filter(item => item.fields.length))
 const hasRequiredSettings = computed(() => advancedPlatformSettings.value.some(item => item.fields.some(field => field.required)))
 const history = computed(() => jobs.value.filter(job => job.action === 'upload-video'))
@@ -381,7 +361,6 @@ const queueCount = computed(() => history.value.reduce((sum, job) => sum
 const busy = computed(() => checking.value || jobs.value.some(job => ['running', 'queued'].includes(job.state)))
 
 function platformLabel(key) { return options.value.find(item => item.key === key)?.label || key }
-function supports(key) { return options.value.some(item => platforms.value.includes(item.key) && item.video.fields.some(field => field.key === key)) }
 
 function defaultPlatformSettings(key) {
   const fields = options.value.find(item => item.key === key)?.video.fields || []
@@ -398,7 +377,6 @@ function resetVideoDraft() {
   rows.value.forEach(releaseRow)
   rows.value = [newRow()]
   selectedRows.value.clear()
-  declaration.value = ''
   collectionId.value = undefined
   advancedOpen.value = false
   for (const key of Object.keys(settings)) settings[key] = defaultPlatformSettings(key)
@@ -658,12 +636,12 @@ async function submit() {
     }
   }
   const advanced = {}
-  for (const item of platformSettings.value) {
+  for (const item of advancedPlatformSettings.value) {
     advanced[item.key] = {}
     for (const field of item.fields) {
       const value = settings[item.key][field.key]
       if (field.required && !value && value !== 0) {
-        if (!primarySettings.has(field.key)) advancedOpen.value = true
+        advancedOpen.value = true
         error.value = `${item.label}需要填写${fieldLabels[field.key] || field.flag}`
         return
       }
@@ -688,7 +666,6 @@ async function submit() {
     groups: groupIds.value,
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
     collection_id: collectionId.value || null,
-    shared: { declaration: declaration.value.trim() },
     rows: rows.value.map(row => ({
       title: row.title.trim(), author: row.author.trim(), desc: row.description,
       video_url: row.source === 'url' ? row.url.trim() : '',

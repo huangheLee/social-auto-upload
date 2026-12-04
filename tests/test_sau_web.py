@@ -461,6 +461,21 @@ class WebWorkspaceTests(unittest.TestCase):
                     "platforms": ["douyin", "kuaishou"], "groups": [group_id],
                     "targets": selected, "shared": {"title": "标题", "collection": "合集"},
                 }
+                preferences = "/web/video-platform-preferences"
+                platforms = {row["key"]: row for row in self.client.get(preferences).get_json()["platforms"]}
+                self.assertEqual(platforms["tencent"]["settings"]["originality"], "yes")
+                kuaishou = platforms["kuaishou"]
+                self.assertEqual(kuaishou["settings"]["allow_download"], "no")
+                self.assertEqual([option["value"] for option in kuaishou["choices"]["author_declaration"]], [
+                    "none", "内容为AI生成", "演绎情节，仅供娱乐", "个人观点，仅供参考", "素材来源于网络",
+                ])
+                settings = {**kuaishou["settings"], "allow_download": "none", "author_declaration": "内容为AI生成"}
+                self.assertEqual(self.client.put(
+                    preferences + "/kuaishou", json={**settings, "author_declaration": "自定义"}, headers=self.headers,
+                ).status_code, 400)
+                self.assertEqual(self.client.put(
+                    preferences + "/kuaishou", json=settings, headers=self.headers,
+                ).get_json(), settings)
 
                 from cv2 import imencode
                 from numpy import zeros
@@ -500,6 +515,9 @@ class WebWorkspaceTests(unittest.TestCase):
                                       ["kuaishou", "upload-video", "--account=beta"]])
                     self.assertEqual(*(args[args.index("--file") + 1] for args in argv))
                     self.assertEqual(*(args[args.index("--thumbnail") + 1] for args in argv))
+                    self.assertIn("--allow-download=no", argv[0])
+                    self.assertIn("--author-declaration=内容为AI生成", argv[1])
+                    self.assertFalse(any(arg.startswith("--allow-download") for arg in argv[1]))
                 config["targets"] = [["douyin", "other"], ["kuaishou", "beta"]]
                 response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                 self.assertEqual(response.status_code, 400)

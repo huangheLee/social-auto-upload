@@ -12,8 +12,9 @@ USER_MENUS = {
     "/publish-video": "发布视频",
     "/publish-note": "发布图文",
     "/api-sync": "接口对接",
-    "/accounts": "账号管理",
+    "/accounts": "账号集成",
     "/collections": "合集管理",
+    "/platform-settings": "平台配置",
     "/groups": "分组管理",
     "/publish-rules": "发布规则",
 }
