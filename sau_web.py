@@ -574,6 +574,29 @@ def delete_account_group(group_id):
     return jsonify(ok=True)
 
 
+@web.put("/account-maintenance/groups/<int:group_id>/remark")
+def edit_group_remark(group_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    remark = body.get("remark") if isinstance(body, dict) else None
+    if not isinstance(remark, str) or len(remark.strip()) > 120 or "\x00" in remark:
+        return jsonify(error="分组备注最多 120 个字符"), 400
+    remark = remark.strip()
+    with account_database(BASE_DIR) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if not connection.execute("SELECT 1 FROM account_groups WHERE id = ?", (group_id,)).fetchone():
+            return jsonify(error="分组不存在"), 404
+        if remark:
+            connection.execute("""
+                INSERT INTO account_group_remarks (group_id, remark) VALUES (?, ?)
+                ON CONFLICT(group_id) DO UPDATE SET remark = excluded.remark
+            """, (group_id, remark))
+        else:
+            connection.execute("DELETE FROM account_group_remarks WHERE group_id = ?", (group_id,))
+    return jsonify(remark=remark)
+
+
 def uploaded_session_json(field):
     upload = request.files.get(field)
     if not upload or not upload.filename.lower().endswith(".json"):

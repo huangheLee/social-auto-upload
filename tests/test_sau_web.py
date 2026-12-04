@@ -203,11 +203,18 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(first.get("/web/legacy/accounts/douyin").status_code, 403)
             self.assertEqual(first.post("/web/collections", headers=self.headers, json={}).status_code, 403)
             self.assertEqual(first.post(root + "/groups", headers=self.headers, json={"name": "另一个组"}).status_code, 403)
+            remark_endpoint = f"{root}/groups/{visible['id']}/remark"
+            self.assertEqual(first.put(remark_endpoint, headers=self.headers, json={"remark": "不可修改"}).status_code, 403)
             self.assertEqual(first.post("/web/note-batches", headers=self.headers).status_code, 403)
             self.assertEqual(first.get("/web/accounts/douyin").get_json(), ["allowed"])
             maintenance = first.get(root).get_json()
             self.assertEqual(maintenance["groups"], [visible])
             self.assertFalse(maintenance["allow_ungrouped"])
+            self.assertEqual(admin.put(remark_endpoint, headers=self.headers, json={"remark": " 更新备注 "}).get_json(),
+                             {"remark": "更新备注"})
+            self.assertEqual(first.get(root).get_json()["groups"][0]["remark"], "更新备注")
+            self.assertEqual(admin.put(remark_endpoint, headers=self.headers, json={"remark": ""}).status_code, 200)
+            self.assertEqual(first.get(root).get_json()["groups"][0]["remark"], "")
             self.assertEqual([account["alias"] for account in maintenance["accounts"]], ["allowed"])
             self.assertEqual(first.put(root + "/membership", headers=self.headers, json={
                 "platform": "douyin", "alias": "allowed", "group_id": hidden["id"],

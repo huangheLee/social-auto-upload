@@ -26,6 +26,20 @@
           <template #default="{ row }">
             <el-input v-if="row.addGroup && adding" v-model="remark" aria-label="分组备注" placeholder="备注（选填）"
               maxlength="120" :disabled="!!saving" @keydown.enter="confirmGroup($event)" @keydown.esc="cancelGroup" />
+            <div v-else-if="canManageSharedSettings && row.id && !row.addGroup" class="group-remark">
+              <template v-if="editingRemark === row.id">
+                <el-input :ref="element => { remarkInput = element }" v-model="remarkDraft"
+                  :aria-label="`分组备注 ${row.name}`" maxlength="120" :disabled="!!saving"
+                  @keydown.enter="confirmRemark(row, $event)" @keydown.esc.stop="cancelRemark" />
+                <el-button text size="small" :disabled="!!saving" @click="saveRemark(row)">保存</el-button>
+                <el-button text size="small" :disabled="!!saving" @click="cancelRemark">取消</el-button>
+              </template>
+              <template v-else>
+                <span>{{ row.remark || '—' }}</span>
+                <button type="button" class="remark-edit" :aria-label="`修改分组备注 ${row.name}`" title="修改备注"
+                  :disabled="!!saving" @click="startRemark(row)"><el-icon><EditPen /></el-icon></button>
+              </template>
+            </div>
             <span v-else>{{ row.remark }}</span>
           </template>
         </el-table-column>
@@ -50,6 +64,7 @@
 <script setup>
 import { computed, nextTick, onActivated, ref } from 'vue'
 import axios from 'axios'
+import { EditPen } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import AddRowButton from '../components/AddRowButton.vue'
 import OrderHandle from '../components/OrderHandle.vue'
@@ -63,6 +78,9 @@ const groups = ref([])
 const accounts = ref([])
 const name = ref('')
 const remark = ref('')
+const editingRemark = ref(null)
+const remarkDraft = ref('')
+const remarkInput = ref(null)
 const adding = ref(false)
 const nameInput = ref(null)
 const loading = ref(true)
@@ -97,6 +115,37 @@ function cancelGroup() {
 
 function confirmGroup(event) {
   if (!event.isComposing && event.keyCode !== 229) addGroup()
+}
+
+async function startRemark(group) {
+  editingRemark.value = group.id
+  remarkDraft.value = group.remark || ''
+  error.value = ''
+  await nextTick()
+  remarkInput.value?.focus()
+}
+
+function cancelRemark() {
+  if (!saving.value) editingRemark.value = null
+}
+
+function confirmRemark(group, event) {
+  if (!event.isComposing && event.keyCode !== 229) saveRemark(group)
+}
+
+async function saveRemark(group) {
+  if (loading.value || saving.value || editingRemark.value !== group.id) return
+  saving.value = 'remark'
+  error.value = ''
+  try {
+    const { data } = await axios.put(`${endpoint}/groups/${group.id}/remark`, { remark: remarkDraft.value }, config)
+    group.remark = data.remark
+    editingRemark.value = null
+  } catch (cause) {
+    error.value = cause.response?.data?.error || '保存分组备注失败'
+  } finally {
+    saving.value = null
+  }
 }
 
 async function refreshGroups() {
@@ -165,4 +214,10 @@ onActivated(refreshGroups)
 .group-name { display: flex; align-items: center; gap: 8px; }
 .groups-panel .el-alert { margin-bottom: 12px; }
 .group-name span { overflow-wrap: anywhere; }
+.group-remark { display: flex; align-items: center; gap: 6px; }
+.group-remark span { overflow-wrap: anywhere; }
+.group-remark .el-button { margin: 0; }
+.remark-edit { display: grid; place-items: center; background: transparent; border: 0; color: #526174; cursor: pointer; opacity: 0; }
+.group-remark:hover .remark-edit, .remark-edit:focus-visible { opacity: 1; }
+@media (hover: none) { .remark-edit { opacity: 1; } }
 </style>
