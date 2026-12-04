@@ -2,11 +2,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import WechatArticle, build_article_url
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
-from uploader.wechat_uploader.session import wechat_is_login_url, wechat_token_from_url
+from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
 
 
 class WechatUrlTests(unittest.TestCase):
@@ -31,6 +32,24 @@ class WechatUrlTests(unittest.TestCase):
         self.assertTrue(wechat_is_login_url("https://mp.weixin.qq.com/cgi-bin/loginpage"))
         self.assertFalse(wechat_is_login_url(
             "https://mp.weixin.qq.com/cgi-bin/home?token=123456789"))
+
+
+class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_identity_waits_for_account_metadata_after_login_redirect(self):
+        page = Mock(url="https://mp.weixin.qq.com/cgi-bin/home?token=123456789")
+        page.locator.return_value.filter.return_value.count = AsyncMock(return_value=0)
+        page.evaluate = AsyncMock(side_effect=["", " 示例公众号 "])
+        page.title = AsyncMock(return_value="微信公众号后台")
+        self.assertEqual(await read_wechat_identity(page, timeout=2), {"nickname": "示例公众号"})
+        self.assertFalse(page.evaluate.await_args.kwargs["isolated_context"])
+
+    async def test_identity_timeout_reports_that_the_session_was_not_bound(self):
+        page = Mock(url="https://mp.weixin.qq.com/cgi-bin/home?token=123456789")
+        page.locator.return_value.filter.return_value.count = AsyncMock(return_value=0)
+        page.evaluate = AsyncMock(return_value="")
+        page.title = AsyncMock(return_value="微信公众号后台")
+        with self.assertRaisesRegex(RuntimeError, "会话尚未绑定"):
+            await read_wechat_identity(page, timeout=0.02)
 
 
 class WechatArticleValidationTests(unittest.TestCase):
