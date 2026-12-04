@@ -30,7 +30,7 @@ def register(platform_parsers):
                                 help="UTF-8 HTML/Markdown/TXT，图片路径写在原稿对应段落中")
     wechat_article.add_argument("--digest", help="可选摘要，最多 120 字")
     wechat_article.add_argument("--author", help="可选作者名，最多 8 字")
-    wechat_article.add_argument("--cover", type=existing_file_path, help="可选。从公众号图片库选择与此文件同名的已上传封面")
+    wechat_article.add_argument("--cover", type=existing_file_path, help="可选封面。优先复用公众号图片库的同名图片，找不到时上传本地文件")
     wechat_article.add_argument("--originality", choices=WECHAT_ORIGINALITY, default="none",
                                 help="创作来源声明：none 不声明，original 声明原创")
     wechat_article.add_argument("--no-broadcast", action="store_true",

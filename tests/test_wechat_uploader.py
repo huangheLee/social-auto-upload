@@ -59,14 +59,16 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         page = Mock()
         library = page.locator.return_value
         title = library.get_by_title.return_value
-        image = title.or_.return_value.or_.return_value.filter.return_value
-        image.or_.return_value.first.wait_for = AsyncMock()
-        image.count = AsyncMock(return_value=1)
+        matches = title.or_.return_value.or_.return_value.or_.return_value.filter.return_value
+        matches.count = AsyncMock(return_value=3)
+        image = matches.first
+        image.wait_for = AsyncMock()
         image.click = AsyncMock()
         image.locator.return_value.count = AsyncMock(return_value=0)
         confirm = image.locator.return_value.locator.return_value.filter.return_value
         confirm.click = AsyncMock()
         article = Mock(cover=Path("Snipaste_261204_173635.jpg"))
+        article.upload_cover_to_library = AsyncMock()
         with patch("uploader.wechat_uploader.article.expect") as expect:
             expect.return_value.to_have_count = AsyncMock()
             await WechatArticle.select_uploaded_cover(article, page)
@@ -75,6 +77,29 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(filename.fullmatch("other.jpg"))
         image.click.assert_awaited_once()
         confirm.click.assert_awaited_once()
+        article.upload_cover_to_library.assert_not_awaited()
+
+    async def test_cover_library_uploads_the_local_file_when_no_name_matches(self):
+        from patchright.async_api import TimeoutError as BrowserTimeoutError
+
+        page = Mock()
+        library = page.locator.return_value
+        title = library.get_by_title.return_value
+        matches = title.or_.return_value.or_.return_value.or_.return_value.filter.return_value
+        matches.first.wait_for = AsyncMock(side_effect=BrowserTimeoutError("没有同名封面"))
+        matches.count = AsyncMock(return_value=0)
+        matches.or_.return_value.or_.return_value.first.wait_for = AsyncMock()
+        file_input = Mock(count=AsyncMock(return_value=1), set_input_files=AsyncMock())
+        thumbnails = Mock(evaluate_all=AsyncMock(return_value=[]))
+        confirmation = Mock(count=AsyncMock(side_effect=[0, 1, 1]), click=AsyncMock())
+        library.locator.side_effect = [Mock(), Mock(**{"filter.return_value": confirmation}), thumbnails, file_input]
+        article = WechatArticle(title="标题", content_file=Path("正文.txt"), account_file=Path("account.json"),
+                                cover=Path("封面.jpg"))
+        with patch("uploader.wechat_uploader.article.expect") as expect:
+            expect.return_value.to_have_count = AsyncMock()
+            await article.select_uploaded_cover(page)
+        file_input.set_input_files.assert_awaited_once_with(str(article.cover))
+        confirmation.click.assert_awaited_once()
 
     async def test_cover_library_prefers_the_visible_link_inside_the_cover_picker(self):
         page = Mock()

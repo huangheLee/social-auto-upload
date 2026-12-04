@@ -48,6 +48,8 @@ COVER_DIALOG = (
     '[role="dialog"]:visible, .weui-desktop-dialog__wrp:visible, '
     '.weui-desktop-dialog:visible, .dialog:visible'
 )
+
+
 async def dismiss_wechat_editor_guide(page: Page) -> bool:
     dialog = page.locator(EDUCATION_DIALOG).filter(visible=True)
     if not await dialog.count():
@@ -282,7 +284,7 @@ class WechatArticle:
             raise RuntimeError("微信公众号填写期间账号发生变化，已中止")
 
     async def upload_cover(self, page: Page) -> None:
-        """从公众号图片库选择同名的已上传封面。"""
+        """优先复用同名封面，图片库中没有时上传本地文件。"""
         if self.cover is None:
             return
         cover_box = await find_wechat_cover_box(page)
@@ -310,34 +312,77 @@ class WechatArticle:
 
     async def select_uploaded_cover(self, page: Page) -> None:
         library = page.locator(COVER_DIALOG)
-        filename = re.compile(rf"^{re.escape(self.cover.name)}$")
-        item = library.get_by_title(filename).or_(library.get_by_alt_text(filename)).or_(
+        filename = re.compile(rf"^(?:{re.escape(self.cover.name)}|{re.escape(self.cover.stem)})$", re.I)
+        named_images = library.get_by_title(filename).or_(library.get_by_alt_text(filename)).or_(
             library.locator(f"[data-filename={json.dumps(self.cover.name, ensure_ascii=False)}]")
-        ).filter(visible=True)
-        label = library.get_by_text(filename).filter(visible=True)
+        ).or_(library.get_by_text(filename)).filter(visible=True)
+        selected_confirm = library.locator("button, a, [role='button']").filter(
+            has_text=re.compile(r"^(?:确定|确认|下一步)\s*[（(]\s*1(?:\s*/\s*1)?\s*[）)]$"),
+            visible=True,
+        )
+        step = "查找同名图片"
+        uploaded = False
         try:
-            await item.or_(label).first.wait_for(state="visible", timeout=15000)
-            image = item if await item.count() else label
-            await expect(image).to_have_count(1, timeout=5000)
-            dialog = image.locator(COVER_DIALOG_ANCESTOR)
-            selected = image.locator(
-                "xpath=ancestor-or-self::*[@aria-selected='true' or @aria-checked='true' "
-                "or contains(concat(' ', normalize-space(@class), ' '), ' selected ') "
-                "or contains(concat(' ', normalize-space(@class), ' '), ' img_item_selected ')][1]"
-            )
-            if not await selected.count():
-                await image.click(timeout=5000)
-            confirm = dialog.locator("button, a, [role='button']").filter(
-                has_text=re.compile(r"^(?:确定|确认|下一步)(?:\s*[（(]\s*1(?:\s*/\s*1)?\s*[）)])?$"),
-                visible=True,
-            )
+            try:
+                await named_images.first.wait_for(state="visible", timeout=5000)
+            except BrowserTimeoutError:
+                step = "上传本地封面"
+                if await selected_confirm.count():
+                    raise RuntimeError("微信公众号图片库已选中其他图片，未上传封面")
+                new_images = await self.upload_cover_to_library(page, library)
+                uploaded = True
+                step = "等待本次上传的图片"
+                await named_images.or_(new_images).or_(selected_confirm).first.wait_for(
+                    state="visible", timeout=30000,
+                )
+                if not await named_images.count() and not await selected_confirm.count():
+                    await expect(new_images).to_have_count(1, timeout=5000)
+                    named_images = new_images
+            step = "确认封面"
+            if uploaded and not await named_images.count() and await selected_confirm.count() == 1:
+                confirm = selected_confirm
+            else:
+                image = named_images.first
+                dialog = image.locator(COVER_DIALOG_ANCESTOR)
+                selected = image.locator(
+                    "xpath=ancestor-or-self::*[@aria-selected='true' or @aria-checked='true' "
+                    "or contains(concat(' ', normalize-space(@class), ' '), ' selected ') "
+                    "or contains(concat(' ', normalize-space(@class), ' '), ' img_item_selected ')][1]"
+                )
+                if not await selected.count():
+                    await image.click(timeout=5000)
+                confirm = dialog.locator("button, a, [role='button']").filter(
+                    has_text=re.compile(r"^(?:确定|确认|下一步)(?:\s*[（(]\s*1(?:\s*/\s*1)?\s*[）)])?$"),
+                    visible=True,
+                )
             await expect(confirm).to_have_count(1, timeout=5000)
             await confirm.click(timeout=5000)
         except (AssertionError, BrowserTimeoutError) as exc:
-            raise RuntimeError(
-                f"微信公众号图片库中未能选中「{self.cover.name}」。请确认该图片已上传，且图片库可见。"
-            ) from exc
+            raise RuntimeError(f"微信公众号封面「{self.cover.name}」处理失败（{step}）") from exc
         print(f"已在微信公众号图片库选择封面：{self.cover.name}", flush=True)
+
+    async def upload_cover_to_library(self, page: Page, library):
+        thumbnails = library.locator(
+            '.img_item img[src]:visible, .media_item img[src]:visible, [role="option"] img[src]:visible'
+        )
+        existing = await thumbnails.evaluate_all("(images) => images.map(image => image.getAttribute('src'))")
+        if existing:
+            excluded = ", ".join(f"[src={json.dumps(src, ensure_ascii=False)}]" for src in set(existing))
+            thumbnails = thumbnails.and_(page.locator(f"img:not({excluded})"))
+        file_input = library.locator('.js_upload_btn_container:visible input[type="file"]')
+        if not await file_input.count():
+            file_input = library.locator('input[type="file"][accept*="image"]')
+        if await file_input.count() == 1:
+            await file_input.set_input_files(str(self.cover))
+        else:
+            upload = library.get_by_text(re.compile(r"^(?:上传图片|本地上传|上传文件|上传)$")).filter(visible=True)
+            if await upload.count() != 1:
+                raise RuntimeError("微信公众号图片库没有唯一可用的上传入口")
+            async with page.expect_file_chooser(timeout=8000) as chooser:
+                await upload.click(timeout=5000)
+            await (await chooser.value).set_files(str(self.cover))
+        print(f"图片库未找到同名封面，已提交本地文件上传：{self.cover.name}", flush=True)
+        return thumbnails
 
     async def main(self) -> dict:
         """填写并可发表；扫码验证由管理员完成，程序在二维码处暂停等待。"""
