@@ -61,7 +61,7 @@ PLATFORM_NAMES = {
 }
 PLATFORM_PRIORITY = {"tencent": 0, "douyin": 1, "xiaohongshu": 2, "kuaishou": 3}
 QR_LOGIN_PLATFORMS = {
-    "douyin", "kuaishou", "tencent", "xiaohongshu", "alipay", "weibo", "hupu", "baijiahao",
+    "douyin", "kuaishou", "tencent", "xiaohongshu", "alipay", "weibo", "hupu", "baijiahao", "bilibili",
 }
 ACTION_NAMES = {
     "login": "登录 / 更新会话", "check": "检查登录状态", "upload-video": "发布视频",
@@ -403,7 +403,6 @@ def catalog():
             "actions": [
                 {
                     "key": key, "label": ACTION_NAMES.get(key, key),
-                    "terminalOnly": platform == "bilibili" and key == "login",
                     "webQrLogin": platform in QR_LOGIN_PLATFORMS and key == "login",
                     "webBrowserLogin": platform in LOGIN_DOMAINS and key == "login",
                     "help": next((item.help for item in commands._choices_actions if item.dest == key), ""),
@@ -1311,8 +1310,6 @@ def job_collection():
         return [group]
 
     authorized_job_groups()
-    if (platform, operation) == ("bilibili", "login"):
-        return jsonify(error="请在本机终端运行 sau bilibili login --account 账号别名"), 400
     with jobs_lock:
         if account_check_lock.locked():
             return jsonify(error="正在自动检查账号，请稍后提交"), 409

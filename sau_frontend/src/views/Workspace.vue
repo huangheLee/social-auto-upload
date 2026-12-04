@@ -179,8 +179,6 @@
           </div>
 
           <p v-if="command?.help && operation !== 'login'" class="hint">{{ command.help }}</p>
-          <el-alert v-if="command?.terminalOnly" type="info" :closable="false" show-icon
-            title="哔哩哔哩登录需要本机终端。请运行 sau bilibili login --account 账号别名，完成后回到工作台。" />
           <el-alert v-if="publishAction && ['douyin', 'kuaishou'].includes(platform)"
             type="warning" :closable="false" show-icon title="此操作会提交发布。填写定时时间时会提交定时发布。" />
 
@@ -245,7 +243,7 @@
           </div>
           <el-alert v-if="submitError" :title="submitError" type="error" show-icon :closable="false" />
           <el-button type="primary" native-type="submit" :loading="submitting"
-            :disabled="running || !command || command.terminalOnly || (mode === 'note' && !accounts.length)">{{ submitLabel }}</el-button>
+            :disabled="running || !command || (mode === 'note' && !accounts.length)">{{ submitLabel }}</el-button>
           <small v-if="submissionStatus" class="hint busy" role="status">{{ submissionStatus }}</small>
           <small v-else-if="running" class="hint busy">已有任务正在运行</small>
         </el-form>
@@ -762,11 +760,6 @@ async function loginNewAccount(key) {
   maintenanceError.value = ''
   const groupId = tableGroup.value
   const alias = newAccountAlias(key, groupId)
-  if (login.terminalOnly) {
-    const quotedAlias = "'" + alias.replaceAll("'", "'\\''") + "'"
-    inlineLoginStatus.value = `请在本机终端运行 sau bilibili login --account ${quotedAlias}`
-    return
-  }
   const data = new FormData()
   data.append('platform', key)
   data.append('action', 'login')
@@ -950,7 +943,7 @@ async function importAccount() {
 }
 
 async function submit() {
-  if (submitting.value || running.value || !command.value || command.value.terminalOnly) return
+  if (submitting.value || running.value || !command.value) return
   submitError.value = ''
   const data = new FormData()
   data.append('platform', platform.value)

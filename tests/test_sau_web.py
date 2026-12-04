@@ -462,7 +462,7 @@ class WebWorkspaceTests(unittest.TestCase):
             "hupu": "hupu_setup", "kuaishou": "ks_setup", "tencent": "tencent_setup",
             "weibo": "weibo_setup", "xiaohongshu": "xiaohongshu_setup",
         }
-        self.assertEqual(set(setups), QR_LOGIN_PLATFORMS)
+        self.assertEqual(set(setups) | {"bilibili"}, QR_LOGIN_PLATFORMS)
         for platform, setup_name in setups.items():
             with self.subTest(platform=platform):
                 asyncio.run(simulate_login(platform, setup_name))

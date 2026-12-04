@@ -10,6 +10,7 @@ const routes = [
   { path: '/', redirect: '/accounts' },
   { path: '/accounts', name: 'Accounts', component: Workspace, props: { mode: 'accounts' }, meta: { title: '账号集成' } },
   { path: '/publish-video', name: 'PublishVideo', component: VideoPublish, meta: { title: '发布视频' } },
+  { path: '/publish-video/queue', name: 'VideoQueue', component: () => import('../views/VideoQueue.vue'), meta: { title: '发布队列' } },
   { path: '/publish-note', name: 'PublishNote', component: () => import('../views/NotePublish.vue'), meta: { title: '发布图文' } },
   { path: '/users', name: 'Users', component: () => import('../views/UserManagement.vue'), meta: { title: '用户管理' } },
   { path: '/operations', name: 'Operations', component: () => import('../views/OperationsManagement.vue'), meta: { title: '运维管理' } },

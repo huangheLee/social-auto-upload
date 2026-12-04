@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from uploader.bilibili_uploader.runtime import run_biliup_command
+from uploader.bilibili_uploader.web_login import run_web_biliup_login
+from utils.login_qrcode import web_login_qrcode_options
 from sau_commands.arguments import (
     SCHEDULE_FORMAT,
     existing_file_path,
@@ -49,6 +51,10 @@ class BilibiliVideoUploadRequest:
 
 async def login_bilibili_account(account_name: str) -> dict:
     account_file = resolve_account_file("bilibili", account_name)
+    qrcode_callback = web_login_qrcode_options().get("qrcode_callback")
+    if qrcode_callback:
+        run_web_biliup_login(account_file, qrcode_callback)
+        return {"success": True, "message": "哔哩哔哩扫码登录成功", "account_file": str(account_file)}
     if not has_interactive_terminal():
         return {
             "success": False,

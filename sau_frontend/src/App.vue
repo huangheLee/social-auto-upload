@@ -26,6 +26,10 @@
                 <el-icon><VideoCamera /></el-icon>
                 <span>发布视频</span>
               </el-menu-item>
+              <el-menu-item v-if="canOpenWorkspaceMenu('/publish-video/queue')" index="/publish-video/queue">
+                <el-icon><Document /></el-icon>
+                <span>任务队列</span>
+              </el-menu-item>
               <el-menu-item v-if="canOpenWorkspaceMenu('/publish-note')" index="/publish-note">
                 <el-icon><Picture /></el-icon>
                 <span>发布图文</span>

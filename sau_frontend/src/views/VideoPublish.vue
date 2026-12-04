@@ -220,63 +220,22 @@
       </div>
     </form>
 
-    <section class="surface video-queue" aria-labelledby="video-queue-heading">
-      <div class="section-heading">
-        <div class="publish-account-heading">
-          <h2 id="video-queue-heading">发布队列</h2>
-          <span v-if="taskCount" class="account-count">{{ taskCount }} 个任务</span>
-        </div>
-        <el-button v-if="taskCount" text @click="refresh">刷新</el-button>
-      </div>
-      <p v-if="!taskCount && !loading && !loadError" class="queue-empty">暂无发布任务</p>
-      <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
-      <article v-for="job in orderedHistory" :key="job.id" class="published-video-row video-columns"
-        :aria-label="job.title || '视频任务'">
-        <section class="video-info" aria-label="视频基本信息">
-          <p><strong>标题：</strong>{{ job.title || '未填写' }}</p>
-          <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
-          <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
-          <p v-if="job.video_name"><strong>文件：</strong>{{ job.video_name }}</p>
-          <p v-if="job.duration"><strong>时长：</strong>{{ formatDuration(job.duration) }}</p>
-          <p v-if="job.has_video">
-            <strong>视频链接：</strong><a :href="`${api}/video-batches/${job.id}/video`"
-              target="_blank" rel="noopener noreferrer">打开视频</a>
-          </p>
-          <ul class="video-job-targets" aria-label="发布账号">
-            <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || ''}`">
-              <span>{{ platformLabel(target.platform) }}{{ target.alias ? ` · ${target.alias}` : '' }}</span>
-              <small>{{ states[target.state] }}</small>
-              <el-button v-if="target.state === 'queued' && target.alias" type="danger" text size="small"
-                :loading="cancelling === cancelTargetKey(job, target)"
-                :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
-                @click="cancelTarget(job, target)">取消排队</el-button>
-            </li>
-          </ul>
-        </section>
-        <section class="video-job-log" aria-label="发布日志">
-          <div class="log-toolbar"><h3>发布日志</h3><CopyLogButton :text="jobDetails[job.id]?.log" /></div>
-          <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
-        </section>
-        <TaskBrowser :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
-          :placeholder="job.state === 'queued' ? '排队中，开始后显示画面' : '任务已结束'" />
-      </article>
-    </section>
   </main>
 </template>
 
 <script setup>
-import CopyLogButton from '../components/CopyLogButton.vue'
-import TaskBrowser from '../components/TaskBrowser.vue'
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
+import { useRouter } from 'vue-router'
 import { Plus, UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { globalGroupId, usePageGroupIds } from '../stores/globalGroup'
 import OrderHandle from '../components/OrderHandle.vue'
 import { publishTextError } from '../utils/publishRules'
 import { useDragOrder } from '../utils/listOrder'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
+const router = useRouter()
 const options = ref([])
 const accounts = ref([])
 const groups = ref([])
@@ -304,7 +263,6 @@ const settings = reactive({})
 const extraFiles = reactive({})
 const extraCoverErrors = reactive({})
 const jobs = ref([])
-const jobDetails = reactive({})
 const loading = ref(true)
 const submitting = ref(false)
 const advancedOpen = ref(false)
@@ -312,14 +270,11 @@ const progress = ref('')
 const error = ref('')
 const loadError = ref('')
 const checking = ref(false)
-const cancelling = ref('')
-const queueError = ref('')
 let timer
 let refreshing = false
 let revision = 0
 let disposed = false
 
-const states = { queued: '排队中', running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已取消' }
 const common = new Set(['account', 'file', 'thumbnail', 'title', 'desc', 'declaration', 'collection'])
 const fieldLabels = {
   schedule: '定时发布', tags: '标签（逗号分隔）', thumbnail_landscape: '横版封面', thumbnail_portrait: '竖版封面',
@@ -367,12 +322,6 @@ const advancedPlatformSettings = computed(() => options.value.filter(item => pla
 })).filter(item => item.fields.length))
 const hasRequiredSettings = computed(() => advancedPlatformSettings.value.some(item => item.fields.some(field => field.required)))
 const history = computed(() => jobs.value.filter(job => job.action === 'upload-video'))
-const orderedHistory = computed(() => [
-  ...history.value.filter(job => job.state === 'running'),
-  ...history.value.filter(job => job.state === 'queued').reverse(),
-  ...history.value.filter(job => !['running', 'queued'].includes(job.state)),
-])
-const taskCount = computed(() => history.value.reduce((sum, job) => sum + (job.targets?.length || 1), 0))
 const queueCount = computed(() => history.value.reduce((sum, job) => sum
   + (job.targets?.length ? job.targets.filter(target => target.state === 'queued').length : Number(job.state === 'queued')), 0))
 const busy = computed(() => checking.value || jobs.value.some(job => ['running', 'queued'].includes(job.state)))
@@ -524,15 +473,6 @@ function hasVideoSource(row) {
   return row.source === 'url' ? Boolean(row.url.trim()) : Boolean(row.file)
 }
 
-function formatDuration(seconds) {
-  if (!seconds) return '时长未知'
-  const total = Math.floor(seconds)
-  const hours = Math.floor(total / 3600)
-  const minutes = Math.floor(total / 60) % 60
-  const remainder = String(total % 60).padStart(2, '0')
-  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${remainder}` : `${minutes}:${remainder}`
-}
-
 async function setPlatformFile(platform, key, file) {
   const fileKey = `file.${platform}.${key}`
   extraFiles[fileKey] = file
@@ -554,19 +494,6 @@ async function setPlatformFile(platform, key, file) {
   }
 }
 
-async function refreshJobDetails(current) {
-  const visibleIds = new Set(history.value.map(job => job.id))
-  for (const id of Object.keys(jobDetails)) {
-    if (!visibleIds.has(id)) delete jobDetails[id]
-  }
-  await Promise.allSettled(history.value
-    .filter(job => job.state === 'running' || jobDetails[job.id]?.state !== job.state)
-    .map(async job => {
-      const { data } = await axios.get(`${api}/jobs/${job.id}`)
-      if (current === revision && !disposed) jobDetails[job.id] = data
-    }))
-}
-
 async function refresh() {
   if (refreshing) return
   refreshing = true
@@ -583,41 +510,12 @@ async function refresh() {
     ]
     if (current === revision) {
       jobs.value = list
-      await refreshJobDetails(current)
     }
     loadError.value = ''
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '暂时无法加载账号或任务状态'
   } finally {
     refreshing = false
-  }
-}
-
-function cancelTargetKey(job, target) {
-  return JSON.stringify([job.id, target.platform, target.alias])
-}
-
-async function cancelTarget(job, target) {
-  if (cancelling.value) return
-  cancelling.value = cancelTargetKey(job, target)
-  queueError.value = ''
-  try {
-    await ElMessageBox.confirm(`取消「${job.title}」在${platformLabel(target.platform)} · ${target.alias}的排队任务？`, '取消排队', {
-      confirmButtonText: '取消任务', cancelButtonText: '保留任务', type: 'warning',
-    })
-    const { data } = await axios.post(`${api}/video-batches/${job.id}/cancel-target`, { platform: target.platform, alias: target.alias }, {
-      headers: { 'X-SAU-Web': '1' },
-    })
-    revision++
-    jobs.value = jobs.value.map(item => item.id === data.id ? data : item)
-    jobDetails[data.id] = data
-  } catch (cause) {
-    if (cause instanceof Error) {
-      queueError.value = cause.response?.data?.error || cause.message
-      await refresh()
-    }
-  } finally {
-    cancelling.value = ''
   }
 }
 
@@ -718,8 +616,16 @@ async function submit() {
     revision++
     const ids = new Set(submitted.map(job => job.id))
     jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
-    for (const job of submitted) jobDetails[job.id] = job
     resetVideoDraft()
+    const notice = ElNotification({
+      title: '视频已提交',
+      message: h('span', ['视频已进入', h('a', {
+        href: router.resolve({ name: 'VideoQueue' }).href, onClick: () => notice.close(),
+      }, '发布队列')]),
+      type: 'success',
+      position: 'top-right',
+      duration: 8000,
+    })
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
   } finally {
@@ -756,7 +662,6 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.log-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .video-workspace { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
 .video-workspace { --preview-ratio: 16 / 9; --preview-width: 320px; }
 .portrait-preview { --preview-ratio: 9 / 16; --preview-width: 180px; }
@@ -823,24 +728,6 @@ h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .platform-settings { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 11px; }
 h3 { font-size: 14px; margin: 0 0 10px; }
 .datetime, .setting-file { width: 100%; min-height: 30px; font: inherit; }
-.publish-account-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
 .batch-submit { flex: none; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
 .publish-feedback { display: grid; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; }
-.video-queue { margin-top: 16px; }
-.video-queue { container-type: inline-size; }
-.queue-empty { margin: 0; color: var(--muted); font-size: 13px; }
-.video-columns { display: grid; grid-template-columns: minmax(0, .5fr) minmax(0, 1.4fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
-.video-columns > * { min-width: 0; }
-.published-video-row { margin: 12px 0; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
-.video-info p, .video-job-targets small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.video-info p { margin: 0 0 6px; }
-.video-info a { color: var(--accent); }
-.published-video-description { white-space: pre-wrap; }
-.video-job-targets { display: grid; gap: 6px; list-style: none; margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid var(--line); }
-.video-job-targets li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; font-size: 13px; }
-.video-job-targets span { overflow-wrap: anywhere; }
-.job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
-@container (max-width: 820px) {
-  .video-columns { grid-template-columns: minmax(0, 1fr); }
-}
 </style>

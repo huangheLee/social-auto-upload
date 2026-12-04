@@ -1,6 +1,8 @@
 import sau_commands.arguments
 import sau_commands.bilibili
 import asyncio
+import os
+import sys
 import tempfile
 import unittest
 from argparse import Namespace
@@ -48,6 +50,39 @@ class BilibiliCliTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertIn("local interactive terminal", result["message"].lower())
         self.assertIn("qrcode.png", result["message"].lower())
+
+    @unittest.skipUnless(os.name == "posix", "requires a Unix terminal")
+    def test_web_bilibili_login_publishes_qr_and_saves_the_session(self):
+        from utils.login_qrcode import WEB_LOGIN_QR_ENV
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            binary = folder / "biliup"
+            png = b"\x89PNG\r\n\x1a\nIEND\xaeB\x60\x82"
+            binary.write_text(f"""#!{sys.executable}
+import os
+import sys
+import tty
+from pathlib import Path
+tty.setraw(0)
+os.write(1, '选择一种登录方式\\r\\n  账号密码\\r\\n❯ 短信登录\\r\\n  扫码登录\\r\\n  浏览器登录\\r\\n  网页Cookie登录1\\r\\n  网页Cookie登录2\\r\\n'.encode())
+keys = b''
+while not keys.endswith(b'\\r'):
+    keys += os.read(0, 10)
+assert keys == b'\\x1b[B\\r', keys
+Path('qrcode.png').write_bytes({png!r})
+Path(sys.argv[2]).write_text('{{"cookie_info": {{}}}}')
+""", encoding="utf-8")
+            binary.chmod(0o700)
+            qr = folder / "login-qrcode.png"
+            account = folder / "bilibili_creator.json"
+            with patch.dict(os.environ, {WEB_LOGIN_QR_ENV: str(qr)}), patch(
+                "sau_commands.bilibili.resolve_account_file", return_value=account,
+            ), patch("uploader.bilibili_uploader.web_login.ensure_biliup_binary", return_value=binary):
+                result = asyncio.run(sau_commands.bilibili.login_bilibili_account("creator"))
+            self.assertTrue(result["success"])
+            self.assertEqual(qr.read_bytes(), png)
+            self.assertEqual(account.read_text(), '{"cookie_info": {}}')
 
     def test_upload_bilibili_video_passes_thumbnail_to_biliup(self):
         with tempfile.TemporaryDirectory() as temp_dir:
