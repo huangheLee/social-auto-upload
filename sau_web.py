@@ -1824,6 +1824,8 @@ def login_browser(job_id):
         route = directory / "browser-route"
         if request.method == "GET":
             (directory / "browser-viewing").touch()
+            if (directory / "browser-unavailable").exists():
+                return "", 204, {"X-SAU-Browser-Unavailable": "external-page", "Cache-Control": "no-store"}
             try:
                 path = route.read_text()
                 response = send_file(frame, mimetype="image/jpeg", conditional=False)
@@ -1863,7 +1865,8 @@ def login_browser(job_id):
             except FileNotFoundError:
                 pass
         try:
-            fresh = time() - frame.stat().st_mtime < 5 and body.get("route") == route.read_text()
+            fresh = (not (directory / "browser-unavailable").exists()
+                     and time() - frame.stat().st_mtime < 5 and body.get("route") == route.read_text())
         except FileNotFoundError:
             fresh = False
         if not fresh:

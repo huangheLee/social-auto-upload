@@ -90,6 +90,12 @@ class WebWorkspaceTests(unittest.TestCase):
             with self.client.get(endpoint) as frame:
                 self.assertEqual(json.loads(frame.headers["X-SAU-Browser-Input-Result"]),
                                  {"id": event_id, "delivered": True})
+            (directory / "browser-unavailable").touch()
+            response = self.client.get(endpoint)
+            self.assertEqual(response.status_code, 204)
+            self.assertEqual(response.headers["X-SAU-Browser-Unavailable"], "external-page")
+            response = self.client.post(endpoint, json={"route": route, "x": 0.25, "y": 0.5}, headers=self.headers)
+            self.assertEqual(response.status_code, 409)
 
     def test_multi_image_command_keeps_order_and_literal_title(self):
         parser, commands = command_catalog()

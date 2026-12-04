@@ -3,7 +3,7 @@
     <el-button @click="open = !open">{{ open ? '收起登录窗口' : '打开浏览器登录窗口' }}</el-button>
     <div v-if="open">
       <p v-if="frame">请扫描画面里的二维码，或点击画面操作登录页面。</p>
-      <p v-else role="status">正在等待服务器浏览器画面…</p>
+      <p v-else role="status">{{ browserNotice || '正在等待服务器浏览器画面…' }}</p>
       <img v-if="frame" :src="frame" alt="当前账号登录页面" @click="sendClick">
       <div v-if="frame && keyboard" class="login-input">
         <input v-model="text" type="password" autocomplete="off" aria-label="发送到浏览器的文字"
@@ -29,6 +29,7 @@ const error = ref('')
 const text = ref('')
 const sending = ref(false)
 const inputStatus = ref('')
+const browserNotice = ref('')
 let route = ''
 let timer
 let generation = 0
@@ -38,11 +39,21 @@ let pendingResult
 function clearFrame() {
   if (frame.value) URL.revokeObjectURL(frame.value)
   frame.value = ''
+  route = ''
 }
 
 async function poll(version) {
   try {
     const response = await fetch(props.endpoint, { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+    if (version !== generation) return
+    browserNotice.value = response.headers.get('X-SAU-Browser-Unavailable') === 'external-page'
+      ? '浏览器已打开工作台无法显示的页面。若这是实名认证页面，请在抖音 App 或桌面浏览器完成认证后重试。' : ''
+    if (browserNotice.value) {
+      clearFrame()
+      inputStatus.value = ''
+      pendingResult?.finish(false)
+      return
+    }
     if (response.status === 200) {
       const blob = await response.blob()
       if (version !== generation) return
@@ -71,6 +82,7 @@ watch(open, viewing => {
   clearFrame()
   error.value = ''
   inputStatus.value = ''
+  browserNotice.value = ''
   pendingResult?.finish(false)
   text.value = ''
   if (viewing) poll(generation)
@@ -116,8 +128,8 @@ async function sendInput(input) {
     if (response.ok) {
       const { id } = await response.json()
       const delivered = await waitForDelivery(id)
-      inputStatus.value = delivered ? '操作已送达浏览器' : ''
-      if (!delivered) error.value = '浏览器未确认收到操作，请等待画面刷新后重试'
+      inputStatus.value = delivered ? '浏览器已执行操作，请查看页面反馈' : ''
+      if (!delivered && !browserNotice.value) error.value = '浏览器未确认收到操作，请等待画面刷新后重试'
       return delivered
     }
     const body = await response.json().catch(() => ({}))

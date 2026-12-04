@@ -97,6 +97,7 @@ async def serve_login_view(page, directory, platform="tencent"):
     processing = directory / "browser-click-processing.json"
     result = directory / "browser-input-result.json"
     heartbeat = directory / "browser-viewing"
+    unavailable = directory / "browser-unavailable"
     popups = []
 
     def register_popup(popup):
@@ -109,13 +110,26 @@ async def serve_login_view(page, directory, platform="tencent"):
             if time() - heartbeat.stat().st_mtime < 8:
                 target = page
                 route = login_route(page.url, platform)
+                outside_window = False
                 for index in range(len(popups) - 1, -1, -1):
                     popup = popups[index]
-                    popup_route = None if popup.is_closed() else login_route(popup.url, platform)
+                    if popup.is_closed():
+                        continue
+                    popup_route = login_route(popup.url, platform)
                     if popup_route:
                         target = popup
                         route = f"{popup_route}#window-{index + 1}"
                         break
+                    if platform == "douyin" and urlsplit(popup.url).scheme in {"http", "https"}:
+                        outside_window = True
+                        break
+                if outside_window or (
+                    platform == "douyin" and route is None and urlsplit(target.url).scheme in {"http", "https"}
+                ):
+                    unavailable.touch()
+                    route = None
+                else:
+                    unavailable.unlink(missing_ok=True)
                 if route is None:
                     frame.unlink(missing_ok=True)
                     pending.unlink(missing_ok=True)
