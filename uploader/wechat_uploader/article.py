@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from patchright.async_api import Page, async_playwright, expect
+from patchright.async_api import Page, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
 from utils.login_browser_view import start_task_browser_view
 from utils.article_render import load_article
@@ -25,9 +25,32 @@ from uploader.wechat_uploader.session import (
 )
 
 
-TITLE_EDITOR = '.title-editor__input .ProseMirror, #title-editor .ProseMirror, .title-editor__input'
-BODY_EDITOR = '#ueditor_0 .ProseMirror, .ProseMirror[contenteditable="true"]'
+TITLE_EDITOR = (
+    '.title-editor__input [contenteditable="true"], #title-editor .ProseMirror[contenteditable="true"], '
+    '.title-editor__input[contenteditable="true"], input#title, input[name="title"]'
+)
+EDUCATION_DIALOG = ".weui-desktop-dialog__wrp.education-dialog"
+BODY_EDITOR = (
+    '#ueditor_0 .ProseMirror[contenteditable="true"], '
+    '.ProseMirror[contenteditable="true"]:not(.title-editor__input, .title-editor__input *, #title-editor *)'
+)
 DIGEST_INPUT = '#js_description'
+
+
+async def dismiss_wechat_editor_guide(page: Page) -> bool:
+    dialog = page.locator(EDUCATION_DIALOG).filter(visible=True)
+    if not await dialog.count():
+        return False
+    guide = dialog.first
+    close = guide.locator('.weui-desktop-dialog__close-btn, [aria-label="关闭"], [title="关闭"]').filter(visible=True)
+    if not await close.count():
+        close = guide.get_by_text(re.compile(r"^(关闭|跳过|跳过引导|我知道了|完成)$")).filter(visible=True)
+    if await close.count() != 1:
+        raise RuntimeError("微信公众号编辑器的新手引导挡住了表单，未找到唯一的关闭入口")
+    await close.click(timeout=5000)
+    await expect(dialog).to_have_count(0, timeout=5000)
+    print("已关闭微信公众号编辑器的新手引导。", flush=True)
+    return True
 
 
 def build_article_url(token: str) -> str:
@@ -87,13 +110,19 @@ class WechatArticle:
 
     async def fill_article_form(self, page: Page) -> None:
         """填写标题、摘要与正文；图片按原稿位置逐个上传。"""
-        title = page.locator(TITLE_EDITOR).first
+        title = page.locator(TITLE_EDITOR).filter(visible=True).first
         await expect(title).to_be_visible(timeout=30000)
-        await title.click()
-        await title.press("ControlOrMeta+A")
+        await dismiss_wechat_editor_guide(page)
+        try:
+            await title.click(timeout=3000)
+        except BrowserTimeoutError:
+            await dismiss_wechat_editor_guide(page)
+            await title.click()
         await title.fill(self.title)
-        await expect(page.locator('#title, input[name="title"]').first).to_have_value(
-            self.title, timeout=15000)
+        if await title.evaluate("node => node.matches('input, textarea')"):
+            await expect(title).to_have_value(self.title, timeout=15000)
+        else:
+            await expect(title).to_have_text(self.title, timeout=15000)
 
         if self.digest:
             digest = page.locator(DIGEST_INPUT)
@@ -181,7 +210,7 @@ class WechatArticle:
 
     async def verify_form(self, page: Page, title, body) -> None:
         """提交前核对标题、摘要和正文首段，防止粘贴丢失或串位。"""
-        actual_title = await page.locator('#title, input[name="title"]').first.input_value()
+        actual_title = await title.evaluate("node => node.matches('input, textarea') ? node.value : node.innerText")
         if actual_title.strip() != self.title:
             raise RuntimeError("微信公众号标题与本地稿不一致，停止提交")
         body_text = (await body.inner_text()).strip()

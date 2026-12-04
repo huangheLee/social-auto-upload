@@ -2,10 +2,10 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from sau_cli import build_parser
-from uploader.wechat_uploader.article import WechatArticle, build_article_url
+from uploader.wechat_uploader.article import EDUCATION_DIALOG, WechatArticle, build_article_url, dismiss_wechat_editor_guide
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
 
@@ -50,6 +50,22 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
         page.title = AsyncMock(return_value="微信公众号后台")
         with self.assertRaisesRegex(RuntimeError, "会话尚未绑定"):
             await read_wechat_identity(page, timeout=0.02)
+
+
+class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dismisses_only_the_editor_guide(self):
+        page = Mock()
+        dialog = page.locator.return_value.filter.return_value
+        dialog.count = AsyncMock(return_value=1)
+        close = dialog.first.locator.return_value.filter.return_value
+        close.count = AsyncMock(return_value=1)
+        close.click = AsyncMock()
+        with patch("uploader.wechat_uploader.article.expect") as expect:
+            expect.return_value.to_have_count = AsyncMock()
+            self.assertTrue(await dismiss_wechat_editor_guide(page))
+        page.locator.assert_called_once_with(EDUCATION_DIALOG)
+        close.click.assert_awaited_once()
+        expect.return_value.to_have_count.assert_awaited_once_with(0, timeout=5000)
 
 
 class WechatArticleValidationTests(unittest.TestCase):
