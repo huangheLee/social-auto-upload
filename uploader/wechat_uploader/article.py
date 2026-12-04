@@ -165,6 +165,8 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
     deadline = monotonic() + timeout
     states = []
     blocker = ""
+    position_detail = ""
+    scroll_attempts = 0
     while True:
         states = await buttons.evaluate_all("""nodes => nodes.map(node => {
             const disabled = node.closest(':disabled, [aria-disabled="true"], [disabled], .disabled, '
@@ -175,6 +177,20 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
         if len(enabled) == 1:
             candidate = buttons.nth(enabled[0])
             try:
+                alignment = "center" if scroll_attempts % 2 == 0 else "end"
+                scroll_attempts += 1
+                geometry = await candidate.evaluate("""(node, block) => {
+                    node.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
+                    const rect = node.getBoundingClientRect();
+                    const { clientWidth, clientHeight } = document.documentElement;
+                    return {
+                        clipped: rect.top < 0 || rect.bottom > clientHeight || rect.left < 0 || rect.right > clientWidth,
+                        top: Math.round(rect.top), bottom: Math.round(rect.bottom), viewportHeight: clientHeight,
+                    };
+                }""", alignment, timeout=2500)
+                position_detail = f"滚动后按钮纵向范围 {geometry['top']}–{geometry['bottom']} px，视口高度 {geometry['viewportHeight']} px"
+                if scroll_attempts == 1:
+                    print(f"已滚动到微信公众号「发表」按钮。{position_detail}。", flush=True)
                 # Check that the editor action can receive clicks without
                 # triggering submission or bypassing a blocking overlay.
                 await candidate.click(trial=True, timeout=3000)
@@ -229,7 +245,9 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
         reason = "编辑器内有多个可用的「发表」按钮，无法确定目标"
     else:
         reason = "「发表」按钮被页面浮层遮挡或仍在加载"
-    detail = f"。{blocker[:200]}" if blocker else ""
+        if position_detail and geometry["clipped"]:
+            reason = "滚动后「发表」按钮仍未在浏览器视口内完整显示"
+    detail = "".join(f"。{value[:200]}" for value in (blocker, position_detail) if value)
     raise RuntimeError(f"微信公众号未开始发表：{reason}{detail}" + (f"。页面提示：{hints[:240]}" if hints else ""))
 
 

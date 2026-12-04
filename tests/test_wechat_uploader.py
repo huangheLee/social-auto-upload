@@ -72,9 +72,12 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
         buttons.evaluate_all = AsyncMock(return_value=["可用", "不可用"])
         candidate = buttons.nth.return_value
+        candidate.evaluate = AsyncMock(return_value={"clipped": False, "top": 400, "bottom": 432, "viewportHeight": 900})
         candidate.click = AsyncMock()
         self.assertEqual(await wait_for_wechat_publish_button(page), (candidate, None))
         buttons.nth.assert_called_once_with(0)
+        self.assertIn("scrollIntoView", candidate.evaluate.await_args.args[0])
+        self.assertEqual(candidate.evaluate.await_args.args[1], "center")
         candidate.click.assert_awaited_once_with(trial=True, timeout=3000)
 
     async def test_publish_uses_a_hit_tested_point_when_button_center_is_covered(self):
@@ -83,7 +86,10 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         buttons.evaluate_all = AsyncMock(return_value=["可用"])
         position = {"x": 15, "y": 20}
         candidate = buttons.nth.return_value
-        candidate.evaluate = AsyncMock(return_value={"point": position, "blocker": "div.guide"})
+        candidate.evaluate = AsyncMock(side_effect=[
+            {"clipped": False, "top": 400, "bottom": 432, "viewportHeight": 900},
+            {"point": position, "blocker": "div.guide"},
+        ])
         candidate.click = AsyncMock(side_effect=[BrowserTimeoutError("intercepts pointer events"), None])
         with patch("uploader.wechat_uploader.article.dismiss_wechat_editor_guide", new_callable=AsyncMock, return_value=False):
             self.assertEqual(await wait_for_wechat_publish_button(page), (candidate, position))
@@ -94,11 +100,33 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
         buttons.evaluate_all = AsyncMock(return_value=["可用"])
         candidate = buttons.nth.return_value
-        candidate.evaluate = AsyncMock(return_value={"point": None, "blocker": "div.cover-mask"})
+        candidate.evaluate = AsyncMock(side_effect=[
+            {"clipped": False, "top": 400, "bottom": 432, "viewportHeight": 900},
+            {"point": None, "blocker": "div.cover-mask"},
+        ])
         candidate.click = AsyncMock(side_effect=BrowserTimeoutError("intercepts pointer events"))
         page.locator.return_value.all_text_contents = AsyncMock(return_value=[])
         with self.assertRaisesRegex(RuntimeError, "拦截元素：div.cover-mask"):
             await wait_for_wechat_publish_button(page, timeout=0)
+
+    async def test_publish_retries_bottom_alignment_if_center_is_clipped(self):
+        page = Mock(evaluate=AsyncMock())
+        buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
+        buttons.evaluate_all = AsyncMock(return_value=["可用"])
+        candidate = buttons.nth.return_value
+        candidate.evaluate = AsyncMock(side_effect=[
+            {"clipped": True, "top": 890, "bottom": 922, "viewportHeight": 900},
+            {"point": None, "blocker": ""},
+            {"clipped": False, "top": 860, "bottom": 892, "viewportHeight": 900},
+        ])
+        candidate.click = AsyncMock(side_effect=[BrowserTimeoutError("outside of the viewport"), None])
+        with (
+            patch("uploader.wechat_uploader.article.dismiss_wechat_editor_guide", new_callable=AsyncMock, return_value=False),
+            patch("uploader.wechat_uploader.article.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            self.assertEqual(await wait_for_wechat_publish_button(page), (candidate, None))
+        scrolls = [call.args[1] for call in candidate.evaluate.await_args_list if len(call.args) > 1]
+        self.assertEqual(scrolls, ["center", "end"])
 
     async def test_disabled_publish_reports_the_platform_validation_message(self):
         page = Mock(evaluate=AsyncMock())
