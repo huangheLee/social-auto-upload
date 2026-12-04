@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections import deque
 from functools import lru_cache
+from hmac import compare_digest
 import json
 import math
 from mimetypes import guess_type
@@ -11,6 +12,7 @@ import os
 from pathlib import Path, PurePosixPath
 from shutil import copytree, rmtree, which
 import re
+from secrets import token_urlsafe
 import signal
 import sqlite3
 import subprocess
@@ -32,6 +34,7 @@ from sau_accounts import (
     record_check, record_login, record_login_in_alias_group, resolve_cookie_path, set_cookie_group,
 )
 from sau_commands.arguments import existing_file_path
+from sau_users import user_directory
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
@@ -84,6 +87,9 @@ account_check_lock = Lock()
 
 ACCOUNT_ACTION_MENUS = {"login": "/accounts", "check": "/accounts", "upload-video": "/publish-video",
                         "upload-note": "/publish-note", "upload-article": "/publish-note", "publish-note": "/publish-note"}
+PUBLISH_REPLAY_HEADER = "X-SAU-Publish-Token"
+PUBLISH_REPLAY_SECONDS = 15 * 60
+PUBLISH_REPLAY_ENDPOINTS = {"sau_web.submit_video_batch", "sau_web.submit_note_batch"}
 PUBLISH_ACTIONS = {"upload-video", "upload-note", "upload-article", "publish-note"}
 
 
@@ -148,7 +154,7 @@ def enforce_member_endpoints():
         require_menu(*permissions[endpoint])
     elif endpoint not in {
         "catalog", "account_maintenance", "job_collection", "job_details", "cancel_publish_batch", "retry_publish_job",
-        "job_publish_parameters",
+        "job_publish_parameters", "job_publish_command",
         "login_qrcode", "task_browser", "login_browser", "download",
     }:
         abort(403, description="此功能需要管理员权限")
@@ -1159,6 +1165,8 @@ def command_args(platform, operation, command, directory, *, account=None):
 
 
 def retain_artifacts(job, code):
+    if job.get("publish_commands"):
+        return  # Retain publish inputs until the task leaves queue history.
     directory = Path(job["temp"].name)
     if code == 0 and job["action"] == "render":
         article_dir = directory / "article"
@@ -1548,6 +1556,7 @@ def job_collection():
             job["title"] = request.form["title"].strip()
         if parameters is not None:
             job["publish_parameters"] = parameters
+            job["publish_commands"] = commands or [(platform, aliases[0] if aliases else job["account"], argv)]
         jobs[job_id] = job
         if commands:
             job["targets"] = [{"platform": platform, "alias": alias, "state": "queued"} for alias in aliases]
@@ -1754,6 +1763,7 @@ def prepare_publish_jobs(job, commands, directories, group_ids):
         prepared.append({
             **job, "platform": platform, "temp": temp, "commands": [(platform, alias, argv)],
             "publish_parameters": [publish_parameter_plan(platform, alias, argv, destination)],
+            "publish_commands": [(platform, alias, argv)] if argv is not None else [],
             "targets": [{"platform": platform, "alias": alias, "state": "queued"}],
             "log": deque(job["log"], maxlen=job["log"].maxlen),
         })
@@ -1959,6 +1969,8 @@ def note_batch_commands(parser, catalog, config, directory):
 
 @web.post("/note-batches")
 def submit_note_batch():
+    if PUBLISH_REPLAY_HEADER in request.headers:
+        return replay_publish_job("note")
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
     if request.form.get("confirmed") != "1":
@@ -2005,6 +2017,8 @@ def submit_note_batch():
 
 @web.post("/video-batches")
 def submit_video_batch():
+    if PUBLISH_REPLAY_HEADER in request.headers:
+        return replay_publish_job("video")
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
     if request.form.get("confirmed") != "1":
@@ -2098,7 +2112,10 @@ def cancel_queued_batch(job):
             target["state"] = "cancelled"
     job["log"].append("已取消排队任务。\n")
     try:
-        job["temp"].cleanup()
+        if job.get("publish_commands") and isinstance(job["temp"], GroupedUploadDirectory):
+            job["temp"].cleanup_mirrors()
+        elif not job.get("publish_commands"):
+            job["temp"].cleanup()
     except OSError:
         job["log"].append("清理取消任务的临时素材失败。\n")
     start_next_publish_batch()
@@ -2190,6 +2207,127 @@ def job_publish_parameters(job_id):
             except (ValueError, OSError):
                 plans = []
         return jsonify(plans=plans)
+
+
+@web.post("/jobs/<job_id>/publish-command")
+def job_publish_command(job_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or job["action"] not in PUBLISH_ACTIONS or not job_visibility(job):
+            abort(404)
+        commands = job.get("publish_commands")
+        if not commands:
+            return jsonify(error="此任务没有保留可发布的参数和素材"), 409
+        for platform, alias, _ in commands:
+            if not alias or alias not in account_aliases(platform):
+                return jsonify(error="原发布账号已不存在"), 409
+            require_account(platform, alias)
+        token = token_urlsafe(32)
+        member = workspace_member()
+        job["publish_grant"] = (token, time() + PUBLISH_REPLAY_SECONDS, member["id"] if member else None)
+        return jsonify(
+            token=token, config={"source_job_id": job_id},
+            endpoint="video-batches" if job["action"] == "upload-video" else "note-batches",
+        ), 200, {"Cache-Control": "no-store"}
+
+
+def copy_publish_command(argv, source, destination):
+    parser, _ = command_catalog()
+    values = vars(parser.parse_args(argv))
+    file_paths = {}
+    for key, spec in retry_field_specs(argv).items():
+        value = values.get(key)
+        if field_type(spec) != "file" or not value:
+            continue
+        for path in value if isinstance(value, list) else [value]:
+            original = Path(path).resolve(strict=True)
+            file_paths[str(path)] = str(destination / original.relative_to(source))
+            assets = original.parent.rglob("*") if key == "content_file" else (original,)
+            for asset in assets:
+                if asset.is_file():
+                    resolved = asset.resolve()
+                    resolved.relative_to(source)
+                    target = destination / asset.relative_to(source)
+                    if not target.exists():
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        os.link(resolved, target)
+    cloned = list(argv[:2])
+    for part in argv[2:]:
+        flag, separator, value = part.partition("=")
+        if flag in {"--output", "--result"} and value:
+            output = destination / Path(value).resolve().relative_to(source)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            cloned.append(f"{flag}={output}")
+        elif separator and value in file_paths:
+            cloned.append(f"{flag}={file_paths[value]}")
+        else:
+            cloned.append(file_paths.get(part, part))
+    return cloned
+
+
+def replay_publish_job(kind):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    if request.form.get("confirmed") != "1":
+        return jsonify(error="请确认发布范围"), 400
+    try:
+        config = json.loads(request.form.get("config", ""))
+        job_id = config["source_job_id"] if isinstance(config, dict) and set(config) == {"source_job_id"} else None
+    except ValueError:
+        job_id = None
+    if not isinstance(job_id, str) or request.files:
+        return jsonify(error="发布命令无效"), 400
+    with jobs_lock:
+        job = jobs.get(job_id)
+        grant = job.get("publish_grant") if job else None
+        incoming = request.headers.get(PUBLISH_REPLAY_HEADER, "").encode()
+        if (not grant or not compare_digest(incoming, grant[0].encode()) or grant[1] <= time()
+                or (job["action"] == "upload-video") != (kind == "video")):
+            return jsonify(error="发布命令已失效，请在任务卡片重新复制"), 401
+        commands = job["publish_commands"]
+        groups = sorted({account_group_id(BASE_DIR, platform, alias) for platform, alias, _ in commands})
+        if grant[2] is not None:
+            g.workspace_user = next((user for user in user_directory(BASE_DIR)["users"] if user["id"] == grant[2]), None)
+            if workspace_member() is None or not job_visibility(job):
+                abort(403)
+            require_groups(groups)
+        if any(alias not in account_aliases(platform) for platform, alias, _ in commands):
+            return jsonify(error="原发布账号已不存在"), 409
+
+        temp = None
+        try:
+            source = Path(job["temp"].name).resolve()
+            temp = GroupedUploadDirectory(BASE_DIR, groups)
+            destination = Path(temp.name)
+            copied = [(platform, alias, copy_publish_command(argv, source, destination))
+                      for platform, alias, argv in commands]
+            metadata = {key: job[key] for key in ("title", "author", "description", "duration", "video_path") if key in job}
+            if "video_path" in metadata:
+                metadata["video_path"] = destination / metadata["video_path"].resolve().relative_to(source)
+            temp.link_other_groups()
+        except (OSError, ValueError) as exc:
+            if temp is not None:
+                temp.cleanup()
+            return jsonify(error=f"无法复用原任务素材：{exc}"), 409
+        if not make_job_history_space():
+            temp.cleanup()
+            return jsonify(error="任务队列已满"), 409
+        job.pop("publish_grant")
+        new_id = uuid4().hex
+        queued = {
+            **metadata, **job_owner(groups), "action": job["action"], "platform": job["platform"],
+            "temp": temp, "state": "queued", "code": None, "created_at": time(),
+            "attachments": [], "commands": copied, "publish_commands": copied,
+            "publish_parameters": job.get("publish_parameters"),
+            "targets": [{"platform": platform, "alias": alias, "state": "queued"} for platform, alias, _ in copied],
+            "log": deque(["服务器已接收命令行发布任务。\n"], maxlen=TASK_LOG_LINES),
+        }
+        jobs[new_id] = queued
+        start_next_publish_batch()
+        result = snapshot(new_id, queued)
+        return jsonify([result] if kind == "video" else result), 202
 
 
 def retry_replace_flags(argv, updates):
@@ -2418,6 +2556,14 @@ def retry_publish_job(job_id):
             metadata["group_ids"] = sorted(set(job.get("group_ids", [])) | {
                 account_group_id(BASE_DIR, platform, alias) for platform, alias, _ in updated
             })
+        if updated and job.get("publish_commands"):
+            replacements = {(old[0], old[1]): new for old, new in zip(
+                commands or [(job["platform"], job.get("account"), argv)], updated,
+            )}
+            job["publish_commands"] = [
+                replacements.get((entry[0], entry[1]), entry) for entry in job["publish_commands"]
+            ]
+            job.pop("publish_grant", None)
         job.update(metadata)
         job.update(state="queued", code=None)
         job["log"].append("已将失败的发布重新加入队列。\n")

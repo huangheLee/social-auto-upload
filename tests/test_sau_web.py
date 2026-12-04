@@ -56,6 +56,76 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(self.client.post(cleanup, headers=self.headers).status_code, 202)
             worker.sendall.assert_called_with(b"stop-browsers\n")
 
+    def test_copied_publish_command_reuses_only_its_job_without_a_session(self):
+        from sau_web import jobs_lock
+
+        with TemporaryDirectory() as base, TemporaryDirectory() as source, patch(
+            "sau_backend.BASE_DIR", Path(base),
+        ), patch("sau_web.BASE_DIR", Path(base)), patch.dict(os.environ, {
+            "SAU_WEB_USERNAME": "admin", "SAU_WEB_PASSWORD": "admin-password",
+        }), patch("sau_web.start_next_publish_batch"), patch("sau_web.account_aliases", return_value=["黄河"]):
+            folder = Path(source)
+            article = folder / "article" / "story.html"
+            article.parent.mkdir()
+            article.write_text("<p>原文</p>", encoding="utf-8")
+            (article.parent / "image.png").write_bytes(b"image")
+            cover = folder / "cover.png"
+            cover.write_bytes(b"cover")
+            argv = ["wechat", "upload-article", "--account=黄河", "--title=测试文章",
+                    "--content-file", str(article), "--cover", str(cover)]
+            with jobs_lock:
+                saved = dict(jobs)
+                jobs.clear()
+                jobs["source"] = {
+                    "platform": "wechat", "action": "publish-note", "state": "finished",
+                    "code": 0, "temp": SimpleNamespace(name=source), "title": "测试文章",
+                    "publish_commands": [("wechat", "黄河", argv)],
+                }
+            try:
+                path = "/web/jobs/source/publish-command"
+                anonymous = app.test_client()
+                self.assertEqual(anonymous.post(path, headers=self.headers).status_code, 401)
+                self.client.post("/sign-in", data={"username": "admin", "password": "admin-password"})
+                exported = self.client.post(path, headers=self.headers)
+                self.assertEqual(exported.status_code, 200)
+                grant = exported.get_json()
+                headers = {**self.headers, "X-SAU-Publish-Token": grant["token"]}
+                form = {"confirmed": "1", "config": json.dumps(grant["config"])}
+                self.assertEqual(anonymous.post("/web/video-batches", headers=headers, data=form).status_code, 401)
+                self.assertEqual(anonymous.post("/web/note-batches", headers=self.headers, data=form).status_code, 401)
+                response = anonymous.post("/web/note-batches", headers=headers, data=form)
+                self.assertEqual(response.status_code, 202, response.get_json())
+                replay = jobs[response.get_json()["id"]]
+                new_args = replay["commands"][0][2]
+                new_article = Path(new_args[new_args.index("--content-file") + 1])
+                self.assertNotEqual(new_article, article)
+                self.assertEqual(new_article.read_text(encoding="utf-8"), "<p>原文</p>")
+                self.assertEqual((new_article.parent / "image.png").read_bytes(), b"image")
+                self.assertIn("--account=黄河", new_args)
+                self.assertEqual(anonymous.post("/web/note-batches", headers=headers, data=form).status_code, 401)
+
+                video = folder / "video.mp4"
+                video.write_bytes(b"video")
+                jobs["source"].update(
+                    platform="douyin", action="upload-video", video_path=video, duration=4,
+                    publish_commands=[("douyin", "黄河", ["douyin", "upload-video", "--account=黄河",
+                                      "--title=测试视频", "--file", str(video)])],
+                )
+                grant = self.client.post(path, headers=self.headers).get_json()
+                response = anonymous.post(f"/web/{grant['endpoint']}", headers={
+                    **self.headers, "X-SAU-Publish-Token": grant["token"],
+                }, data={"confirmed": "1", "config": json.dumps(grant["config"])})
+                self.assertEqual(response.status_code, 202, response.get_json())
+                replay = jobs[response.get_json()[0]["id"]]
+                self.assertNotEqual(replay["video_path"], video)
+                self.assertEqual(replay["video_path"].read_bytes(), b"video")
+            finally:
+                with jobs_lock:
+                    for job_id in jobs.keys() - {"source"}:
+                        jobs[job_id]["temp"].cleanup()
+                    jobs.clear()
+                    jobs.update(saved)
+
     def test_catalog_uses_cli_commands(self):
         _, commands = command_catalog()
         catalog = self.client.get("/web/catalog").get_json()
@@ -888,7 +958,7 @@ class WebWorkspaceTests(unittest.TestCase):
                     self.assertEqual(mapped["thumbnail"], ["cover.png"])
                     with self.client.get(f"/web/video-batches/{second['id']}/video") as media:
                         self.assertEqual(media.data, b"retry-video")
-                    self.assertFalse(cover_file.exists())
+                    self.assertTrue(cover_file.exists())  # Completed cards can republish with the original cover.
                     self.assertEqual(self.client.post(f"{url}/retry", headers=self.headers).status_code, 409)
                 config["targets"] = [["douyin", "other"], ["kuaishou", "beta"]]
                 response = self.client.post("/web/video-batches", data=data(), headers=self.headers)

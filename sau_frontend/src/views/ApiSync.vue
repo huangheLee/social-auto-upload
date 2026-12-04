@@ -33,6 +33,7 @@
           <section class="api-section examples" :aria-labelledby="`curl-${key}`">
             <h2 :id="`curl-${key}`">curl 示例</h2>
             <p>在 Bash 中按顺序运行示例。先登录并查看账号清单，再用实际的分组 ID、账号别名和本地文件替换发布示例中的值。执行发布命令会提交真实任务。</p>
+            <p>发布队列中的「复制发布命令」调用同一发布接口，通过一次性凭证复用该任务。命令可在 15 分钟内执行一次，素材随原任务保留。</p>
             <article v-for="example in examples" :key="example.key" class="example">
               <div class="example-heading">
                 <h3>{{ example.title }}</h3>

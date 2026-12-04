@@ -1,20 +1,16 @@
 <template>
-  <section class="surface video-queue" aria-labelledby="video-queue-heading">
-    <div class="section-heading">
-      <div class="publish-account-heading">
-        <h2 id="video-queue-heading">发布队列</h2>
-        <span v-if="taskCount" class="account-count">{{ taskCount }} 个任务</span>
-      </div>
-      <el-button v-if="taskCount" text @click="refresh">刷新</el-button>
+  <section class="surface video-queue" aria-label="发布队列">
+    <div class="queue-toolbar">
+      <el-tabs v-model="kind" aria-label="任务类型">
+        <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-video')" :label="`视频（${runningCounts.video}）`" name="video" />
+        <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-note')" :label="`图文（${runningCounts.note}）`" name="note" />
+      </el-tabs>
+      <el-button :loading="loading" @click="refresh">刷新</el-button>
     </div>
-    <el-tabs v-model="kind" aria-label="任务类型">
-      <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-video')" :label="`视频（${runningCounts.video}）`" name="video" />
-      <el-tab-pane v-if="canOpenWorkspaceMenu('/publish-note')" :label="`图文（${runningCounts.note}）`" name="note" />
-    </el-tabs>
     <div v-if="publishingPlatforms.length" class="queue-warning" role="status" tabindex="0">
       <span>本地登录{{ publishingPlatforms.join('、') }}的创作者平台，可能导致批量发布失败。</span>
     </div>
-    <p v-if="!taskCount && !loading && !loadError" class="queue-empty">暂无发布任务</p>
+    <p v-if="!history.length && !loading && !loadError" class="queue-empty">暂无发布任务</p>
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
     <article v-for="job in orderedHistory" :key="job.id" class="queue-card"
@@ -45,6 +41,8 @@
           <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
             :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
           <el-button size="small" plain @click="showPublishParameters(job)">查看参数</el-button>
+          <el-button size="small" plain :loading="copyingCommands.has(job.id)"
+            @click="copyPublishCommand(job)">复制发布命令</el-button>
           <CopyLogButton :text="jobDetails[job.id]?.log" />
           <el-button v-if="job.state === 'failed'" type="primary" size="small" plain
             :loading="retrying.has(job.id)" :disabled="!job.can_retry"
@@ -158,9 +156,10 @@ import { computed, onActivated, onDeactivated, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRoute, useRouter } from 'vue-router'
 import { canOpenWorkspaceMenu } from '../stores/workspaceAccess'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import CopyLogButton from '../components/CopyLogButton.vue'
 import TaskBrowser from '../components/TaskBrowser.vue'
+import { copyText } from '../utils/copyText'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const jobs = ref([])
@@ -176,6 +175,7 @@ const parametersLoading = ref(false)
 const parametersError = ref('')
 const parameterPlans = ref([])
 let parametersRequest = 0
+const copyingCommands = reactive(new Set())
 const retrying = reactive(new Set())
 const retryOpen = ref(false)
 const retryLoading = ref(false)
@@ -227,7 +227,6 @@ const orderedHistory = computed(() => [
   ...history.value.filter(job => job.state === 'queued').reverse(),
   ...history.value.filter(job => !['running', 'queued'].includes(job.state)),
 ])
-const taskCount = computed(() => history.value.reduce((sum, job) => sum + (job.targets?.length || 1), 0))
 
 const publishingPlatforms = computed(() => kind.value === 'note' ? [] : [...new Set(history.value
   .filter(job => job.state === 'running')
@@ -364,6 +363,32 @@ async function showPublishParameters(job) {
   }
 }
 
+async function copyPublishCommand(job) {
+  if (copyingCommands.has(job.id)) return
+  copyingCommands.add(job.id)
+  try {
+    const { data } = await axios.post(`${api}/jobs/${job.id}/publish-command`, null, {
+      headers: { 'X-SAU-Web': '1' },
+    })
+    const url = new URL(`${api}/${data.endpoint}`, window.location.origin)
+    const shellQuote = value => "'" + value.replaceAll("'", String.raw`'\''`) + "'"
+    const command = [
+      'curl --fail-with-body -sS',
+      "-H 'X-SAU-Web: 1'",
+      `-H ${shellQuote(`X-SAU-Publish-Token: ${data.token}`)}`,
+      "--form-string 'confirmed=1'",
+      `--form-string ${shellQuote(`config=${JSON.stringify(data.config)}`)}`,
+      shellQuote(url.href),
+    ].join(' ')
+    await copyText(command)
+    ElMessage.success('发布命令已复制，15 分钟内可执行一次')
+  } catch (cause) {
+    ElMessage.error(cause.response?.data?.error || '无法复制发布命令')
+  } finally {
+    copyingCommands.delete(job.id)
+  }
+}
+
 async function openRetry(job) {
   if (!job.can_retry || retrying.has(job.id) || retrySubmitting.value) return
   const request = ++retryRequest
@@ -466,12 +491,13 @@ onDeactivated(() => {
 <style scoped>
 .video-queue { max-width: 1540px; margin: 0 auto; color: #182433; --line: #e0e7ed; --accent: #155965; --muted: #526677; }
 .surface { background: #eef3f7; border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 2.5vw, 28px); box-shadow: 0 4px 16px #15294208; }
-.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.section-heading { margin-bottom: 15px; }
-h2 { margin: 0; font-size: 18px; }
+.queue-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.queue-toolbar :deep(.el-tabs) { min-width: 0; }
+.queue-toolbar :deep(.el-tabs__header) { margin: 0; }
+.queue-toolbar :deep(.el-tabs__item) { height: 46px; padding-inline: clamp(10px, 2vw, 22px); font-size: 16px; font-weight: 600; }
+.queue-toolbar :deep(.el-tabs__item.is-active) { color: var(--accent); }
+.queue-toolbar :deep(.el-tabs__active-bar) { height: 3px; background: var(--accent); }
 h3 { margin: 0 0 10px; font-size: 14px; }
-.publish-account-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
-.account-count { color: var(--muted); font-size: 13px; }
 .queue-warning { overflow: hidden; padding: 8px 12px; border-radius: 8px; background: #fff5df; color: #785007; font-size: 14px; }
 .queue-warning span { display: inline-block; white-space: nowrap; animation: queue-warning-scroll 16s linear infinite; }
 .queue-warning:hover span, .queue-warning:focus span { animation-play-state: paused; }
