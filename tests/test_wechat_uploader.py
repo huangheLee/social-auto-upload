@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+from patchright.async_api import TimeoutError as BrowserTimeoutError
+
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
     COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
@@ -62,9 +64,32 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         buttons.evaluate_all = AsyncMock(return_value=["可用", "不可用"])
         candidate = buttons.nth.return_value
         candidate.click = AsyncMock()
-        self.assertIs(await wait_for_wechat_publish_button(page), candidate)
+        self.assertEqual(await wait_for_wechat_publish_button(page), (candidate, None))
         buttons.nth.assert_called_once_with(0)
-        candidate.click.assert_awaited_once_with(trial=True, timeout=1200)
+        candidate.click.assert_awaited_once_with(trial=True, timeout=3000)
+
+    async def test_publish_uses_a_hit_tested_point_when_button_center_is_covered(self):
+        page = Mock(evaluate=AsyncMock())
+        buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
+        buttons.evaluate_all = AsyncMock(return_value=["可用"])
+        position = {"x": 15, "y": 20}
+        candidate = buttons.nth.return_value
+        candidate.evaluate = AsyncMock(return_value={"point": position, "blocker": "div.guide"})
+        candidate.click = AsyncMock(side_effect=[BrowserTimeoutError("intercepts pointer events"), None])
+        with patch("uploader.wechat_uploader.article.dismiss_wechat_editor_guide", new_callable=AsyncMock, return_value=False):
+            self.assertEqual(await wait_for_wechat_publish_button(page), (candidate, position))
+        candidate.click.assert_awaited_with(trial=True, position=position, timeout=1800)
+
+    async def test_publish_reports_the_actual_intercepting_element(self):
+        page = Mock(evaluate=AsyncMock())
+        buttons = page.get_by_role.return_value.or_.return_value.and_.return_value.filter.return_value
+        buttons.evaluate_all = AsyncMock(return_value=["可用"])
+        candidate = buttons.nth.return_value
+        candidate.evaluate = AsyncMock(return_value={"point": None, "blocker": "div.cover-mask"})
+        candidate.click = AsyncMock(side_effect=BrowserTimeoutError("intercepts pointer events"))
+        page.locator.return_value.all_text_contents = AsyncMock(return_value=[])
+        with self.assertRaisesRegex(RuntimeError, "拦截元素：div.cover-mask"):
+            await wait_for_wechat_publish_button(page, timeout=0)
 
     async def test_disabled_publish_reports_the_platform_validation_message(self):
         page = Mock(evaluate=AsyncMock())
@@ -114,8 +139,6 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         article.upload_cover_to_library.assert_not_awaited()
 
     async def test_cover_library_uploads_the_local_file_when_no_name_matches(self):
-        from patchright.async_api import TimeoutError as BrowserTimeoutError
-
         page = Mock()
         library = page.locator.return_value
         title = library.get_by_title.return_value

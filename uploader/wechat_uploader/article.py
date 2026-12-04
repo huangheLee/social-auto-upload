@@ -164,6 +164,7 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
     await page.evaluate("() => document.activeElement?.blur()")
     deadline = monotonic() + timeout
     states = []
+    blocker = ""
     while True:
         states = await buttons.evaluate_all("""nodes => nodes.map(node => {
             const disabled = node.closest(':disabled, [aria-disabled="true"], [disabled], .disabled, '
@@ -176,10 +177,41 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
             try:
                 # Check that the editor action can receive clicks without
                 # triggering submission or bypassing a blocking overlay.
-                await candidate.click(trial=True, timeout=1200)
-                return candidate
-            except BrowserTimeoutError:
-                pass
+                await candidate.click(trial=True, timeout=3000)
+                return candidate, None
+            except BrowserTimeoutError as exc:
+                if monotonic() < deadline and await dismiss_wechat_editor_guide(page):
+                    continue
+                hit = await candidate.evaluate("""node => {
+                    const rect = node.getBoundingClientRect();
+                    const left = rect.left + node.clientLeft;
+                    const top = rect.top + node.clientTop;
+                    const width = node.clientWidth;
+                    const height = node.clientHeight;
+                    const ownerAt = (x, y) => document.elementFromPoint(left + x, top + y);
+                    const center = ownerAt(width / 2, height / 2);
+                    const blocker = center && !node.contains(center)
+                        ? [center.tagName.toLowerCase(), center.id && '#' + center.id,
+                           ...Array.from(center.classList).slice(0, 3).map(name => '.' + name)].filter(Boolean).join('')
+                        : '';
+                    for (const [dx, dy] of [[0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]]) {
+                        const point = { x: width * dx, y: height * dy };
+                        if (node.contains(ownerAt(point.x, point.y))) return { point, blocker };
+                    }
+                    return { point: null, blocker };
+                }""", timeout=1500)
+                if hit["blocker"]:
+                    blocker = f"按钮中心的拦截元素：{hit['blocker']}"
+                elif "element is not stable" in str(exc):
+                    blocker = "浏览器报告按钮位置仍在变化"
+                elif "outside of the viewport" in str(exc):
+                    blocker = "浏览器报告按钮位于视口外"
+                if hit["point"]:
+                    try:
+                        await candidate.click(trial=True, position=hit["point"], timeout=1800)
+                        return candidate, hit["point"]
+                    except BrowserTimeoutError:
+                        pass
         if monotonic() >= deadline:
             break
         await asyncio.sleep(0.35)
@@ -197,7 +229,8 @@ async def wait_for_wechat_publish_button(page: Page, timeout: float = 30):
         reason = "编辑器内有多个可用的「发表」按钮，无法确定目标"
     else:
         reason = "「发表」按钮被页面浮层遮挡或仍在加载"
-    raise RuntimeError(f"微信公众号未开始发表：{reason}" + (f"。页面提示：{hints[:240]}" if hints else ""))
+    detail = f"。{blocker[:200]}" if blocker else ""
+    raise RuntimeError(f"微信公众号未开始发表：{reason}{detail}" + (f"。页面提示：{hints[:240]}" if hints else ""))
 
 
 def build_article_url(token: str) -> str:
@@ -502,10 +535,10 @@ class WechatArticle:
 
                 # 发表后依次处理创作来源声明、发表方式与群发确认；每步只点一次。
                 print("正在等待微信公众号编辑器的「发表」按钮可用。", flush=True)
-                publish = await wait_for_wechat_publish_button(page)
+                publish, position = await wait_for_wechat_publish_button(page)
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-                await publish.click()
+                await publish.click(position=position)
 
                 # 创作来源声明：按用户选择处理，不擅自替作者声明原创。
                 try:
