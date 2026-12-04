@@ -21,6 +21,7 @@ services:
       - ./cookiesFile:/app/cookiesFile
       - ./videoFile:/app/videoFile
       - ./uploads:/app/uploads
+      - ./.ops-restart:/run/sau-ops:ro
     logging:
       driver: json-file
       options:

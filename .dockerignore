@@ -24,3 +24,5 @@ uploads
 **/*.pyc
 *.egg-info
 db/database.db*
+
+.ops-restart

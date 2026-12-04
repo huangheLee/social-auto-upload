@@ -32,6 +32,26 @@ class WebWorkspaceTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
+    def test_restart_operations_requires_admin_and_uses_fixed_host_commands(self):
+        endpoint = "/web/operations/restart"
+        with TemporaryDirectory() as base, patch("sau_backend.BASE_DIR", Path(base)), patch.dict(
+            os.environ, {"SAU_WEB_USERNAME": "admin", "SAU_WEB_PASSWORD": "admin-password"},
+        ), patch("sau_backend.socket") as socket_api:
+            worker = socket_api.socket.return_value.__enter__.return_value
+            stream = worker.makefile.return_value.__enter__.return_value
+            stream.readline.return_value = b'{"state":"running","log":"building"}\n'
+            self.assertEqual(self.client.get(endpoint).status_code, 401)
+            self.assertEqual(self.client.post("/sign-in", data={
+                "username": "admin", "password": "admin-password",
+            }).status_code, 303)
+            self.assertEqual(self.client.post(endpoint).status_code, 403)
+            self.assertEqual(self.client.post(endpoint, headers=self.headers, json={
+                "command": "ignored",
+            }).status_code, 202)
+            worker.sendall.assert_called_with(b"restart\n")
+            self.assertEqual(self.client.get(endpoint).get_json()["log"], "building")
+            worker.sendall.assert_called_with(b"status\n")
+
     def test_catalog_uses_cli_commands(self):
         _, commands = command_catalog()
         catalog = self.client.get("/web/catalog").get_json()

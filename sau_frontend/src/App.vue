@@ -70,6 +70,10 @@
                 <el-icon><Folder /></el-icon>
                 <span>分组管理</span>
               </el-menu-item>
+              <el-menu-item v-if="canOpenWorkspaceMenu('/operations')" index="/operations">
+                <el-icon><Setting /></el-icon>
+                <span>运维管理</span>
+              </el-menu-item>
             </el-sub-menu>
           </el-menu>
         </div>

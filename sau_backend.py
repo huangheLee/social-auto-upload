@@ -5,6 +5,7 @@ import json
 import os
 from secrets import token_bytes
 import sqlite3
+import socket
 import threading
 import uuid
 from pathlib import Path
@@ -113,6 +114,28 @@ def web_access():
             headers["X-SAU-Menus"] = json.dumps(identity["menus"])
             headers["X-SAU-Default-Group"] = json.dumps(identity["default_group_id"])
     return "", 204, headers
+
+
+@app.route("/web/operations/restart", methods=["GET", "POST"])
+def restart_container():
+    identity = getattr(g, "workspace_identity", None)
+    if not identity or not identity.get("admin"):
+        abort(403)
+    if request.method == "POST" and request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    command = b"restart\n" if request.method == "POST" else b"status\n"
+    socket_path = web_setting("SAU_RESTART_SOCKET", "/run/sau-ops/worker.sock")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as worker:
+            worker.settimeout(3)
+            worker.connect(socket_path)
+            worker.sendall(command)
+            with worker.makefile("rb") as response:
+                result = json.loads(response.readline(512 * 1024))
+    except (OSError, ValueError):
+        return jsonify(error="无法连接宿主机重启服务"), 503, {"Cache-Control": "no-store"}
+    status = 503 if "error" in result else (202 if request.method == "POST" else 200)
+    return jsonify(result), status, {"Cache-Control": "no-store"}
 
 
 @app.route("/web/users", methods=["GET", "POST"])

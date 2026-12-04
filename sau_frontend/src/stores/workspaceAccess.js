@@ -5,6 +5,7 @@ export const workspaceMenus = ref([])
 export const canManageSharedSettings = computed(() => workspaceRole.value !== 'member')
 
 export function canOpenWorkspaceMenu(path) {
+  if (path === '/operations') return workspaceRole.value === 'admin'
   if (path === '/users') return workspaceRole.value !== 'member'
   return workspaceRole.value !== 'member' || workspaceMenus.value.includes(path)
 }

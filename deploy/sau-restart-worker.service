@@ -1,0 +1,10 @@
+[Unit]
+Description=Social Auto Upload container restart worker
+
+[Service]
+WorkingDirectory=/data/source/social-auto-upload
+ExecStart=/usr/bin/python3 /data/source/social-auto-upload/deploy/restart_worker.py
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

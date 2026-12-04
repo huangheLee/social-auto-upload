@@ -204,3 +204,5 @@ videoFile
 /db/web_collections.db*
 
 /uploads/
+
+/.ops-restart/
