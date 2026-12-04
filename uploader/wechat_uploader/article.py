@@ -351,6 +351,7 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
     dialog = page.locator(".weui-desktop-dialog:visible").filter(
         has=page.locator("form.claim-source_dialog_panel"),
     )
+    checkbox = page.locator('label.claim_source_label_wrapper input.js_claim_source[name="claim_source"]')
     step = "定位声明设置"
     try:
         native = page.locator("select:visible").filter(has=page.locator("option").filter(has_text=option_name))
@@ -359,17 +360,27 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
         else:
             if not await dialog.count():
                 step = "打开创作来源弹窗"
-                trigger = page.locator("button, a, [role='button'], [role='combobox']").filter(
-                    has_text=trigger_text, visible=True,
-                )
-                if not await trigger.count():
-                    trigger = page.get_by_text(trigger_text).filter(visible=True)
-                await expect(trigger).to_have_count(1, timeout=8000)
-                status = trigger.get_by_text(unset).filter(visible=True)
-                if await status.count() == 1:
-                    await status.click(timeout=5000)
+                if await checkbox.count() == 1:
+                    if not await checkbox.is_checked():
+                        # The editor opens the dialog on the checkbox click.
+                        # Checking its final state must wait until the dialog is saved.
+                        await checkbox.click(timeout=5000)
+                        print("已点击微信公众号编辑器的「创作来源」复选框。", flush=True)
+                    else:
+                        edit = page.locator("label.claim_source_label_wrapper .js_claim_source_desc").filter(visible=True)
+                        await edit.click(timeout=5000)
                 else:
-                    await trigger.click(timeout=5000)
+                    trigger = page.locator("button, a, [role='button'], [role='combobox']").filter(
+                        has_text=trigger_text, visible=True,
+                    )
+                    if not await trigger.count():
+                        trigger = page.get_by_text(trigger_text).filter(visible=True)
+                    await expect(trigger).to_have_count(1, timeout=8000)
+                    status = trigger.get_by_text(unset).filter(visible=True)
+                    if await status.count() == 1:
+                        await status.click(timeout=5000)
+                    else:
+                        await trigger.click(timeout=5000)
                 await expect(dialog).to_have_count(1, timeout=20000)
 
             step = "查找声明类型单选项"

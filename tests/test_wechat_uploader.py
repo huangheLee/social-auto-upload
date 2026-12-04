@@ -93,7 +93,7 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "查找声明类型单选项.*创作来源、原创声明"):
                 await set_wechat_source_declaration(page, "个人观点，仅供参考")
 
-    async def test_source_declaration_opens_dialog_checks_exact_radio_and_confirms(self):
+    async def test_source_declaration_opens_checkbox_dialog_checks_exact_radio_and_confirms(self):
         page = Mock()
         dialog = Mock(count=AsyncMock(return_value=0), wait_for=AsyncMock())
         option = Mock(click=AsyncMock())
@@ -101,28 +101,22 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         option.locator.return_value = radio
         confirm = Mock(click=AsyncMock())
         dialog.locator.side_effect = [Mock(**{"filter.return_value": option}), Mock(**{"get_by_role.return_value": confirm})]
-        opener = Mock()
-        trigger = opener.filter.return_value
-        trigger.count = AsyncMock(return_value=1)
-        status = trigger.get_by_text.return_value.filter.return_value
-        status.count = AsyncMock(return_value=1)
-        status.click = AsyncMock()
+        checkbox = Mock(count=AsyncMock(return_value=1), is_checked=AsyncMock(return_value=False), click=AsyncMock())
         content = Mock()
         page.locator.side_effect = {
             ".weui-desktop-dialog:visible": Mock(**{"filter.return_value": dialog}),
             "form.claim-source_dialog_panel": Mock(),
             "select:visible": Mock(**{"filter.return_value.count": AsyncMock(return_value=0)}),
             "option": Mock(),
-            "button, a, [role='button'], [role='combobox']": opener,
+            'label.claim_source_label_wrapper input.js_claim_source[name="claim_source"]': checkbox,
             ".weui-desktop-form__check-content": content,
         }.__getitem__
         with patch("uploader.wechat_uploader.article.expect") as expect:
             expect.return_value.to_have_count = AsyncMock()
             expect.return_value.to_be_checked = AsyncMock()
             await set_wechat_source_declaration(page, "个人观点，仅供参考")
-        self.assertIsNotNone(opener.filter.call_args.kwargs["has_text"].fullmatch("创作来源 未添加 icon"))
         self.assertIsNotNone(content.filter.call_args.kwargs["has_text"].fullmatch("个人观点，仅供参考"))
-        status.click.assert_awaited_once()
+        checkbox.click.assert_awaited_once()
         option.click.assert_awaited_once()
         expect.return_value.to_be_checked.assert_awaited_once()
         confirm.click.assert_awaited_once()
