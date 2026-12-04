@@ -18,6 +18,7 @@ from uuid import uuid4
 from patchright.async_api import Page, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
 from utils.login_browser_view import start_task_browser_view
+from utils.task_diagnostics import task_debug_line
 from utils.article_render import load_article
 from uploader.wechat_uploader.constants import (
     WECHAT_ARTICLE_PATH, WECHAT_ARTICLE_TITLE_MAX, WECHAT_AUTHOR_MAX,
@@ -607,7 +608,12 @@ class WechatArticle:
             "identity": self.identity, "result_file": str(result_file),
         }
 
+        def debug_step(message):
+            if self.debug:
+                print(task_debug_line(message), end="", flush=True)
+
         async with async_playwright() as playwright:
+            debug_step(f"启动公众号浏览器 · {'无头' if self.headless else '有头'}")
             browser = await playwright.chromium.launch(**browser_launch_kwargs(self.headless))
             page = None
             submitted = False
@@ -616,6 +622,7 @@ class WechatArticle:
                     storage_state=str(self.account_file), timezone_id="Asia/Shanghai")
                 page = await context.new_page()
                 start_task_browser_view(page, "wechat")
+                debug_step("正在读取绑定会话并打开图文编辑器。")
                 token = await read_wechat_token(page)
                 result["token_prefix"] = token[:4] + "***"
                 article_url = build_article_url(token)
@@ -625,9 +632,12 @@ class WechatArticle:
                 if await read_wechat_identity(page) != self.identity:
                     raise RuntimeError("微信公众号编辑器账号与本地绑定不一致")
 
+                debug_step("已核对公众号身份，正在填写并检查标题、作者、摘要和正文。")
                 await self.fill_article_form(page)
+                debug_step("正文表单校验通过，开始处理封面。")
                 await self.upload_cover(page)
                 if self.cover or not self.prepare_only:
+                    debug_step(f"正在设置内容来源声明 · {self.source_declaration}")
                     await set_wechat_source_declaration(page, self.source_declaration)
                 result.update(images=self.uploaded_images, manifest=self.document.manifest,
                               editor_url=page.url)
@@ -645,6 +655,7 @@ class WechatArticle:
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 await publish.click(position=position)
+                debug_step("已点击编辑器发表，正在检查原创声明和群发确认。")
 
                 try:
                     original_dialog = page.locator(COVER_DIALOG).filter(has_text=re.compile(r"原创声明|声明原创"))
@@ -700,8 +711,12 @@ class WechatArticle:
                     result["status"] = "failed_before_submit"
                 if self.debug and page is not None:
                     screenshot = result_file.with_suffix(".error.png")
-                    await page.screenshot(path=str(screenshot), full_page=True)
-                    result["screenshot"] = str(screenshot)
+                    try:
+                        await page.screenshot(path=str(screenshot), full_page=True, timeout=5000)
+                        result["screenshot"] = str(screenshot)
+                        debug_step(f"已保存失败时的页面截图 · {screenshot}")
+                    except Exception as screenshot_error:
+                        debug_step(f"未能保存失败截图 · {type(screenshot_error).__name__}")
                 detail = str(exc).strip().partition("\n")[0] or type(exc).__name__
                 raise RuntimeError(f"微信公众号阶段={result['status']}，原因：{detail}\n结果文件={result_file}") from exc
             finally:

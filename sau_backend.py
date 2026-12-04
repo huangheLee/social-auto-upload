@@ -20,6 +20,7 @@ from db.createTable import initialize_legacy_database
 from sau_accounts import group_folder_names
 from sau_users import authenticate_user, delete_user, has_managed_users, load_session_user, save_user, user_directory
 from sau_web import account_name, legacy_path, migrate_flat_cookies, start_account_scheduler, web
+from utils.task_diagnostics import redact_task_output
 
 app = Flask(__name__)
 DEFAULT_PUBLIC_WEB_HOST = "publish.zijing.org.cn"
@@ -135,6 +136,8 @@ def container_operations(command):
                 result = json.loads(response.readline(512 * 1024))
     except (OSError, ValueError):
         return jsonify(error="无法连接宿主机运维服务"), 503, {"Cache-Control": "no-store"}
+    if isinstance(result.get("log"), str):
+        result["log"] = redact_task_output(result["log"])
     status = 503 if "error" in result else (202 if request.method == "POST" else 200)
     return jsonify(result), status, {"Cache-Control": "no-store"}
 

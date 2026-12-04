@@ -1,8 +1,12 @@
+import os
 import sys
 from pathlib import Path
 from loguru import logger
 
 from conf import BASE_DIR
+from utils.task_diagnostics import TASK_DEBUG_ENV, redact_task_output
+
+task_debug = os.environ.get(TASK_DEBUG_ENV) == "1"
 
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -40,14 +44,20 @@ def create_logger(log_name: str, file_path: str):
         return record["extra"].get("business_name") == log_name
 
     Path(BASE_DIR / file_path).parent.mkdir(exist_ok=True)
-    logger.add(Path(BASE_DIR / file_path), filter=filter_record, level="INFO", rotation="10 MB", retention="10 days", backtrace=True, diagnose=True)
+    logger.add(Path(BASE_DIR / file_path), filter=filter_record, level="DEBUG" if task_debug else "INFO",
+               rotation="10 MB", retention="10 days", backtrace=True, diagnose=False)
     return logger.bind(business_name=log_name)
 
 
 # Remove all existing handlers
 logger.remove()
 # Add a standard console handler
-logger.add(sys.stdout, format=log_formatter)
+if task_debug:
+    def redact_record(record):
+        record["message"] = redact_task_output(record["message"])
+
+    logger.configure(patcher=redact_record)
+logger.add(sys.stdout, format=log_formatter, diagnose=False)
 
 douyin_logger = create_logger('douyin', 'logs/douyin.log')
 tencent_logger = create_logger('tencent', 'logs/tencent.log')

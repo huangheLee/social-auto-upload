@@ -194,6 +194,31 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(result["state"], "cancelled")
             self.assertIn("认证已结束", result["log"])
 
+    def test_workbench_cli_enables_debug_and_redacts_credentials(self):
+        from sau_web import execute_cli
+        from utils.task_diagnostics import TASK_DEBUG_ENV
+
+        with TemporaryDirectory() as temp, patch("sau_web.subprocess.Popen") as launch:
+            process = launch.return_value.__enter__.return_value
+            process.stdout = [
+                "\x1b[32mhttps://mp.weixin.qq.com/?token=example-secret&lang=zh_CN\x1b[0m\n",
+                "Cookie: session=example-cookie\n",
+            ]
+            process.wait.return_value = 0
+            for argv, flag_supported in (
+                (["wechat", "upload-article", "--account=test"], True),
+                (["wechat", "login", "--account=test"], False),
+            ):
+                job = {"action": argv[1], "log": deque(), "temp": SimpleNamespace(name=temp)}
+                self.assertEqual(execute_cli(job, argv, {}), 0)
+                self.assertEqual(launch.call_args.kwargs["env"][TASK_DEBUG_ENV], "1")
+                self.assertEqual("--debug" in launch.call_args.args[0], flag_supported)
+                output = "".join(job["log"])
+                self.assertIn("DEBUG", output)
+                self.assertIn("lang=zh_CN", output)
+                self.assertNotIn("example-secret", output)
+                self.assertNotIn("example-cookie", output)
+
     def test_remove_integrated_account_and_clear_only_completed_account_jobs(self):
         with TemporaryDirectory() as temp, patch("sau_web.BASE_DIR", Path(temp)), patch("sau_web.jobs", {}) as history:
             cookies = Path(temp) / "cookies"

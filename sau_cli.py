@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
+import traceback
+from time import monotonic
 from typing import Sequence
 
 from sau_commands import (
@@ -13,6 +16,7 @@ from sau_commands import (
 from sau_commands.arguments import resolve_account_file
 from utils.publish_rules import validate_publish_fields
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
+from utils.task_diagnostics import TASK_DEBUG_ENV, redact_task_output, task_debug_line
 
 
 PLATFORMS = {
@@ -56,16 +60,27 @@ async def dispatch(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    debug = os.environ.get(TASK_DEBUG_ENV) == "1" or getattr(args, "debug", False)
     try:
+        if debug:
+            print(task_debug_line("CLI 参数解析完成，正在检查发布规则和本地素材。"), end="")
         validate_publish_fields(args.platform, args.action, vars(args))
         if args.action == "upload-video" and args.platform != "kuaishou":
             for field in VIDEO_COVER_FIELDS:
                 cover = getattr(args, field, None)
                 if cover:
                     validate_video_cover(cover)
-        return asyncio.run(dispatch(args))
+        started = monotonic()
+        if debug:
+            print(task_debug_line(f"前置校验完成，开始运行平台步骤 · {args.platform}/{args.action}"), end="")
+        code = asyncio.run(dispatch(args))
+        if debug:
+            print(task_debug_line(f"平台步骤执行完成 · 退出码 {code} · 用时 {monotonic() - started:.1f} 秒"), end="")
+        return code
     except Exception as exc:
         print(str(exc), file=sys.stderr)
+        if debug:
+            print(redact_task_output(traceback.format_exc()), file=sys.stderr, end="")
         return 1
 
 

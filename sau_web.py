@@ -35,6 +35,7 @@ from sau_commands.arguments import existing_file_path
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
+from utils.task_diagnostics import TASK_DEBUG_ENV, TASK_LOG_LINES, redact_task_output, task_debug_line
 from utils.publish_rules import (
     FIELD_LABELS, effective_field_constraints, field_rule, prepare_publish_fields, validate_publish_fields,
 )
@@ -439,7 +440,7 @@ def catalog():
                             ),
                             "customRule": rules.get((platform, key), {}).get(action.dest, {}),
                         }
-                        for action in fields(command) if action.dest != "overwrite"
+                        for action in fields(command) if action.dest not in {"overwrite", "debug"}
                         and not (action.dest == "headless" and action.option_strings == ["--headless"])
                     ],
                 }
@@ -1146,10 +1147,21 @@ def execute_cli(job, argv, environment=None):
         with jobs_lock:
             if job.get("cancel_requested"):
                 return -signal.SIGINT
+    environment = dict(os.environ if environment is None else environment)
+    environment[TASK_DEBUG_ENV] = "1"
+    command = command_catalog()[1][argv[0]].choices[argv[1]]
+    supports_debug = any("--debug" in action.option_strings for action in fields(command))
+    if supports_debug and "--debug" not in argv:
+        argv = [*argv, "--debug"]
+    started = time()
     if preview:
-        environment = dict(os.environ if environment is None else environment)
         environment.pop(LOGIN_BROWSER_ENV, None)
         environment[TASK_BROWSER_ENV] = job["temp"].name
+    with jobs_lock:
+        job["log"].append(task_debug_line(
+            f"已启用调试日志 · {PLATFORM_NAMES.get(argv[0], argv[0])} · {ACTION_NAMES.get(argv[1], argv[1])}"
+            f" · {'浏览器画面已启用' if preview else '当前操作无发布画面'}"
+        ))
     try:
         with subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
@@ -1165,17 +1177,19 @@ def execute_cli(job, argv, environment=None):
                 job["log"].append("CLI 已启动，正在初始化平台操作。\n")
             for line in process.stdout:
                 with jobs_lock:
-                    job["log"].append(line[-4000:])
+                    job["log"].append(redact_task_output(line)[-8000:])
             code = process.wait()
     except (OSError, ValueError) as exc:
         with jobs_lock:
-            job["log"].append(str(exc))
+            job["log"].append(redact_task_output(f"CLI 执行异常（{type(exc).__name__}）：{exc}\n"))
         code = 1
     finally:
         if preview:
             directory = Path(job["temp"].name)
             for name in (TASK_BROWSER_FRAME, TASK_BROWSER_NEXT_FRAME):
                 (directory / name).unlink(missing_ok=True)
+    with jobs_lock:
+        job["log"].append(task_debug_line(f"CLI 执行结束 · 退出码 {code} · 用时 {time() - started:.1f} 秒"))
     return code
 
 
@@ -1453,7 +1467,7 @@ def job_collection():
             "platform": platform, "action": operation, "state": "running",
             "account": request.form.get("account"), "group_id": group_id,
             "created_at": time(),
-            "code": None, "log": deque(["服务器已接收任务，正在启动 CLI。\n"], maxlen=250), "temp": temp,
+            "code": None, "log": deque(["服务器已接收任务，正在启动 CLI。\n"], maxlen=TASK_LOG_LINES), "temp": temp,
             "attachments": [file.filename for file in request.files.getlist("attachments")],
         }
         if operation.startswith("upload-") and request.form.get("title"):
@@ -1881,7 +1895,7 @@ def submit_note_batch():
             **job_owner(config["groups"]),
             "action": "publish-note", "state": "queued", "code": None,
             "created_at": time(), "title": config["title"].strip(), "attachments": [], "temp": temp,
-            "log": deque(["服务器已接收图文发布任务。\n"], maxlen=250),
+            "log": deque(["服务器已接收图文发布任务。\n"], maxlen=TASK_LOG_LINES),
         }, commands, directories, config["groups"])
     except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         for directory in directories:
@@ -1965,7 +1979,7 @@ def submit_video_batch():
                 "description": video_config["shared"].get("desc", ""),
                 "duration": duration, "video_path": video_path,
                 "attachments": [], "temp": temp,
-                "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=250),
+                "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=TASK_LOG_LINES),
             }, selected, directories, config["groups"]))
     except (ValueError, OSError) as exc:
         for directory in directories:
@@ -2009,7 +2023,7 @@ def cancel_queued_batch(job):
 def retry_field_specs(argv):
     _, catalog = command_catalog()
     return {action.dest: action for action in fields(catalog[argv[0]].choices[argv[1]])
-            if action.dest != "overwrite" and field_type(action) != "output"}
+            if action.dest not in {"overwrite", "debug"} and field_type(action) != "output"}
 
 
 def retry_form_values(argv, directory):
