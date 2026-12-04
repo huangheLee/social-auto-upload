@@ -39,7 +39,7 @@ from utils.publish_rules import FIELD_LABELS, field_rule, field_constraints, val
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
 from utils.video_platform_options import (
     FIELDS as VIDEO_PLATFORM_FIELDS, LABELS as VIDEO_OPTION_LABELS, MANAGED_ARGUMENTS,
-    field_options, platform_defaults, publish_arguments,
+    apply_video_overrides, field_options, platform_defaults, publish_arguments,
 )
 from utils.video_url import download_cover_url, download_video_url
 from utils.login_browser_view import (
@@ -1308,7 +1308,9 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
     if not shared.get("title", "").strip():
         raise ValueError("请填写作品标题")
     if platform_preferences is None:
-        platform_preferences = video_platform_preferences(dict.fromkeys(keys))
+        platform_preferences = apply_video_overrides(
+            video_platform_preferences(dict.fromkeys(keys)), config.get("publish_overrides", {}),
+        )
     for platform in dict.fromkeys(keys):
         settings = advanced.get(platform, {})
         if not isinstance(settings, dict):
@@ -1637,8 +1639,9 @@ def submit_video_batch():
             raise ValueError("作品信息无效")
         collection_mappings = video_collection_mappings(config.get("collection_id"), config.get("platforms"))
         parser, commands = command_catalog()
-        preferences = video_platform_preferences(
-            key for key, command in commands.items() if "upload-video" in command.choices
+        preferences = apply_video_overrides(
+            video_platform_preferences(key for key, command in commands.items() if "upload-video" in command.choices),
+            config.get("publish_overrides", {}),
         )
         for index, row in enumerate(rows if rows is not None else [{}]):
             row_number = index + 1 if rows is not None else None

@@ -469,13 +469,14 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual([option["value"] for option in kuaishou["choices"]["author_declaration"]], [
                     "none", "内容为AI生成", "演绎情节，仅供娱乐", "个人观点，仅供参考", "素材来源于网络",
                 ])
-                settings = {**kuaishou["settings"], "allow_download": "none", "author_declaration": "内容为AI生成"}
+                settings = {**kuaishou["settings"], "allow_download": "none", "author_declaration": "素材来源于网络"}
                 self.assertEqual(self.client.put(
                     preferences + "/kuaishou", json={**settings, "author_declaration": "自定义"}, headers=self.headers,
                 ).status_code, 400)
                 self.assertEqual(self.client.put(
                     preferences + "/kuaishou", json=settings, headers=self.headers,
                 ).get_json(), settings)
+                config["publish_overrides"] = {"allow_download": "no", "originality": "yes", "ai_generated": "yes"}
 
                 from cv2 import imencode
                 from numpy import zeros
@@ -516,8 +517,10 @@ class WebWorkspaceTests(unittest.TestCase):
                     self.assertEqual(*(args[args.index("--file") + 1] for args in argv))
                     self.assertEqual(*(args[args.index("--thumbnail") + 1] for args in argv))
                     self.assertIn("--allow-download=no", argv[0])
+                    self.assertIn("--declaration=内容由AI生成", argv[0])
                     self.assertIn("--author-declaration=内容为AI生成", argv[1])
                     self.assertFalse(any(arg.startswith("--allow-download") for arg in argv[1]))
+                    self.assertFalse(any("originality" in arg for args in argv for arg in args))
                 config["targets"] = [["douyin", "other"], ["kuaishou", "beta"]]
                 response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                 self.assertEqual(response.status_code, 400)

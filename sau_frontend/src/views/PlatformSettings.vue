@@ -1,7 +1,7 @@
 <template>
   <main class="platform-settings" aria-label="平台配置">
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-    <p class="platform-settings-note">用于后续提交的视频任务。选择「无」时，发布时跳过该项。</p>
+    <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。下载或原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。</p>
     <el-table v-loading="loading" :data="platforms" row-key="key" border>
       <el-table-column label="平台" prop="label" min-width="140" />
       <el-table-column v-for="field in fields" :key="field.key" :label="field.label"

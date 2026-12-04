@@ -12,6 +12,13 @@ KUAISHOU_DECLARATIONS = (
     "素材来源于网络",
 )
 DOUYIN_DECLARATIONS = ("内容由AI生成", "内容为转载信息", "内容为个人观点或见解")
+AI_DECLARATIONS = {
+    "kuaishou": KUAISHOU_DECLARATIONS[0],
+    "douyin": DOUYIN_DECLARATIONS[0],
+    "tencent": "含AI生成内容",
+    "zhihu": "含 AI 生成内容",
+    "alipay": "内容由AI生成",
+}
 
 FIELDS = {
     "allow_download": ("允许下载", "no"),
@@ -21,9 +28,9 @@ FIELDS = {
 ENUMS = {
     "kuaishou": {"allow_download": DOWNLOAD, "author_declaration": KUAISHOU_DECLARATIONS},
     "douyin": {"allow_download": DOWNLOAD, "author_declaration": DOUYIN_DECLARATIONS},
-    "tencent": {"originality": ORIGINALITY, "author_declaration": ("含AI生成内容",)},
+    "tencent": {"originality": ORIGINALITY, "author_declaration": (AI_DECLARATIONS["tencent"],)},
     "zhihu": {"originality": ORIGINALITY, "author_declaration": ZHIHU_VIDEO_MARKS},
-    "alipay": {"author_declaration": ("内容由AI生成",)},
+    "alipay": {"author_declaration": (AI_DECLARATIONS["alipay"],)},
 }
 LABELS = {NONE: "无", "yes": "是", "no": "否"}
 MANAGED_ARGUMENTS = {
@@ -41,6 +48,28 @@ def platform_defaults(platform):
         field: default if default in field_options(platform, field) else NONE
         for field, (_, default) in FIELDS.items()
     }
+
+
+def apply_video_overrides(platform_preferences, overrides):
+    if (not isinstance(overrides, dict)
+            or overrides.keys() - {"allow_download", "originality", "ai_generated"}
+            or any(value not in ("default", "yes", "no") for value in overrides.values())):
+        raise ValueError("视频发布选项无效")
+    effective = {}
+    for platform, defaults in platform_preferences.items():
+        values = defaults.copy()
+        for field in ("allow_download", "originality"):
+            selected = overrides.get(field)
+            if defaults[field] != NONE and selected in field_options(platform, field):
+                values[field] = selected
+        ai_label = AI_DECLARATIONS.get(platform)
+        ai_setting = overrides.get("ai_generated")
+        if ai_label and ai_setting == "yes":
+            values["author_declaration"] = ai_label
+        elif ai_setting == "no" and values["author_declaration"] == ai_label:
+            values["author_declaration"] = NONE
+        effective[platform] = values
+    return effective
 
 
 def publish_arguments(platform, values):

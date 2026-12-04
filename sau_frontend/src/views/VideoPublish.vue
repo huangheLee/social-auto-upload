@@ -163,6 +163,15 @@
               <small v-else-if="collectionId && platforms.length" class="field-note">{{ collectionSummary }}</small>
             </label>
           </div>
+          <div class="settings-grid publish-overrides">
+            <div v-for="field in publishOverrideFields" :key="field.key" class="field">
+              <span>{{ field.label }}</span>
+              <el-radio-group v-model="publishOverrides[field.key]" :aria-label="field.label" :disabled="submitting">
+                <el-radio value="yes">是</el-radio>
+                <el-radio value="no">否</el-radio>
+              </el-radio-group>
+            </div>
+          </div>
           <details v-if="advancedPlatformSettings.length" class="advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
             <summary>其他发布设置 <span v-if="hasRequiredSettings">有平台必填项</span></summary>
             <section v-for="item in advancedPlatformSettings" :key="item.key" class="platform-settings">
@@ -272,6 +281,13 @@ const accounts = ref([])
 const groups = ref([])
 const platforms = ref([])
 const collectionId = ref()
+const publishOverrideFields = [
+  { key: 'allow_download', label: '允许下载' },
+  { key: 'originality', label: '原创' },
+  { key: 'ai_generated', label: 'AI生成' },
+]
+const defaultPublishOptions = { allow_download: 'no', originality: 'yes', ai_generated: 'no' }
+const publishOverrides = reactive({ ...defaultPublishOptions })
 const collections = ref([])
 const collectionError = ref('')
 const previewOrientation = ref('landscape')
@@ -378,6 +394,7 @@ function resetVideoDraft() {
   rows.value = [newRow()]
   selectedRows.value.clear()
   collectionId.value = undefined
+  Object.assign(publishOverrides, defaultPublishOptions)
   advancedOpen.value = false
   for (const key of Object.keys(settings)) settings[key] = defaultPlatformSettings(key)
   for (const key of Object.keys(extraFiles)) delete extraFiles[key]
@@ -666,6 +683,7 @@ async function submit() {
     groups: groupIds.value,
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
     collection_id: collectionId.value || null,
+    publish_overrides: publishOverrides,
     rows: rows.value.map(row => ({
       title: row.title.trim(), author: row.author.trim(), desc: row.description,
       video_url: row.source === 'url' ? row.url.trim() : '',
@@ -795,6 +813,9 @@ onUnmounted(() => {
 h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .field { display: grid; gap: 7px; min-width: 0; }
 .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.publish-overrides { margin-top: 14px; }
+.publish-overrides :deep(.el-radio-group) { gap: 0 14px; }
+.publish-overrides :deep(.el-radio) { margin-right: 0; }
 .advanced > summary { font-weight: 650; cursor: pointer; }
 .advanced > summary span { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 12px; }
 .platform-settings { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 11px; }
