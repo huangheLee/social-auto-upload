@@ -224,8 +224,7 @@ def video_platform_preferences(platforms):
 
 @web.get("/video-platform-preferences")
 def list_video_platform_preferences():
-    _, commands = command_catalog()
-    platforms = [key for key, command in commands.items() if "upload-video" in command.choices]
+    platforms = platform_preference_keys()
     preferences = video_platform_preferences(platforms)
     return jsonify(
         fields=[{"key": key, "label": label} for key, (label, _) in VIDEO_PLATFORM_FIELDS.items()],
@@ -233,7 +232,8 @@ def list_video_platform_preferences():
             "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
             "settings": preferences[platform],
             "choices": {
-                field: [{"value": value, "label": VIDEO_OPTION_LABELS.get(value, value)}
+                field: [{"value": value, "label": "未设置" if field == "multi_device_online" and value == "none"
+                         else VIDEO_OPTION_LABELS.get(value, value)}
                         for value in field_options(platform, field)]
                 for field in VIDEO_PLATFORM_FIELDS
             },
@@ -241,17 +241,24 @@ def list_video_platform_preferences():
     )
 
 
+def platform_preference_keys():
+    _, commands = command_catalog()
+    return [key for key, command in commands.items() if "upload-video" in command.choices or key == "wechat"]
+
+
 @web.put("/video-platform-preferences/<platform>")
 def save_video_platform_preferences(platform):
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
-    _, commands = command_catalog()
-    if platform not in commands or "upload-video" not in commands[platform].choices:
-        return jsonify(error="请选择支持视频发布的平台"), 400
+    if platform not in platform_preference_keys():
+        return jsonify(error="请选择有效的平台"), 400
     body = request.get_json(silent=True)
-    if (not isinstance(body, dict) or body.keys() != VIDEO_PLATFORM_FIELDS.keys()
+    previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {"multi_device_online"}
+    if (not isinstance(body, dict) or not previous_fields <= body.keys() <= VIDEO_PLATFORM_FIELDS.keys()
             or any(value not in field_options(platform, field) for field, value in body.items())):
         return jsonify(error="请选择有效的平台配置选项"), 400
+    if "multi_device_online" not in body:
+        body["multi_device_online"] = video_platform_preferences([platform])[platform]["multi_device_online"]
     with account_database(BASE_DIR) as connection:
         connection.execute("""
             INSERT INTO video_platform_preferences (platform, settings) VALUES (?, ?)

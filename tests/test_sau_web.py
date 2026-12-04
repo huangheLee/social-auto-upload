@@ -696,7 +696,11 @@ class WebWorkspaceTests(unittest.TestCase):
                 preferences = "/web/video-platform-preferences"
                 platforms = {row["key"]: row for row in self.client.get(preferences).get_json()["platforms"]}
                 self.assertEqual(platforms["tencent"]["settings"]["originality"], "yes")
+                self.assertEqual(platforms["tencent"]["settings"]["multi_device_online"], "no")
+                self.assertEqual(platforms["wechat"]["settings"]["multi_device_online"], "yes")
+                self.assertEqual(platforms["douyin"]["settings"]["multi_device_online"], "none")
                 kuaishou = platforms["kuaishou"]
+                self.assertEqual(kuaishou["settings"]["multi_device_online"], "yes")
                 self.assertEqual(kuaishou["settings"]["allow_download"], "no")
                 self.assertEqual([option["value"] for option in kuaishou["choices"]["author_declaration"]], [
                     "none", "内容为AI生成", "演绎情节，仅供娱乐", "个人观点，仅供参考", "素材来源于网络",
@@ -708,6 +712,10 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(self.client.put(
                     preferences + "/kuaishou", json=settings, headers=self.headers,
                 ).get_json(), settings)
+                wechat = {**platforms["wechat"]["settings"], "multi_device_online": "no"}
+                self.assertEqual(self.client.put(preferences + "/wechat", json=wechat, headers=self.headers).get_json(), wechat)
+                legacy = {key: value for key, value in wechat.items() if key != "multi_device_online"}
+                self.assertEqual(self.client.put(preferences + "/wechat", json=legacy, headers=self.headers).get_json(), wechat)
                 config["publish_overrides"] = {"allow_download": "no", "originality": "yes", "ai_generated": "yes"}
 
                 from cv2 import imencode

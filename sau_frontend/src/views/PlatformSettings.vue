@@ -5,7 +5,7 @@
     <el-table v-loading="loading" :data="platforms" row-key="key" border>
       <el-table-column label="平台" prop="label" min-width="140" />
       <el-table-column v-for="field in fields" :key="field.key" :label="field.label"
-        :min-width="field.key === 'author_declaration' ? 240 : 115">
+        :min-width="field.key === 'author_declaration' ? 240 : field.key === 'multi_device_online' ? 135 : 115">
         <template #default="{ row }">
           <el-select v-if="workspaceRole !== 'member' && row.choices[field.key].length > 1"
             :model-value="row.settings[field.key]" :aria-label="`${row.label} ${field.label}`"

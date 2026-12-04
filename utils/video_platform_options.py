@@ -1,4 +1,4 @@
-"""Fixed choices for video platform preferences and their CLI values."""
+"""Fixed choices for platform preferences and their video CLI values."""
 
 from uploader.zhihu_uploader.constants import ZHIHU_VIDEO_MARKS
 
@@ -24,7 +24,9 @@ FIELDS = {
     "allow_download": ("允许下载", "no"),
     "originality": ("是否原创", "yes"),
     "author_declaration": ("作者声明", NONE),
+    "multi_device_online": ("允许多端在线", NONE),
 }
+MULTI_DEVICE_DEFAULTS = {"tencent": "no", "wechat": "yes", "kuaishou": "yes"}
 ENUMS = {
     "kuaishou": {"allow_download": DOWNLOAD, "author_declaration": KUAISHOU_DECLARATIONS},
     "douyin": {"allow_download": DOWNLOAD, "author_declaration": DOUYIN_DECLARATIONS},
@@ -40,14 +42,18 @@ MANAGED_ARGUMENTS = {
 
 
 def field_options(platform, field):
+    if field == "multi_device_online":
+        return (NONE, "yes", "no")
     return (NONE, *ENUMS.get(platform, {}).get(field, ()))
 
 
 def platform_defaults(platform):
-    return {
+    defaults = {
         field: default if default in field_options(platform, field) else NONE
         for field, (_, default) in FIELDS.items()
     }
+    defaults["multi_device_online"] = MULTI_DEVICE_DEFAULTS.get(platform, NONE)
+    return defaults
 
 
 def apply_video_overrides(platform_preferences, overrides):
