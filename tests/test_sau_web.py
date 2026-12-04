@@ -600,7 +600,7 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(job["state"], "cancelled")
             self.assertEqual([target["state"] for target in job["targets"]], ["cancelled", "cancelled"])
 
-    def test_note_batch_with_no_images_still_publishes_to_text_capable_targets(self):
+    def test_wechat_note_batch_requires_cover_and_honors_source_declaration(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
             "sau_web.jobs", {},
         ), patch("sau_web.Thread") as thread, patch("sau_web.execute_cli", return_value=0) as execute:
@@ -613,21 +613,39 @@ class WebWorkspaceTests(unittest.TestCase):
             response = self.client.post("/web/note-batches", headers=self.headers, data={
                 "confirmed": "1", "config": json.dumps(config),
             })
+            self.assertEqual(response.status_code, 400, response.get_json())
+            self.assertIn("必须提供封面", response.get_json()["error"])
+            thread.assert_not_called()
+            config.update(platforms=["wechat"], targets=[["wechat", "test"]])
+            response = self.client.post("/web/note-batches", headers=self.headers, data={
+                "confirmed": "1", "config": json.dumps(config),
+                "cover": (io.BytesIO(b"image"), "cover.jpg"),
+            })
             self.assertEqual(response.status_code, 202, response.get_json())
-            first, second = response.get_json()
-            self.assertGreater(first["created_at"], 0)
+            submitted = response.get_json()
+            self.assertGreater(submitted["created_at"], 0)
             kwargs = thread.call_args.kwargs
             kwargs["target"](*kwargs["args"])
-            kwargs = thread.call_args.kwargs
-            kwargs["target"](*kwargs["args"])
-            failed = self.client.get("/web/jobs/" + first["id"]).get_json()
-            finished = self.client.get("/web/jobs/" + second["id"]).get_json()
-            self.assertEqual([failed["state"], finished["state"]], ["failed", "finished"])
+            finished = self.client.get("/web/jobs/" + submitted["id"]).get_json()
+            self.assertEqual(finished["state"], "finished")
             execute.assert_called_once()
             self.assertEqual(execute.call_args.args[1][:2], ["wechat", "upload-article"])
-            self.assertIn("当前的图文发布入口需要图片", failed["log"])
-            for call in thread.call_args_list:
-                call.kwargs["args"][0]["temp"].cleanup()
+            self.assertIn("--source-declaration=个人观点，仅供参考", execute.call_args.args[1])
+            kwargs["args"][0]["temp"].cleanup()
+            platforms = {row["key"]: row for row in self.client.get("/web/video-platform-preferences").get_json()["platforms"]}
+            self.assertEqual(platforms["wechat"]["settings"]["source_declaration"], "个人观点，仅供参考")
+            self.assertEqual(len(platforms["wechat"]["choices"]["source_declaration"]), 7)
+            settings = {**platforms["wechat"]["settings"], "source_declaration": "无需声明"}
+            saved = self.client.put("/web/video-platform-preferences/wechat", headers=self.headers, json=settings)
+            self.assertEqual(saved.get_json()["source_declaration"], "无需声明")
+            response = self.client.post("/web/note-batches", headers=self.headers, data={
+                "confirmed": "1", "config": json.dumps(config),
+                "cover": (io.BytesIO(b"image"), "cover.jpg"),
+            })
+            self.assertEqual(response.status_code, 202, response.get_json())
+            kwargs = thread.call_args.kwargs
+            self.assertIn("--source-declaration=无需声明", kwargs["args"][1][0][2])
+            kwargs["args"][0]["temp"].cleanup()
 
     def test_retry_can_edit_article_body_and_keep_relative_image_attachments(self):
         with TemporaryDirectory() as directory, TemporaryDirectory() as task_dir:
@@ -639,7 +657,8 @@ class WebWorkspaceTests(unittest.TestCase):
             source = article / "正文.html"
             source.write_text('<p>原文</p><p><img src="pic.png"></p>', encoding="utf-8")
             (article / "pic.png").write_bytes(b"picture")
-            argv = ["wechat", "upload-article", "--account=test", "--title=旧标题", "--content-file", str(source)]
+            argv = ["wechat", "upload-article", "--account=test", "--title=旧标题", "--content-file", str(source),
+                    "--cover", str(article / "pic.png")]
             job = {
                 "action": "publish-note", "platform": "wechat", "state": "failed", "code": 1,
                 "retry_commands": [("wechat", "test", argv)],

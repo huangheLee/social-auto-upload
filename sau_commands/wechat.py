@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from uploader.wechat_uploader.article import WechatArticle
-from uploader.wechat_uploader.constants import WECHAT_ORIGINALITY
+from uploader.wechat_uploader.constants import WECHAT_DEFAULT_SOURCE_DECLARATION, WECHAT_ORIGINALITY, WECHAT_SOURCE_DECLARATIONS
 from uploader.wechat_uploader.session import check_wechat_account, login_wechat_account
 from sau_commands.arguments import (
     add_runtime_flags, existing_file_path, resolve_account_file,
@@ -30,9 +30,11 @@ def register(platform_parsers):
                                 help="UTF-8 HTML/Markdown/TXT，图片路径写在原稿对应段落中")
     wechat_article.add_argument("--digest", help="可选摘要，最多 120 字")
     wechat_article.add_argument("--author", help="可选作者名，最多 8 字")
-    wechat_article.add_argument("--cover", type=existing_file_path, help="可选封面。优先复用公众号图片库的同名图片，找不到时上传本地文件")
+    wechat_article.add_argument("--cover", type=existing_file_path, help="发表必填封面。优先复用图片库的同名图片，找不到时上传本地文件")
+    wechat_article.add_argument("--source-declaration", choices=WECHAT_SOURCE_DECLARATIONS,
+                                default=WECHAT_DEFAULT_SOURCE_DECLARATION, help="微信公众号内容来源声明")
     wechat_article.add_argument("--originality", choices=WECHAT_ORIGINALITY, default="none",
-                                help="创作来源声明：none 不声明，original 声明原创")
+                                help="原创声明：none 不声明原创，original 声明原创")
     wechat_article.add_argument("--no-broadcast", action="store_true",
                                 help="发表但不群发通知；默认开启群发")
     wechat_article.add_argument("--prepare-only", action="store_true", help="填写并检查后结束，不点击发表")
@@ -56,7 +58,7 @@ async def run(args):
         app = WechatArticle(
             title=args.title, content_file=args.content_file, account_file=account_file,
             digest=args.digest, author=args.author, cover=args.cover,
-            originality=args.originality, broadcast=not args.no_broadcast,
+            originality=args.originality, source_declaration=args.source_declaration, broadcast=not args.no_broadcast,
             prepare_only=args.prepare_only, headless=args.headless, debug=args.debug,
             qr_timeout=args.qr_timeout,
         )

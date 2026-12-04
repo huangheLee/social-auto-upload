@@ -64,7 +64,7 @@
               :class="{ 'publication-full-width': field.key === 'digest' }">
               <label :for="`note-setting-${item.key}-${field.key}`">
                 {{ fieldLabels[field.key] || field.label }}
-                <span v-if="field.required" class="required">必填</span>
+                <span v-if="field.required || field.key === 'source_declaration'" class="required">必填</span>
               </label>
               <el-select v-if="field.kind === 'select'" :id="`note-setting-${item.key}-${field.key}`"
                 v-model="settings[item.key][field.key]" :teleported="false" :disabled="submitting"
@@ -83,7 +83,7 @@
 
         <section class="surface artwork" aria-labelledby="note-cover-label"
           v-file-drop="submitting ? null : files => setCover(files[0])">
-          <h2 id="note-cover-label">封面</h2>
+          <h2 id="note-cover-label">封面 <span v-if="wechatCoverRequired" class="required">必填</span></h2>
           <div v-if="coverUrl" class="cover-preview"><img :src="coverUrl" alt="封面预览"></div>
           <label v-else for="note-cover" class="cover-picker">
             <el-icon><Picture /></el-icon>
@@ -215,12 +215,12 @@ let disposed = false
 
 const imageAccept = 'image/jpeg,image/png,image/webp,image/gif'
 const sharedFields = new Set(['account', 'title', 'note', 'content_file', 'cover', 'images'])
-const publicationFields = ['author', 'declaration', 'author_declaration', 'originality', 'claim_original', 'digest']
+const publicationFields = ['author', 'source_declaration', 'declaration', 'author_declaration', 'originality', 'claim_original', 'digest']
 const fieldLabels = {
   tags: '标签', bgm: '背景音乐', schedule: '发布时间', headless: '浏览器模式', debug: '调试模式',
   notef: '正文文本文件', theme: 'Markdown 主题', source: '来源', source_url: '来源链接', author: '作者',
   cover_indices: '正文封面序号', visibility: '可见范围', declaration: '创作声明', digest: '摘要',
-  originality: '原创', claim_original: '原创', author_declaration: '创作声明',
+  originality: '原创', claim_original: '原创', author_declaration: '创作声明', source_declaration: '内容来源声明',
   prepare_only: '仅准备', no_broadcast: '关闭群发通知', proxy: '代理地址',
   page: '公共主页', qr_timeout: '扫码等待时间（秒）', upload_timeout: '上传超时（秒）',
 }
@@ -250,6 +250,7 @@ const sharedFieldHints = computed(() => selectedPlatforms.value.flatMap(item => 
   .filter(field => ['title', 'note'].includes(field.key) && (field.constraints || field.customRule?.description))
   .map(field => ({ key: `${item.key}/${field.key}`, text: `${item.label} · ${field.label}，${fieldRuleHint(field)}` }))))
 const hasArticles = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-article'))
+const wechatCoverRequired = computed(() => platforms.value.includes('wechat') && !settings.wechat?.prepare_only)
 const hasImageNotes = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-note'))
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const missing = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
@@ -344,6 +345,10 @@ function documentContent() {
 }
 async function exportHtml() {
   const { html, text, files } = documentContent()
+  if (wechatCoverRequired.value && !cover.value) {
+    error.value = '微信公众号发表必须选择封面'
+    return
+  }
   if (!text) return ElMessage.info('请先填写正文')
   const doc = document.createElement('template')
   doc.innerHTML = html

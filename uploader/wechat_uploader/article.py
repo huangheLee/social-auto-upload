@@ -22,6 +22,7 @@ from utils.article_render import load_article
 from uploader.wechat_uploader.constants import (
     WECHAT_ARTICLE_PATH, WECHAT_ARTICLE_TITLE_MAX, WECHAT_AUTHOR_MAX,
     WECHAT_DIGEST_MAX, WECHAT_IMAGE_SUFFIXES, WECHAT_TIMEZONE, WECHAT_ORIGINALITY,
+    WECHAT_DEFAULT_SOURCE_DECLARATION, WECHAT_SOURCE_DECLARATIONS,
 )
 from uploader.wechat_uploader.session import (
     browser_launch_kwargs, load_wechat_identity, read_wechat_identity, read_wechat_token,
@@ -278,6 +279,55 @@ async def wait_for_wechat_cover_upload(library, ready, timeout: int = 180) -> No
     raise RuntimeError(f"微信公众号等待封面上传超时（{timeout} 秒），未发现可选中的本次上传图片")
 
 
+async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
+    # Originality is a separate option. Use the exact source-declaration choice.
+    option_name = re.compile(r"^" + re.escape(declaration).replace("，", r"[，,]\s*")
+                             .replace("AI", r"\s*AI\s*").replace("/", r"\s*[/／]\s*") + r"$")
+    option = page.get_by_text(option_name).filter(visible=True)
+    section_label = re.compile(r"^(?:内容来源声明|创作来源声明|内容声明)[：:]?$")
+    try:
+        native = page.locator("select:visible").filter(
+            has=page.locator("option").filter(has_text=option_name),
+        )
+        if await native.count() == 1:
+            await native.select_option(label=declaration, timeout=5000)
+        else:
+            if not await option.count():
+                heading = page.get_by_text(section_label).filter(visible=True)
+                trigger = page.locator("button, a, [role='button']").filter(has_text=section_label, visible=True)
+                if not await trigger.count() and await heading.count() == 1:
+                    trigger = heading.locator("xpath=../..").get_by_text(
+                        re.compile(r"^(?:添加|设置|选择|声明|去声明|请选择|添加声明|设置声明|选择声明|未声明)$")
+                    ).filter(visible=True)
+                    if not await trigger.count():
+                        trigger = heading
+                await expect(trigger).to_have_count(1, timeout=5000)
+                await trigger.click(timeout=5000)
+            dialogs = page.locator(COVER_DIALOG).filter(
+                has=page.get_by_text(re.compile(r"^内容由\s*AI\s*生成$"))
+            )
+            popup_option = dialogs.get_by_text(option_name).filter(visible=True)
+            option = popup_option if await popup_option.count() else option
+            await expect(option).to_have_count(1, timeout=7000)
+            selected = option.locator(
+                "xpath=ancestor-or-self::*[@aria-checked='true' or @aria-selected='true' or "
+                "contains(concat(' ', normalize-space(@class), ' '), ' is-checked ')][1]"
+            ).or_(option.locator("xpath=ancestor-or-self::label[1]").locator("input:checked"))
+            if not await selected.count():
+                await option.click(timeout=5000)
+            confirm = dialogs.locator("button, a, [role='button']").filter(
+                has_text=re.compile(r"^(?:确定|确认|完成|保存)$"), visible=True,
+            )
+            if await confirm.count() == 1:
+                await confirm.click(timeout=5000)
+                await confirm.wait_for(state="hidden", timeout=5000)
+            elif await dialogs.count():
+                raise RuntimeError("微信公众号内容来源声明弹窗没有唯一的确认按钮")
+    except (AssertionError, BrowserTimeoutError) as exc:
+        raise RuntimeError(f"微信公众号未能在发表前设置内容来源声明「{declaration}」") from exc
+    print(f"微信公众号内容来源声明已选择：{declaration}", flush=True)
+
+
 def build_article_url(token: str) -> str:
     """用当前会话 token 构造新建图文地址。"""
     return (f"https://mp.weixin.qq.com{WECHAT_ARTICLE_PATH}"
@@ -290,7 +340,7 @@ class WechatArticle:
 
     def __init__(self, title, content_file, account_file, digest=None, author=None,
                  cover=None, originality="none", broadcast=True, prepare_only=False,
-                 headless=False, debug=False, qr_timeout=600):
+                 headless=False, debug=False, qr_timeout=600, source_declaration=WECHAT_DEFAULT_SOURCE_DECLARATION):
         self.title = title
         self.content_file = Path(content_file).expanduser().resolve()
         self.account_file = Path(account_file).resolve()
@@ -298,6 +348,7 @@ class WechatArticle:
         self.author = author
         self.cover = Path(cover).expanduser().resolve() if cover else None
         self.originality = originality
+        self.source_declaration = source_declaration
         self.broadcast = broadcast
         self.prepare_only = prepare_only
         self.headless = headless
@@ -313,7 +364,9 @@ class WechatArticle:
         if self.author is not None and len(self.author) > WECHAT_AUTHOR_MAX:
             raise ValueError(f"微信公众号作者最多 {WECHAT_AUTHOR_MAX} 字")
         if self.originality not in WECHAT_ORIGINALITY:
-            raise ValueError(f"创作来源声明必须为: {', '.join(WECHAT_ORIGINALITY)}")
+            raise ValueError(f"原创声明必须为: {', '.join(WECHAT_ORIGINALITY)}")
+        if self.source_declaration not in WECHAT_SOURCE_DECLARATIONS:
+            raise ValueError("请选择有效的微信公众号内容来源声明")
         if self.qr_timeout <= 0:
             raise ValueError("扫码验证期限必须大于 0 秒")
         self.document = load_article(self.content_file)
@@ -322,6 +375,8 @@ class WechatArticle:
         if not self.account_file.is_file():
             raise FileNotFoundError("请先执行 sau wechat login 保存账号")
         self.identity = load_wechat_identity(self.account_file)
+        if self.cover is None and not self.prepare_only:
+            raise ValueError("微信公众号发表必须提供封面")
         if self.cover is not None:
             if not self.cover.is_file():
                 raise FileNotFoundError(f"封面图片不存在: {self.cover}")
@@ -544,7 +599,7 @@ class WechatArticle:
             "title": self.title, "content_file": str(self.content_file),
             "digest": self.digest, "author": self.author,
             "cover": str(self.cover) if self.cover else None,
-            "originality": self.originality, "broadcast": self.broadcast,
+            "originality": self.originality, "source_declaration": self.source_declaration, "broadcast": self.broadcast,
             "identity": self.identity, "result_file": str(result_file),
         }
 
@@ -568,6 +623,8 @@ class WechatArticle:
 
                 await self.fill_article_form(page)
                 await self.upload_cover(page)
+                if self.cover or not self.prepare_only:
+                    await set_wechat_source_declaration(page, self.source_declaration)
                 result.update(images=self.uploaded_images, manifest=self.document.manifest,
                               editor_url=page.url)
                 result["status"] = "prepared"
@@ -578,21 +635,19 @@ class WechatArticle:
                 if self.prepare_only:
                     return result
 
-                # 发表后依次处理创作来源声明、发表方式与群发确认；每步只点一次。
+                # 发表后依次处理原创声明、发表方式与群发确认；每步只点一次。
                 print("正在等待微信公众号编辑器的「发表」按钮可用。", flush=True)
                 publish, position = await wait_for_wechat_publish_button(page)
                 result["status"] = "submission_unknown"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 await publish.click(position=position)
 
-                # 创作来源声明：按用户选择处理，不擅自替作者声明原创。
                 try:
-                    declare = page.get_by_role("button", name=re.compile("声明|原创|不声明|无需声明"))
-                    if await declare.count() and await declare.first.is_visible(timeout=5000):
-                        if self.originality == "original":
-                            await page.get_by_role("button", name=re.compile("声明原创")).first.click()
-                        else:
-                            await page.get_by_role("button", name=re.compile("无需声明|不声明")).first.click()
+                    original_dialog = page.locator(COVER_DIALOG).filter(has_text=re.compile(r"原创声明|声明原创"))
+                    label = r"^声明原创$" if self.originality == "original" else r"^(?:不声明原创|不声明|无需声明)$"
+                    declare = original_dialog.get_by_role("button", name=re.compile(label)).filter(visible=True)
+                    if await declare.count() == 1:
+                        await declare.click(timeout=5000)
                 except Exception:
                     pass
 

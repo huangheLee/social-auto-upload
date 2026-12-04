@@ -1,6 +1,7 @@
 """Fixed choices for platform preferences and their video CLI values."""
 
 from uploader.zhihu_uploader.constants import ZHIHU_VIDEO_MARKS
+from uploader.wechat_uploader.constants import WECHAT_DEFAULT_SOURCE_DECLARATION, WECHAT_SOURCE_DECLARATIONS
 
 NONE = "none"
 ORIGINALITY = ("yes", "no")
@@ -26,10 +27,11 @@ FIELDS = {
     "author_declaration": ("作者声明", NONE),
     "multi_device_online": ("允许多端在线", NONE),
     "cover_aspect_ratio": ("封面宽高比", "2.35:1"),
+    "source_declaration": ("内容来源声明", WECHAT_DEFAULT_SOURCE_DECLARATION),
 }
 MULTI_DEVICE_DEFAULTS = {"tencent": "no", "wechat": "yes", "kuaishou": "yes"}
 ENUMS = {
-    "wechat": {"cover_aspect_ratio": ("2.35:1",)},
+    "wechat": {"cover_aspect_ratio": ("2.35:1",), "source_declaration": WECHAT_SOURCE_DECLARATIONS},
     "kuaishou": {"allow_download": DOWNLOAD, "author_declaration": KUAISHOU_DECLARATIONS},
     "douyin": {"allow_download": DOWNLOAD, "author_declaration": DOUYIN_DECLARATIONS},
     "tencent": {"originality": ORIGINALITY, "author_declaration": (AI_DECLARATIONS["tencent"],)},
@@ -44,6 +46,8 @@ MANAGED_ARGUMENTS = {
 
 
 def field_options(platform, field):
+    if field == "source_declaration" and platform == "wechat":
+        return WECHAT_SOURCE_DECLARATIONS
     if field == "multi_device_online":
         return (NONE, "yes", "no")
     return (NONE, *ENUMS.get(platform, {}).get(field, ()))

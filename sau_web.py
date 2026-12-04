@@ -253,7 +253,7 @@ def save_video_platform_preferences(platform):
     if platform not in platform_preference_keys():
         return jsonify(error="请选择有效的平台"), 400
     body = request.get_json(silent=True)
-    previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {"multi_device_online", "cover_aspect_ratio"}
+    previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {"multi_device_online", "cover_aspect_ratio", "source_declaration"}
     if (not isinstance(body, dict) or not previous_fields <= body.keys() <= VIDEO_PLATFORM_FIELDS.keys()
             or any(value not in field_options(platform, field) for field, value in body.items())):
         return jsonify(error="请选择有效的平台配置选项"), 400
@@ -406,6 +406,7 @@ def no_cache(response):
 def catalog():
     _, platforms = command_catalog()
     rules = stored_publish_rules()
+    wechat_source = video_platform_preferences(["wechat"])["wechat"]["source_declaration"]
     ordered_platforms = sorted(
         platforms.items(), key=lambda item: PLATFORM_PRIORITY.get(item[0], len(PLATFORM_PRIORITY)),
     )
@@ -428,7 +429,8 @@ def catalog():
                             "kind": field_type(action), "required": action.required,
                             "multiple": action.nargs in {"+", "*"},
                             "choices": list(action.choices or []),
-                            "default": None if action.dest == "proxy" else command.get_default(action.dest),
+                            "default": (wechat_source if platform == "wechat" and action.dest == "source_declaration"
+                                        else None if action.dest == "proxy" else command.get_default(action.dest)),
                             "help": (action.help or "").replace("%%", "%"),
                             "label": FIELD_LABELS.get(action.dest, action.dest),
                             "rule": field_rule(platform, key, action.dest, field_type(action)),
@@ -1092,6 +1094,8 @@ def command_args(platform, operation, command, directory, *, account=None):
                     argv.append(value)
         else:
             values = [account] if key == "account" and account is not None else request.form.getlist(key)
+            if platform == "wechat" and key == "source_declaration" and not values:
+                values = [video_platform_preferences(["wechat"])["wechat"]["source_declaration"]]
             if values and (values[0] != "" or action.required or key == "proxy"):
                 if action.nargs not in {"+", "*"} and len(values) != 1:
                     raise ValueError(f"{flag} 只接受一个值")
@@ -1788,6 +1792,8 @@ def note_batch_commands(parser, catalog, config, directory):
             raise ValueError("正文配图必须来自本次上传的素材")
 
     rules = stored_publish_rules()
+    wechat_source = (video_platform_preferences(["wechat"])["wechat"]["source_declaration"]
+                     if "wechat" in keys else None)
     commands = []
     for index, (platform, alias) in enumerate(targets, start=1):
         operation = "upload-note" if "upload-note" in catalog[platform].choices else "upload-article"
@@ -1795,6 +1801,8 @@ def note_batch_commands(parser, catalog, config, directory):
         settings = advanced.get(platform, {})
         if not isinstance(settings, dict):
             raise ValueError("平台设置无效")
+        if platform == "wechat":
+            settings = {"source_declaration": wechat_source, **settings}
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
             commands.append((platform, alias, None))
             continue
@@ -2013,7 +2021,7 @@ def retry_form_values(argv, directory):
         value = values.get(key)
         entry = {
             "key": key, "label": FIELD_LABELS.get(key, action.option_strings[0]),
-            "kind": kind, "required": action.required, "help": (action.help or "").replace("%%", "%"),
+            "kind": kind, "required": action.required or key == "source_declaration", "help": (action.help or "").replace("%%", "%"),
             "choices": list(action.choices or []), "multiple": action.nargs in {"+", "*"},
         }
         if kind == "file":
@@ -2117,6 +2125,8 @@ def edited_retry_command(argv, edits, directory, index):
                     raise ValueError(f"{flag} 必须是列表")
                 arguments = [flag, *map(str, value)] if value else []
             elif value is None or value == "":
+                if key == "source_declaration":
+                    raise ValueError("请选择微信公众号内容来源声明")
                 arguments = [f"{flag}="] if not spec.required and kind == "text" else []
             elif type(value) in {str, int}:
                 arguments = [f"{flag}={value}"]

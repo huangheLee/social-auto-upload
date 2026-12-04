@@ -9,7 +9,8 @@ from patchright.async_api import TimeoutError as BrowserTimeoutError
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
     COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
-    dismiss_wechat_editor_guide, open_wechat_cover_library, wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
+    dismiss_wechat_editor_guide, open_wechat_cover_library, set_wechat_source_declaration,
+    wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
@@ -58,6 +59,14 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
+    async def test_source_declaration_selects_exact_option_in_the_editor(self):
+        page = Mock()
+        select = page.locator.return_value.filter.return_value
+        select.count = AsyncMock(return_value=1)
+        select.select_option = AsyncMock()
+        await set_wechat_source_declaration(page, "个人观点，仅供参考")
+        select.select_option.assert_awaited_once_with(label="个人观点，仅供参考", timeout=5000)
+
     async def test_cover_upload_keeps_waiting_after_first_poll_times_out(self):
         library = Mock()
         library.get_by_text.return_value.filter.return_value.count = AsyncMock(return_value=0)
@@ -277,6 +286,7 @@ class WechatCliTests(unittest.TestCase):
         self.assertTrue(args.no_broadcast)
         self.assertTrue(args.prepare_only)
         self.assertEqual(args.originality, "original")
+        self.assertEqual(args.source_declaration, "个人观点，仅供参考")
 
 
 if __name__ == "__main__":

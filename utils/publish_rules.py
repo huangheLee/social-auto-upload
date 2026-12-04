@@ -2,7 +2,9 @@
 from math import ceil
 from urllib.parse import urlsplit
 
-from uploader.wechat_uploader.constants import WECHAT_ARTICLE_TITLE_MAX, WECHAT_AUTHOR_MAX, WECHAT_DIGEST_MAX
+from uploader.wechat_uploader.constants import (
+    WECHAT_ARTICLE_TITLE_MAX, WECHAT_AUTHOR_MAX, WECHAT_DIGEST_MAX, WECHAT_SOURCE_DECLARATIONS,
+)
 from uploader.zhihu_uploader.constants import (
     ZHIHU_ARTICLE_TITLE_MAX, ZHIHU_VIDEO_TITLE_MIN, ZHIHU_VIDEO_TITLE_MAX, ZHIHU_VIDEO_DESCRIPTION_MAX,
 )
@@ -37,7 +39,7 @@ FIELD_LABELS = {
     "short_title": "短标题", "author": "作者", "digest": "摘要", "content_file": "长文原稿",
     "notef": "正文文本文件", "category": "分类", "tid": "分区", "source": "信息来源",
     "source_url": "原文链接", "tags": "标签", "topics": "话题", "schedule": "定时发布",
-    "declaration": "创作声明", "originality": "原创标识", "claim_original": "声明原创",
+    "declaration": "创作声明", "source_declaration": "内容来源声明", "originality": "原创标识", "claim_original": "声明原创",
     "collection": "合集", "playlist": "播放列表", "headless": "浏览器模式", "debug": "调试模式",
     "visibility": "可见范围", "draft": "保存草稿", "no_broadcast": "不群发", "page": "公共主页",
     "upload_timeout": "上传超时", "result": "结果文件", "theme": "Markdown 主题", "proxy": "代理地址",
@@ -158,6 +160,11 @@ def validate_publish_fields(platform, action, values):
         if not minimum <= length <= maximum:
             raise ValueError(f"{FIELD_LABELS[key]}需满足：{length_rule(field_constraints(platform, action, key))} 当前 {length:g} 字")
 
+    if (platform, action) == ("wechat", "upload-article"):
+        if not values.get("prepare_only") and not values.get("cover"):
+            raise ValueError("微信公众号发表必须提供封面")
+        if "source_declaration" in values and values["source_declaration"] not in WECHAT_SOURCE_DECLARATIONS:
+            raise ValueError("请选择有效的微信公众号内容来源声明")
     if (platform, action) == ("douyin", "upload-note") and len(values.get("images") or []) > DOUYIN_NOTE_IMAGE_MAX:
         raise ValueError(f"图文最多上传 {DOUYIN_NOTE_IMAGE_MAX} 张图片")
     if (platform, action) == ("bilibili", "upload-video") and not (values.get("desc") or "").strip():
