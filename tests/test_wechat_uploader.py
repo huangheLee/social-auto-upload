@@ -61,6 +61,37 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
             await read_wechat_identity(page, timeout=0.02)
 
 
+class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clicks_footer_confirmation_before_accepting_success(self):
+        page = Mock()
+        dialogs, modal, footer, field_errors = (Mock() for _ in range(4))
+        page.locator.side_effect = [dialogs, footer, modal, field_errors]
+        modal.filter.return_value.count = AsyncMock(return_value=1)
+        dialog = modal.filter.return_value
+        footer_in_dialog, switch = Mock(), Mock()
+        dialog.locator.side_effect = [footer_in_dialog, switch]
+        qr_hint, success = Mock(), Mock()
+        page.get_by_text.side_effect = [qr_hint, success]
+        qr_hint.filter.return_value.count = AsyncMock(return_value=0)
+        success.filter.return_value.count = AsyncMock(side_effect=[0, 1])
+
+        button = footer_in_dialog.get_by_role.return_value
+        button.click = AsyncMock()
+        checkbox = switch.locator.return_value
+        checkbox.is_checked = AsyncMock(return_value=True)
+        uploader = WechatArticle.__new__(WechatArticle)
+        uploader.originality = "none"
+        uploader.broadcast = True
+
+        with patch("uploader.wechat_uploader.article.expect") as expect:
+            expect.return_value.not_to_have_class = AsyncMock()
+            await uploader.confirm_publication(page, {}, Mock(), Mock())
+
+        modal.filter.assert_called_once_with(has=footer)
+        footer_in_dialog.get_by_role.assert_called_once_with("button", name="发表", exact=True)
+        button.click.assert_awaited_once()
+
+
 class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
     async def test_failure_html_appears_in_the_log_without_session_token(self):
         html = '<div><a href="/cgi-bin/test?token=secret-token&amp;lang=zh_CN">确认</a>' + "x" * 9000 + "</div>"

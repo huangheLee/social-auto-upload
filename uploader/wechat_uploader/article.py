@@ -775,6 +775,68 @@ class WechatArticle:
             await (await chooser.value).set_files(str(self.cover))
         print(f"图片库未找到同名封面，已提交本地文件上传：{self.cover.name}", flush=True)
 
+    async def confirm_publication(self, page: Page, result: dict, result_file: Path, debug_step) -> None:
+        dialogs = page.locator(COVER_DIALOG)
+        footer = page.locator(".weui-desktop-dialog__ft .mass-send__footer")
+        publish_dialog = page.locator(".weui-desktop-dialog:visible").filter(has=footer)
+        confirm = publish_dialog.locator(".mass-send__footer").get_by_role("button", name="发表", exact=True)
+        continue_button = dialogs.get_by_role("button", name="继续发表", exact=True).filter(visible=True)
+        original_dialog = dialogs.filter(has_text=re.compile(r"原创声明|声明原创"))
+        original_label = r"^声明原创$" if self.originality == "original" else r"^(?:不声明原创|不声明|无需声明)$"
+        declare = original_dialog.get_by_role("button", name=re.compile(original_label)).filter(visible=True)
+        qr_hint = page.get_by_text(re.compile(r"扫码.*验证|管理员.*验证|请使用微信扫码")).filter(visible=True)
+        success = page.get_by_text(re.compile(
+            r"^(?:发表成功|已成功发表|文章已发表|群发成功)[！!。]?$"
+        )).filter(visible=True)
+        field_errors = page.locator(".js_error_msg:visible, .frm_msg.fail:visible").filter(has_text=re.compile(r"\S"))
+
+        declared = confirmed = continued = scan_seen = False
+        deadline = monotonic() + 30
+        while monotonic() < deadline:
+            if await success.count():
+                debug_step("已收到微信公众号发表成功提示。")
+                return
+            if await qr_hint.count():
+                if not scan_seen:
+                    scan_seen = True
+                    deadline = monotonic() + self.qr_timeout
+                    result.update(status="awaiting_admin_qr", message="请用管理员微信扫码完成验证")
+                    result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+                    print("请用管理员微信扫描页面二维码完成验证，正在等待平台确认。", flush=True)
+            elif not confirmed and await publish_dialog.count():
+                switch = publish_dialog.locator(".mass_send__notify label.weui-desktop-switch")
+                await expect(switch).not_to_have_class(re.compile(r"\bweui-desktop-switch_loading\b"), timeout=15000)
+                checkbox = switch.locator("input.weui-desktop-switch__input[type=checkbox]")
+                if await checkbox.is_checked(timeout=5000) != self.broadcast:
+                    await switch.locator(".weui-desktop-switch__box").click(timeout=5000)
+                    await expect(checkbox).to_be_checked(checked=self.broadcast, timeout=5000)
+                await confirm.click(timeout=10000)
+                confirmed = True
+                deadline = monotonic() + 30
+                debug_step("已点击微信公众号「发表」弹窗底部的「发表」，正在等待平台确认。")
+            elif not continued and await continue_button.count() == 1:
+                await continue_button.click(timeout=5000)
+                continued = True
+                deadline = monotonic() + 30
+                debug_step("已点击微信公众号「继续发表」，正在等待平台确认。")
+            elif not confirmed and not declared and await declare.count() == 1:
+                await declare.click(timeout=5000)
+                declared = True
+                deadline = monotonic() + 30
+            elif not (confirmed or continued or scan_seen) and await field_errors.count():
+                problem = "、".join(dict.fromkeys(
+                    " ".join(text.split()) for text in await field_errors.all_text_contents() if text.strip()
+                ))
+                result["status"] = "failed_before_submit"
+                raise RuntimeError(f"微信公众号表单校验未通过：{problem}")
+            await asyncio.sleep(0.25)
+
+        if scan_seen:
+            raise RuntimeError("等待管理员扫码后仍未收到微信公众号的发表结果")
+        if confirmed or continued:
+            raise RuntimeError("已点击公众号弹窗中的发表确认按钮，平台未返回明确的发表结果")
+        raise RuntimeError("编辑器已触发发表，但未完成弹窗确认，平台未返回明确的发表结果")
+
     async def main(self) -> dict:
         """填写并可发表；扫码验证由管理员完成，程序在二维码处暂停等待。"""
         self.validate_upload_args()
@@ -798,7 +860,6 @@ class WechatArticle:
             debug_step(f"启动公众号浏览器 · {'无头' if self.headless else '有头'}")
             browser = await playwright.chromium.launch(**browser_launch_kwargs(self.headless))
             page = None
-            submitted = False
             try:
                 context = await browser.new_context(
                     storage_state=str(self.account_file), timezone_id="Asia/Shanghai")
@@ -849,73 +910,16 @@ class WechatArticle:
                 else:
                     await publish.click(position=position)
                 debug_step("已触发编辑器发表，正在等待页面回应。")
-                feedback = page.locator(COVER_DIALOG).filter(
-                    has_text=re.compile(r"发表|群发|原创|扫码|验证")
-                ).or_(page.get_by_text(re.compile(r"^(?:发表成功|已发表|提交成功|扫码验证|请扫码验证)[！!。]?$")).filter(visible=True))
-                field_errors = page.locator(".js_error_msg:visible, .frm_msg.fail:visible").filter(has_text=re.compile(r"\S"))
+                await self.confirm_publication(page, result, result_file, debug_step)
+                result.update(status="submitted", success=True, message="微信公众号已确认发表")
                 try:
-                    await feedback.or_(field_errors).first.wait_for(state="visible", timeout=15000)
-                except BrowserTimeoutError as exc:
-                    if await publish.is_visible():
-                        raise RuntimeError("已触发「发表」，但页面未出现确认弹窗或成功提示，提交结果未知") from exc
-                if await field_errors.count():
-                    problem = "；".join(dict.fromkeys(
-                        " ".join(text.split()) for text in await field_errors.all_text_contents() if text.strip()
-                    ))
-                    result["status"] = "failed_before_submit"
-                    raise RuntimeError(f"微信公众号表单校验未通过：{problem}")
-
-                try:
-                    original_dialog = page.locator(COVER_DIALOG).filter(has_text=re.compile(r"原创声明|声明原创"))
-                    label = r"^声明原创$" if self.originality == "original" else r"^(?:不声明原创|不声明|无需声明)$"
-                    declare = original_dialog.get_by_role("button", name=re.compile(label)).filter(visible=True)
-                    if await declare.count() == 1:
-                        await declare.click(timeout=5000)
-                except Exception:
-                    pass
-
-                # 发表方式弹窗：群发通知开关按 --broadcast 决定。
-                try:
-                    if await page.get_by_text("发表方式", exact=False).count():
-                        if self.broadcast:
-                            toggle = page.locator('.weui-desktop-switch, [role="switch"]').first
-                            if await toggle.count() and "on" not in (await toggle.get_attribute("class") or ""):
-                                await toggle.click()
-                        await page.get_by_role("button", name="发表", exact=True).last.click()
-                        # 已开启群发通知的二次确认。
-                        continue_btn = page.get_by_role("button", name=re.compile("继续发表"))
-                        if await continue_btn.count() and await continue_btn.last.is_visible(timeout=5000):
-                            await continue_btn.last.click()
-                except Exception:
-                    pass
-
-                submitted = True
-                # 管理员扫码验证：检测到二维码后暂停等待，超时则如实报告未知。
-                try:
-                    qr_hint = page.get_by_text(re.compile("扫码.*验证|管理员.*验证"))
-                    if await qr_hint.count() and await qr_hint.first.is_visible(timeout=5000):
-                        result["status"] = "awaiting_admin_qr"
-                        result["message"] = "请用管理员微信扫码完成验证"
-                        result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-                        print("请用管理员微信扫描页面二维码完成验证；程序正在等待...", flush=True)
-                        await expect(page).to_have_url(
-                            re.compile(r"mp\.weixin\.qq\.com.*(home|appmsg)"),
-                            timeout=self.qr_timeout * 1000)
-                except Exception:
-                    pass
-
-                await page.wait_for_timeout(3000)
-                result["status"] = "submitted"
-                result["message"] = ("已提交发表；如触发扫码验证请确认已完成，"
-                                     "并到「已发表」核实发布结果")
-                result["success"] = True
-                await page.screenshot(path=str(result_file.with_suffix(".submitted.png")), full_page=True)
+                    await page.screenshot(path=str(result_file.with_suffix(".submitted.png")), full_page=True, timeout=5000)
+                except Exception as screenshot_error:
+                    debug_step(f"未能保存发表截图 · {type(screenshot_error).__name__}")
                 return result
             except Exception as exc:
                 result["error"] = str(exc)
-                if submitted:
-                    result["status"] = "submission_unknown"
-                elif result["status"] in {"preparing", "prepared"}:
+                if result["status"] in {"preparing", "prepared"}:
                     result["status"] = "failed_before_submit"
                 if self.debug and page is not None:
                     try:
