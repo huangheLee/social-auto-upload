@@ -1,11 +1,12 @@
 <template>
-  <section class="browser-view">
-    <el-button @click="open = !open">{{ open ? '收起登录窗口' : '打开浏览器登录窗口' }}</el-button>
-    <el-button type="danger" plain :disabled="ending" @click="endAuthentication">{{ ending ? '正在结束…' : '结束认证' }}</el-button>
+  <Teleport :to="actionsTarget">
+    <el-button size="small" :aria-expanded="open" @click="open = !open">{{ open ? '收起登录窗口' : '打开登录窗口' }}</el-button>
+    <el-button size="small" type="danger" plain :disabled="ending" @click="endAuthentication">{{ ending ? '正在结束…' : '结束认证' }}</el-button>
+  </Teleport>
+  <section v-if="open || endError" class="browser-view">
     <p v-if="endError" role="alert">{{ endError }}</p>
     <div v-if="open">
-      <p v-if="frame">请扫描画面里的二维码，或点击画面操作登录页面。</p>
-      <p v-else role="status">{{ browserNotice || '正在等待服务器浏览器画面…' }}</p>
+      <p v-if="!frame" role="status">{{ browserNotice || '正在等待服务器浏览器画面…' }}</p>
       <img v-if="frame" :src="frame" alt="当前账号登录页面" @click="sendClick">
       <div v-if="frame && keyboard" class="login-input">
         <input v-model="text" type="password" autocomplete="off" aria-label="发送到浏览器的文字"
@@ -25,6 +26,7 @@
 import { onUnmounted, ref, watch } from 'vue'
 
 const props = defineProps({
+  actionsTarget: { type: String, required: true },
   endpoint: { type: String, required: true },
   cancelEndpoint: { type: String, required: true },
   keyboard: Boolean,

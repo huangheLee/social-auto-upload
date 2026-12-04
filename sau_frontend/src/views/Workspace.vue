@@ -256,17 +256,19 @@
         </div>
         <p v-if="historyError" class="hint">{{ historyError }}</p>
         <p v-if="!visibleJobs.length" class="hint">执行任务后，结果会显示在这里。</p>
-        <button v-for="job in visibleJobs" :key="job.id" type="button" class="job"
-          :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
-          <span>{{ jobLabel(job) }}</span>
-          <el-tag :type="job.state === 'failed' ? 'danger' : job.state === 'running' ? 'warning' : 'success'" size="small">
-            {{ job.state === 'finished' && job.action === 'login'
-              ? '登录成功'
-              : { running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已结束认证' }[job.state] }}
-          </el-tag>
-        </button>
+        <div v-for="job in visibleJobs" :key="job.id" class="job-row" :class="{ 'selected-job': selected?.id === job.id }">
+          <button type="button" class="job" :aria-pressed="selected?.id === job.id" @click="selectedId = job.id">
+            <span>{{ jobLabel(job) }}</span>
+            <el-tag :type="job.state === 'failed' ? 'danger' : job.state === 'running' ? 'warning' : 'success'" size="small">
+              {{ job.state === 'finished' && job.action === 'login'
+                ? '登录成功'
+                : { running: '运行中', finished: '命令完成', failed: '失败', cancelled: '已结束认证' }[job.state] }}
+            </el-tag>
+          </button>
+          <div v-if="selected?.id === job.id && showLoginBrowser" :id="`login-actions-${job.id}`" class="job-actions" />
+        </div>
         <template v-if="selected">
-          <LoginBrowser v-if="selected.state === 'running' && selected.action === 'login' && catalog.find(item => item.key === selected.platform)?.actions.some(action => action.webBrowserLogin)"
+          <LoginBrowser v-if="showLoginBrowser" :actions-target="`#login-actions-${selected.id}`"
             :key="selected.id" :keyboard="selected.platform !== 'tencent'" :endpoint="`${api}/jobs/${selected.id}/login-browser`"
             :cancel-endpoint="`${api}/jobs/${selected.id}/cancel-login`" />
           <div v-if="selected.state === 'running' && qrVersion" class="login-qr">
@@ -442,6 +444,8 @@ const command = computed(() => operations.value.find(item => item.key === operat
 const visibleFields = computed(() => command.value?.fields.filter(field => field.kind !== 'output') || [])
 const running = computed(() => jobs.value.some(job => job.state === 'running'))
 const selected = computed(() => visibleJobs.value.find(job => job.id === selectedId.value) || visibleJobs.value[0])
+const showLoginBrowser = computed(() => selected.value?.state === 'running' && selected.value.action === 'login'
+  && catalog.value.find(item => item.key === selected.value.platform)?.actions.some(action => action.webBrowserLogin))
 const publishAction = computed(() => operation.value.startsWith('upload-'))
 const submitLabel = computed(() => {
   if (values.value.prepare_only) return '仅准备内容'
@@ -1040,8 +1044,11 @@ h2 { font-size: 18px; margin: 0 0 18px; }
 .busy { display: inline-block; margin-left: 10px; }
 input[type='file'], input[type='datetime-local'] { max-width: 100%; font: inherit; }
 .section-heading { display: flex; justify-content: space-between; align-items: baseline; }
-.job { display: flex; justify-content: space-between; gap: 8px; align-items: center; text-align: left; width: 100%; margin-bottom: 6px; padding: 10px; border: 1px solid #e3e8ef; border-radius: 6px; background: white; color: inherit; cursor: pointer; }
-.job[aria-pressed='true'] { border-color: #409eff; background: #f2f8ff; }
+.job-row { display: flex; flex-wrap: wrap; align-items: center; margin-bottom: 6px; border: 1px solid #e3e8ef; border-radius: 6px; background: white; }
+.selected-job { border-color: #409eff; background: #f2f8ff; }
+.job { display: flex; flex: 1 1 160px; justify-content: space-between; gap: 8px; align-items: center; text-align: left; padding: 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.job-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 10px; }
+.job-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .log { margin: 16px 0 0; padding: 14px; max-height: 420px; overflow: auto; background: #162332; color: #f2f6fa; border-radius: 8px; font-size: 12px; line-height: 1.55; white-space: pre; }
 .artifact { display: inline-block; margin: 12px 12px 0 0; color: #175eae; }
 .login-qr { margin-top: 16px; text-align: center; }
