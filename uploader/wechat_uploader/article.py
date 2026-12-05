@@ -818,21 +818,24 @@ class WechatArticle:
             elif not confirmed and await publish_dialog.count():
                 switch = publish_dialog.locator(".mass_send__notify label.weui-desktop-switch")
                 checkbox = switch.locator("input.weui-desktop-switch__input[type=checkbox]")
-                if await checkbox.is_checked(timeout=5000) != self.broadcast:
-                    try:
-                        if not await checkbox.is_enabled(timeout=5000):
-                            quota = publish_dialog.locator(".multi-sent__notice_time").get_by_text(
-                                re.compile(r"今天没有通知次数|本月还有\s*0\s*次通知次数")
-                            ).filter(visible=True).first
-                            if self.broadcast and await quota.is_visible():
-                                raise RuntimeError("微信公众号群发通知次数已用完。若只需在公众号主页发表，可开启「关闭群发通知」后重试")
-                            raise RuntimeError("微信公众号「群发通知」开关不可用，无法按任务设置发表")
-                        await switch.locator(".weui-desktop-switch__box").click(timeout=5000)
-                        await expect(checkbox).to_be_checked(checked=self.broadcast, timeout=5000)
-                    except Exception:
-                        result["status"] = "failed_before_submit"
-                        raise
-                debug_step(f"已核对微信公众号「群发通知」：{'开启' if self.broadcast else '关闭'}。")
+                try:
+                    broadcast = await checkbox.is_checked(timeout=5000)
+                    if broadcast != self.broadcast and await checkbox.is_enabled(timeout=5000):
+                        try:
+                            await switch.locator(".weui-desktop-switch__box").click(timeout=5000)
+                            await expect(checkbox).to_be_checked(checked=self.broadcast, timeout=5000)
+                            broadcast = self.broadcast
+                        except (AssertionError, BrowserError):
+                            broadcast = await checkbox.is_checked(timeout=5000)
+                    if broadcast and not self.broadcast:
+                        raise RuntimeError("微信公众号「群发通知」无法关闭，已停止发表")
+                except Exception:
+                    result["status"] = "failed_before_submit"
+                    raise
+                if self.broadcast and not broadcast:
+                    print("微信公众号群发通知未能启用，已跳过通知，继续在公众号主页发表。", flush=True)
+                result["broadcast"] = broadcast
+                debug_step(f"已核对微信公众号「群发通知」：{'开启' if broadcast else '关闭'}。")
                 await confirm.click(timeout=10000)
                 confirmed = True
                 deadline = monotonic() + 30

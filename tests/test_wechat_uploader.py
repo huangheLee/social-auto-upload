@@ -71,21 +71,23 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_resumes_checking_success_after_scan_redirect(self):
         await self.check_publication_confirmation(broadcast=True, scan_redirect=True)
 
-    async def test_exhausted_quota_stops_before_publishing_when_broadcast_requested(self):
+    async def test_exhausted_quota_skips_notifications_when_broadcast_requested(self):
         await self.check_publication_confirmation(broadcast=True, quota_exhausted=True)
 
     async def test_exhausted_quota_allows_publishing_when_notifications_are_off(self):
         await self.check_publication_confirmation(broadcast=False, quota_exhausted=True)
 
-    async def check_publication_confirmation(self, broadcast, scan_redirect=False, quota_exhausted=False):
+    async def test_notification_toggle_failure_still_publishes_when_unchecked(self):
+        await self.check_publication_confirmation(broadcast=True, toggle_failed=True)
+
+    async def check_publication_confirmation(self, broadcast, scan_redirect=False, quota_exhausted=False, toggle_failed=False):
         page = Mock()
         dialogs, modal, footer, field_errors = (Mock() for _ in range(4))
         page.locator.side_effect = [dialogs, footer, modal, field_errors]
         modal.filter.return_value.count = AsyncMock(return_value=1)
         dialog = modal.filter.return_value
-        footer_in_dialog, switch, quota = Mock(), Mock(), Mock()
-        dialog.locator.side_effect = [footer_in_dialog, switch, quota]
-        quota.get_by_text.return_value.filter.return_value.first.is_visible = AsyncMock(return_value=True)
+        footer_in_dialog, switch = Mock(), Mock()
+        dialog.locator.side_effect = [footer_in_dialog, switch]
         qr_hint, success = Mock(), Mock()
         page.get_by_text.side_effect = [qr_hint, success]
         qr_hint.filter.return_value.count = AsyncMock(return_value=0)
@@ -100,7 +102,7 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
         button = footer_in_dialog.get_by_role.return_value
         button.click = AsyncMock()
         checkbox = Mock(
-            is_checked=AsyncMock(return_value=not quota_exhausted),
+            is_checked=AsyncMock(return_value=not (quota_exhausted or toggle_failed)),
             is_enabled=AsyncMock(return_value=not quota_exhausted),
         )
         switch_box = Mock(click=AsyncMock())
@@ -110,23 +112,22 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
         uploader.broadcast = broadcast
         uploader.qr_timeout = 30
 
-        with patch("uploader.wechat_uploader.article.expect") as expect:
+        output = StringIO()
+        with patch("uploader.wechat_uploader.article.expect") as expect, redirect_stdout(output):
             check_state = expect.return_value.to_be_checked = AsyncMock()
+            if toggle_failed:
+                check_state.side_effect = AssertionError("checkbox stayed unchecked")
             result = {}
-            if quota_exhausted and broadcast:
-                with self.assertRaisesRegex(RuntimeError, "群发通知次数已用完"):
-                    await uploader.confirm_publication(page, result, Mock(), Mock())
-                self.assertEqual(result["status"], "failed_before_submit")
-                switch_box.click.assert_not_awaited()
-                button.click.assert_not_awaited()
-                return
             await uploader.confirm_publication(page, result, Mock(), Mock())
-            if broadcast or quota_exhausted:
+            self.assertEqual(result["broadcast"], broadcast and not (quota_exhausted or toggle_failed))
+            if broadcast and (quota_exhausted or toggle_failed):
+                self.assertIn("已跳过通知", output.getvalue())
+            if (broadcast or quota_exhausted) and not toggle_failed:
                 expect.assert_not_called()
                 switch_box.click.assert_not_awaited()
             else:
                 expect.assert_called_once_with(checkbox)
-                check_state.assert_awaited_once_with(checked=False, timeout=5000)
+                check_state.assert_awaited_once_with(checked=broadcast, timeout=5000)
                 switch_box.click.assert_awaited_once()
 
         modal.filter.assert_called_once_with(has=footer)
