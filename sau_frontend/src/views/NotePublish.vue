@@ -31,9 +31,8 @@
         <p v-if="!isMulti && hasImageNotes" class="hint body-count">
           {{ imageNotePlatforms.map(item => item.label).join('、') }}正文最多 {{ shortBodyLimit }} 字 · {{ articleBodyLength }} / {{ shortBodyLimit }}
         </p>
-        <section v-if="isMulti || hasImageNotes" class="gallery" aria-labelledby="note-images-label" v-file-drop="submitting ? null : addImages">
+        <section v-if="isMulti" class="gallery" aria-labelledby="note-images-label" v-file-drop="submitting ? null : addImages">
           <h2 id="note-images-label">作品图片 <span v-if="imagesRequired" class="required">必填</span></h2>
-          <small v-if="!isMulti" class="hint">封面、正文插图和此处添加的图片会用于多图平台。</small>
           <label for="note-images" class="image-picker">拖入图片，或点击选择多张图片</label>
           <input id="note-images" class="visually-hidden" type="file" :accept="imageAccept" multiple :disabled="submitting"
             @change="addImages([...$event.target.files]); $event.target.value = ''">
@@ -237,11 +236,7 @@ const editor = useEditor({
 const inlinePicker = ref()
 const cover = ref()
 const coverUrl = ref('')
-const modeImages = reactive({ multi: [], article: [] })
-const images = computed({
-  get: () => modeImages[mode.value],
-  set: value => { modeImages[mode.value] = value },
-})
+const images = ref([])
 const originalPicker = ref()
 const original = ref()
 const attachments = ref([])
@@ -372,8 +367,8 @@ function clearInlineImages() {
 }
 function resetNoteDraft() {
   title.value = ''
-  clearImages()
   if (isMulti.value) {
+    clearImages()
     shortBody.value = ''
   } else {
     editor.value?.commands.clearContent()
@@ -578,9 +573,9 @@ async function submitDraft() {
   const { html, text, files } = isMulti.value || (original.value && !hasImageNotes.value)
     ? { html: '', text: isMulti.value ? shortBody.value.trim() : '', files: new Map() }
     : await documentContent()
-  const noteImages = [!isMulti.value && cover.value, ...files.values(), ...images.value].filter(Boolean)
+  const noteImages = isMulti.value ? images.value : [cover.value, ...files.values()].filter(Boolean)
   if (imagesRequired.value && !noteImages.length) {
-    error.value = '请至少上传一张作品图片'
+    error.value = isMulti.value ? '请至少上传一张作品图片' : '所选多图平台需要图片，请添加封面或在正文中插图'
     return
   }
   const advanced = {}
@@ -615,7 +610,7 @@ async function submitDraft() {
     title: title.value, body: text, html, advanced }))
   data.append('confirmed', '1')
   if (!isMulti.value && cover.value) data.append('cover', cover.value)
-  if (hasImageNotes.value) {
+  if (isMulti.value) {
     for (const image of images.value) data.append('images', image.file)
   }
   if (hasArticleTargets.value && original.value) {
@@ -654,9 +649,7 @@ onUnmounted(() => {
   clearInterval(timer)
   clearCover()
   clearInlineImages()
-  for (const gallery of Object.values(modeImages)) {
-    for (const image of gallery) URL.revokeObjectURL(image.url)
-  }
+  clearImages()
 })
 </script>
 

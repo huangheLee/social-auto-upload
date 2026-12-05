@@ -1911,6 +1911,8 @@ def note_batch_commands(parser, catalog, config, directory):
             or set(map(tuple, confirmed)) != set(targets)):
         raise ValueError("分组账号已变更，请刷新后重新确认发布范围")
 
+    if mode == "article" and request.files.getlist("images"):
+        raise ValueError("长文模式的图片请添加到正文或封面")
     cover = request.files.get("cover")
     cover_path = save_file(cover, directory / "cover") if cover and cover.filename else None
     image_paths = [

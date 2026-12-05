@@ -907,18 +907,21 @@ class WebWorkspaceTests(unittest.TestCase):
                       "targets": [["wechat", "test"], ["kuaishou", "test"]], "title": "混合投稿",
                       "body": "字" * 501, "html": '<p>短正文</p><img src="images/inline.png">'}
 
-            def submit():
+            def submit(**files):
                 return self.client.post("/web/note-batches", headers=self.headers, data={
                     "confirmed": "1", "config": json.dumps(config),
                     "cover": (io.BytesIO(b"cover"), "cover.jpg"),
                     "inline_images": (io.BytesIO(b"inline"), "inline.png"),
-                    "images": (io.BytesIO(b"extra"), "extra.png"),
+                    **files,
                 })
 
             response = submit()
             self.assertEqual(response.status_code, 400)
             self.assertIn("正文最多 500 字", response.get_json()["error"])
             config["body"] = "短正文"
+            response = submit(images=(io.BytesIO(b"extra"), "extra.png"))
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("长文模式的图片请添加到正文或封面", response.get_json()["error"])
             response = submit()
             self.assertEqual(response.status_code, 202, response.get_json())
             try:
@@ -931,8 +934,9 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(note[1], "upload-note")
                 self.assertIn("--note=短正文", note)
                 index = note.index("--images")
-                self.assertEqual([Path(value).name for value in note[index + 1:index + 4]],
-                                 ["cover.jpg", "inline.png", "extra.png"])
+                image_args = note[index + 1:]
+                self.assertEqual([Path(value).name for value in image_args if Path(value).is_file()],
+                                 ["cover.jpg", "inline.png"])
             finally:
                 for job in jobs.values():
                     job["temp"].cleanup()
