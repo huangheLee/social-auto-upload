@@ -5,9 +5,10 @@
       <el-tab-pane label="基础" name="base">
         <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。选择 AI 生成时使用平台对应的作者声明。「发布确认」设为「需要」时，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
-          :data="orderedPlatforms" row-key="key" :row-class-name="platformRowClass" border>
+          :data="orderedPlatforms" row-key="key" :row-class-name="platformRowClass"
+          :cell-class-name="platformCellClass" border>
           <el-table-column v-for="field in orderedColumns" :key="field.key" :label="field.label"
-            :class-name="`order-column-${field.key}`" :min-width="columnWidths[field.key] || 115">
+            :column-key="field.key" :class-name="`order-column-${field.key}`" :min-width="columnWidths[field.key] || 115">
             <template #header>
               <div class="platform-settings-cell">
                 <OrderHandle v-if="orderedColumns.length > 1" :label="`拖动排序列 ${field.label}`"
@@ -24,6 +25,7 @@
                 <span>{{ row.label }}</span>
               </div>
               <PlatformSettingCell v-else :value="displayedSetting(row, field.key)" :label="`${row.label} ${field.label}`"
+                :display-label="declarationLabel(row, field.key)"
                 :options="row.choices[field.key]" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
                 :muted-values="mutedSettingValues[field.key]"
                 @change="saveSetting(row, field.key, $event)" />
@@ -71,8 +73,13 @@ const loadingConstraints = ref(false)
 const constraintsError = ref('')
 const platforms = ref([])
 const fields = ref([])
-const mutedSettingValues = { originality: ['no', 'none'], admin_confirmation: ['no'] }
-const columnWidths = { platform: 140, author_declaration: 240, multi_device_online: 150, cover_aspect_ratio: 145 }
+const declarationFields = new Set(['source_declaration', 'author_declaration'])
+const mutedSettingValues = {
+  originality: ['no', 'none'], admin_confirmation: ['no'],
+  author_declaration: ['none'], source_declaration: ['none'],
+}
+const columnWidths = { platform: 140, login_identity_verification: 145, source_declaration: 145,
+  multi_device_online: 150, cover_aspect_ratio: 145 }
 const columns = computed(() => [{ key: 'platform', label: '平台' },
   ...fields.value.filter(field => field.key !== 'allow_download')])
 const rowOrder = useListOrder('platform-settings:rows', platforms, row => row.key)
@@ -96,6 +103,14 @@ const visibleError = computed(() => {
 
 function platformRowClass({ row }) {
   return row.settings.enabled === 'no' ? 'platform-disabled-row' : ''
+}
+
+function declarationLabel(row, field) {
+  if (declarationFields.has(field)) return row.settings[field] === 'none' ? '无' : '有'
+}
+
+function platformCellClass({ row, column }) {
+  return declarationLabel(row, column.columnKey) === '无' ? 'platform-no-declaration' : ''
 }
 
 function displayedSetting(row, field) {
@@ -166,6 +181,10 @@ onActivated(() => {
   color: var(--el-text-color-secondary);
   --el-table-tr-bg-color: var(--el-fill-color-light);
   --el-table-row-hover-bg-color: var(--el-fill-color);
+}
+.platform-settings :deep(.el-table td.platform-no-declaration),
+.platform-settings :deep(.el-table tr:hover > td.platform-no-declaration) {
+  background-color: var(--el-fill-color-light);
 }
 .video-download-settings { max-width: 420px; margin-bottom: 16px; }
 </style>

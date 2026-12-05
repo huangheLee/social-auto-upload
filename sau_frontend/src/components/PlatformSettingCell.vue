@@ -1,6 +1,6 @@
 <template>
   <div class="setting-cell">
-    <span :class="{ muted: mutedValues.includes(value) }">{{ options.find(option => option.value === value)?.label }}</span>
+    <span :class="{ muted: mutedValues.includes(value) }">{{ displayLabel ?? options.find(option => option.value === value)?.label }}</span>
     <el-dropdown v-if="editable && options.length > 1" class="setting-editor" trigger="click" :disabled="disabled"
       @command="emit('change', $event)">
       <button type="button" class="edit-setting" :aria-label="`编辑 ${label}`" :title="`编辑 ${label}`"
@@ -24,6 +24,7 @@ import { EditPen } from '@element-plus/icons-vue'
 
 defineProps({
   value: String,
+  displayLabel: String,
   label: String,
   options: { type: Array, required: true },
   editable: Boolean,

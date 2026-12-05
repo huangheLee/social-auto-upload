@@ -23,6 +23,7 @@ AI_DECLARATIONS = {
 
 FIELDS = {
     "enabled": ("启用", "yes"),
+    "login_identity_verification": ("登录实名认证", "no"),
     "allow_download": ("允许下载", "no"),
     "originality": ("原创标识", "yes"),
     "author_declaration": ("作者声明", NONE),
@@ -48,7 +49,7 @@ MANAGED_ARGUMENTS = {
 
 
 def field_options(platform, field):
-    if field in {"enabled", "admin_confirmation"}:
+    if field in {"enabled", "login_identity_verification", "admin_confirmation"}:
         return ("yes", "no")
     if field == "source_declaration" and platform == "wechat":
         return WECHAT_SOURCE_DECLARATIONS

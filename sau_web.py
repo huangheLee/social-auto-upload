@@ -280,7 +280,8 @@ def save_video_platform_preferences(platform):
         return jsonify(error="请选择有效的平台"), 400
     body = request.get_json(silent=True)
     previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {
-        "enabled", "multi_device_online", "cover_aspect_ratio", "source_declaration", "admin_confirmation",
+        "enabled", "login_identity_verification", "multi_device_online", "cover_aspect_ratio", "source_declaration",
+        "admin_confirmation",
     }
     if (not isinstance(body, dict) or not previous_fields <= body.keys() <= VIDEO_PLATFORM_FIELDS.keys()
             or any(value not in field_options(platform, field) for field, value in body.items())):
