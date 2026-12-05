@@ -1,4 +1,5 @@
 """微信公众号 uploader 的纯逻辑与 CLI 注册验证（不依赖真实浏览器）。"""
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -12,7 +13,8 @@ from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
     COVER_PREVIEW, EDUCATION_DIALOG, WechatArticle, build_article_url, confirm_wechat_cover_preview,
     confirm_wechat_cover_upload_ready,
-    dismiss_wechat_editor_guide, log_wechat_failure_html, open_wechat_cover_library, set_wechat_source_declaration,
+    dismiss_wechat_editor_guide, find_recent_wechat_publication, log_wechat_failure_html, open_wechat_cover_library,
+    set_wechat_source_declaration,
     prepare_wechat_square_cover, wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
@@ -80,7 +82,34 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_notification_toggle_failure_still_publishes_when_unchecked(self):
         await self.check_publication_confirmation(broadcast=True, toggle_failed=True)
 
-    async def check_publication_confirmation(self, broadcast, scan_redirect=False, quota_exhausted=False, toggle_failed=False):
+    async def test_scan_can_finish_from_published_record_without_success_toast(self):
+        await self.check_publication_confirmation(broadcast=False, published_record=True)
+
+    async def test_publication_lookup_ignores_older_articles_and_non_article_links(self):
+        url = "https://mp.weixin.qq.com/s/current"
+
+        def record(time, title, link):
+            return {"publish_info": json.dumps({
+                "sent_info": {"time": time}, "appmsgex": [{"title": title, "link": link}],
+            })}
+
+        records = [
+            record(100, "文章 &amp; 标题", "https://mp.weixin.qq.com/s/old"),
+            record(200, "别的文章", "https://mp.weixin.qq.com/s/other"),
+            record(200, "文章 &amp; 标题", "https://mp.weixin.qq.com/cgi-bin/appmsg"),
+            record(200, "文章 &amp; 标题", url),
+        ]
+        response = Mock(ok=True, dispose=AsyncMock(), json=AsyncMock(side_effect=[
+            {"publish_page": json.dumps({"publish_list": records[:-1]})},
+            {"publish_page": json.dumps({"publish_list": records})},
+        ]))
+        page = Mock(request=Mock(get=AsyncMock(return_value=response)))
+        self.assertIsNone(await find_recent_wechat_publication(page, "123456", "文章 & 标题", 190))
+        self.assertEqual(await find_recent_wechat_publication(page, "123456", "文章 & 标题", 190), url)
+        self.assertEqual(response.dispose.await_count, 2)
+
+    async def check_publication_confirmation(self, broadcast, scan_redirect=False, quota_exhausted=False,
+                                             toggle_failed=False, published_record=False):
         page = Mock()
         dialogs, modal, footer, field_errors = (Mock() for _ in range(4))
         page.locator.side_effect = [dialogs, footer, modal, field_errors]
@@ -98,6 +127,10 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
                 0, 0, BrowserError("Locator.count: Execution context was destroyed, most likely because of a navigation."),
                 0, 1,
             ]
+        if published_record:
+            qr_hint.filter.return_value.count.side_effect = [0, 1, 0]
+            success.filter.return_value.count.side_effect = None
+            success.filter.return_value.count.return_value = 0
 
         button = footer_in_dialog.get_by_role.return_value
         button.click = AsyncMock()
@@ -111,14 +144,21 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
         uploader.originality = "none"
         uploader.broadcast = broadcast
         uploader.qr_timeout = 30
+        uploader.title = "示例文章"
 
         output = StringIO()
-        with patch("uploader.wechat_uploader.article.expect") as expect, redirect_stdout(output):
+        public_url = "https://mp.weixin.qq.com/s/current"
+        with patch("uploader.wechat_uploader.article.expect") as expect, patch(
+            "uploader.wechat_uploader.article.find_recent_wechat_publication", AsyncMock(return_value=public_url),
+        ) as lookup, redirect_stdout(output):
             check_state = expect.return_value.to_be_checked = AsyncMock()
             if toggle_failed:
                 check_state.side_effect = AssertionError("checkbox stayed unchecked")
             result = {}
-            await uploader.confirm_publication(page, result, Mock(), Mock())
+            await uploader.confirm_publication(page, result, Mock(), Mock(), token="123456" if published_record else "")
+            if published_record:
+                self.assertEqual(result["public_url"], public_url)
+                lookup.assert_awaited_once()
             self.assertEqual(result["broadcast"], broadcast and not (quota_exhausted or toggle_failed))
             if broadcast and (quota_exhausted or toggle_failed):
                 self.assertIn("已跳过通知", output.getvalue())

@@ -11,8 +11,10 @@ import base64
 import json
 import re
 from datetime import datetime
+from html import unescape
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from patchright.async_api import Error as BrowserError, Page, TimeoutError as BrowserTimeoutError, async_playwright, expect
@@ -61,6 +63,49 @@ COVER_PREVIEW = r"""boxes => [...new Set(boxes.flatMap(box => {
     return sources.filter(Boolean);
 }))]"""
 FAILURE_HTML_LIMIT = 48_000
+
+
+async def find_recent_wechat_publication(page: Page, token: str, title: str, submitted_at: int) -> str | None:
+    response = None
+    try:
+        response = await page.request.get("https://mp.weixin.qq.com/cgi-bin/appmsgpublish", params={
+            "sub": "list", "search_field": "null", "begin": 0, "count": 10, "query": "",
+            "type": "101_1", "free_publish_type": 1, "sub_action": "list_ex",
+            "token": token, "lang": "zh_CN", "f": "json", "ajax": 1,
+        }, headers={"Referer": build_article_url(token), "X-Requested-With": "XMLHttpRequest"},
+            timeout=3500, max_redirects=0)
+        if not response.ok:
+            return None
+        records = json.loads((await response.json())["publish_page"])["publish_list"]
+    except (BrowserError, ValueError, KeyError, TypeError):
+        return None
+    finally:
+        if response is not None:
+            try:
+                await response.dispose()
+            except BrowserError:
+                pass
+
+    if not isinstance(records, list):
+        return None
+    for record in records:
+        try:
+            info = json.loads(record["publish_info"])
+            sent_at = (info.get("sent_info") or {}).get("time")
+            for article in info["appmsgex"]:
+                if " ".join(unescape(article["title"]).split()) != " ".join(title.split()):
+                    continue
+                timestamp = int(sent_at or article.get("create_time") or 0)
+                if timestamp < submitted_at:
+                    continue
+                link = article["link"]
+                parsed = urlsplit(link)
+                if (parsed.scheme in {"http", "https"} and parsed.netloc == "mp.weixin.qq.com"
+                        and (parsed.path == "/s" or parsed.path.startswith("/s/"))):
+                    return link
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return None
 
 
 async def log_wechat_failure_html(page: Page) -> None:
@@ -775,7 +820,7 @@ class WechatArticle:
             await (await chooser.value).set_files(str(self.cover))
         print(f"图片库未找到同名封面，已提交本地文件上传：{self.cover.name}", flush=True)
 
-    async def confirm_publication(self, page: Page, result: dict, result_file: Path, debug_step) -> None:
+    async def confirm_publication(self, page: Page, result: dict, result_file: Path, debug_step, *, token: str = "") -> None:
         dialogs = page.locator(COVER_DIALOG)
         footer = page.locator(".weui-desktop-dialog__ft .mass-send__footer")
         publish_dialog = page.locator(".weui-desktop-dialog:visible").filter(has=footer)
@@ -786,12 +831,15 @@ class WechatArticle:
         declare = original_dialog.get_by_role("button", name=re.compile(original_label)).filter(visible=True)
         qr_hint = page.get_by_text(re.compile(r"扫码.*验证|管理员.*验证|请使用微信扫码")).filter(visible=True)
         success = page.get_by_text(re.compile(
-            r"^(?:发表成功|已成功发表|文章已发表|群发成功)[！!。]?$"
+            r"^(?:发表成功|发布成功|已成功发表|(?:文章|内容)已发表|群发成功)[！!。]?$"
         )).filter(visible=True)
         field_errors = page.locator(".js_error_msg:visible, .frm_msg.fail:visible").filter(has_text=re.compile(r"\S"))
 
         declared = confirmed = continued = scan_seen = False
+        scan_dialog_closed = False
+        submitted_at = int(time())
         deadline = monotonic() + 30
+        next_record_check = monotonic() + 10
         while monotonic() < deadline:
             try:
                 if await success.count():
@@ -804,8 +852,18 @@ class WechatArticle:
                 # A successful scan can replace the editor while a locator query is in flight.
                 await asyncio.sleep(0.25)
                 continue
+            if scan_seen and not qr_visible and not scan_dialog_closed:
+                scan_dialog_closed = True
+                next_record_check = monotonic()
+                debug_step("扫码弹窗已关闭，正在核对微信公众号发表记录。")
+            if token and (confirmed or continued or scan_seen) and monotonic() >= next_record_check:
+                public_url = await find_recent_wechat_publication(page, token, self.title, submitted_at)
+                if public_url:
+                    result["public_url"] = public_url
+                    debug_step("已在微信公众号发表记录中核实本次文章。")
+                    return
+                next_record_check = monotonic() + 10
             if scan_seen and not qr_visible:
-                # The QR step has started. Keep checking for a result through the redirect.
                 await asyncio.sleep(0.25)
                 continue
             if qr_visible:
@@ -857,6 +915,8 @@ class WechatArticle:
                 raise RuntimeError(f"微信公众号表单校验未通过：{problem}")
             await asyncio.sleep(0.25)
 
+        if scan_dialog_closed:
+            result["status"] = "submission_unknown"
         if scan_seen:
             raise RuntimeError("等待管理员扫码后仍未收到微信公众号的发表结果")
         if confirmed or continued:
@@ -936,7 +996,7 @@ class WechatArticle:
                 else:
                     await publish.click(position=position)
                 debug_step("已触发编辑器发表，正在等待页面回应。")
-                await self.confirm_publication(page, result, result_file, debug_step)
+                await self.confirm_publication(page, result, result_file, debug_step, token=token)
                 result.update(status="submitted", success=True, message="微信公众号已确认发表")
                 try:
                     await page.screenshot(path=str(result_file.with_suffix(".submitted.png")), full_page=True, timeout=5000)
