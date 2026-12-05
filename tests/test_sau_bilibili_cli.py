@@ -93,7 +93,9 @@ class BilibiliCliTests(unittest.TestCase):
             account.write_text(original, encoding="utf-8")
             with patch("sau_commands.bilibili.resolve_account_file", return_value=account), patch(
                 "sau_commands.bilibili.run_biliup_command",
-            ) as biliup, patch("uploader.bilibili_uploader.session.requests.get") as get:
+            ) as biliup, patch("uploader.bilibili_uploader.session.requests.get") as get, patch(
+                "sau_commands.bilibili.check_article_session", new=AsyncMock(return_value=True),
+            ) as browser_check:
                 get.side_effect = [
                     Mock(status_code=200, json=Mock(return_value={"code": 0, "data": {"isLogin": True}})),
                     Mock(status_code=200, json=Mock(return_value={"code": -101})),
@@ -104,8 +106,9 @@ class BilibiliCliTests(unittest.TestCase):
                 self.assertFalse(asyncio.run(sau_commands.bilibili.check_bilibili_account("test")))
                 with self.assertRaisesRegex(RuntimeError, "服务器网络"):
                     asyncio.run(sau_commands.bilibili.check_bilibili_account("test"))
-                with self.assertRaisesRegex(RuntimeError, "HTTP 412"):
-                    asyncio.run(sau_commands.bilibili.check_bilibili_account("test"))
+                browser_check.assert_not_awaited()
+                self.assertTrue(asyncio.run(sau_commands.bilibili.check_bilibili_account("test")))
+                browser_check.assert_awaited_once_with(account)
                 biliup.assert_not_called()
             self.assertEqual(account.read_text(encoding="utf-8"), original)
 

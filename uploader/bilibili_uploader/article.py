@@ -1,5 +1,6 @@
 """Publish a column through Bilibili's creator editor."""
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
@@ -8,7 +9,7 @@ from uuid import uuid4
 from patchright.async_api import Error as BrowserError, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
-from uploader.bilibili_uploader.session import read_biliup_cookies
+from uploader.bilibili_uploader.session import BilibiliLoginRequired, read_biliup_cookies
 from utils.article_render import load_article
 from utils.login_browser_view import start_task_browser_view, web_login_launch_options
 
@@ -25,7 +26,7 @@ async def wait_for_article_editor(page, timeout=30):
         for frame in page.frames:
             address = urlsplit(frame.url)
             if address.scheme == "https" and address.hostname == "passport.bilibili.com":
-                raise RuntimeError("B 站专栏编辑器需要登录，请在账号集成中重新扫码")
+                raise BilibiliLoginRequired("B 站专栏编辑器需要登录，请在账号集成中重新扫码")
             if address.scheme != "https" or address.netloc != "member.bilibili.com":
                 continue
             try:
@@ -169,9 +170,8 @@ async def confirm_article(page, frame, prepare_only):
     raise RuntimeError(f"已点击 B 站「{label}」，平台结果未确认，请先在创作中心核对稿件")
 
 
-async def submit_article(account_file, *, title, content_file, cover=None, originality="none",
-                         prepare_only=False, headless=True):
-    document = load_article(content_file)
+@asynccontextmanager
+async def open_article_editor(account_file, *, headless=True, preview=False):
     cookies = read_article_cookies(account_file)
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(**web_login_launch_options(
@@ -181,15 +181,33 @@ async def submit_article(account_file, *, title, content_file, cover=None, origi
             context = await browser.new_context()
             await context.add_cookies(cookies)
             page = await context.new_page()
-            start_task_browser_view(page, "bilibili")
+            if preview:
+                start_task_browser_view(page, "bilibili")
             print("正在打开 B 站创作者中心专栏编辑器。", flush=True)
             response = await page.goto(ARTICLE_EDITOR, wait_until="domcontentloaded", timeout=35000)
-            if urlsplit(page.url).netloc != "member.bilibili.com":
-                raise RuntimeError("B 站专栏编辑器跳转到了登录页，请在账号集成中重新扫码")
+            address = urlsplit(page.url)
+            if address.hostname == "passport.bilibili.com":
+                raise BilibiliLoginRequired("B 站专栏编辑器跳转到了登录页，请在账号集成中重新扫码")
+            if address.scheme != "https" or address.netloc != "member.bilibili.com":
+                raise RuntimeError("B 站专栏编辑器跳转到未知页面，无法确认登录状态")
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"B 站专栏编辑器返回 HTTP {response.status}")
-            frame = await wait_for_article_editor(page)
-            await fill_article(page, frame, title.strip(), document, cover, originality)
-            await confirm_article(page, frame, prepare_only)
+            yield page, await wait_for_article_editor(page)
         finally:
             await browser.close()
+
+
+async def check_article_session(account_file):
+    try:
+        async with open_article_editor(account_file):
+            return True
+    except BilibiliLoginRequired:
+        return False
+
+
+async def submit_article(account_file, *, title, content_file, cover=None, originality="none",
+                         prepare_only=False, headless=True):
+    document = load_article(content_file)
+    async with open_article_editor(account_file, headless=headless, preview=True) as (page, frame):
+        await fill_article(page, frame, title.strip(), document, cover, originality)
+        await confirm_article(page, frame, prepare_only)

@@ -8,6 +8,14 @@ import requests
 ACCOUNT_INFO_URL = "https://api.bilibili.com/x/web-interface/nav"
 
 
+class BilibiliAccountCheckBlocked(RuntimeError):
+    pass
+
+
+class BilibiliLoginRequired(RuntimeError):
+    pass
+
+
 def read_biliup_cookies(account_file):
     try:
         stored = json.loads(Path(account_file).read_text(encoding="utf-8"))
@@ -28,6 +36,8 @@ def check_biliup_session(account_file):
         )
     except requests.RequestException:
         raise RuntimeError("连接 B 站登录状态接口失败，请检查服务器网络后重试") from None
+    if response.status_code == 412:
+        raise BilibiliAccountCheckBlocked("B 站登录状态接口返回 HTTP 412")
     if response.status_code != 200:
         raise RuntimeError(f"B 站登录状态接口返回 HTTP {response.status_code}，无法确认会话状态")
     try:
