@@ -389,7 +389,7 @@ async function removeRow() {
 }
 
 const imageFields = new Set(['thumbnail', 'thumbnail_landscape', 'thumbnail_portrait', 'cover', 'images'])
-const internalFields = new Set(['proxy', 'upload_timeout', 'prepare_only', 'result', 'output', 'overwrite', 'debug'])
+const internalFields = new Set(['proxy', 'upload_timeout', 'prepare_only', 'result', 'output', 'overwrite', 'debug', 'draft', 'headless'])
 const platforms = computed(() => props.catalog.flatMap(platform => {
   const action = props.kind === 'video'
     ? platform.actions.find(action => action.key === 'upload-video')
@@ -469,6 +469,8 @@ const rows = computed(() => {
   for (const platform of platforms.value) {
     for (const field of platform.fields) {
       if (props.kind === 'video' && field.key === 'short_title') continue
+      if (props.kind === 'video' && ['thumbnail_landscape', 'thumbnail_portrait'].includes(field.key)) continue
+      if (props.kind === 'video' && ['account', 'tags', 'category', 'allow_download'].includes(field.key)) continue
       if (internalFields.has(field.key) || byKey.get(field.key)?.cells[platform.key]) continue
       const category = fieldCategory(field)
       if (!byKey.has(field.key)) byKey.set(field.key, { key: field.key, label: field.label, category, cells: {} })
