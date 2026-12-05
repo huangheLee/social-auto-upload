@@ -3,12 +3,14 @@ from html import escape
 import json
 from mimetypes import guess_type
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
 from utils.article_render import load_article
 
 CREATIVE_API = "https://api.bilibili.com/x/article/creative/"
+UPLOAD_IMAGE_API = "https://api.bilibili.com/x/dynamic/feed/draw/upload_bfs"
 ARTICLE_EDITOR = "https://member.bilibili.com/platform/upload/text"
 
 
@@ -27,9 +29,9 @@ def article_categories():
         raise RuntimeError("暂时无法读取 B 站专栏分类") from exc
 
 
-def article_request(session, endpoint, *, files=None, **data):
+def article_request(session, url, *, files=None, **data):
     try:
-        response = session.post(CREATIVE_API + endpoint, data=data, files=files, timeout=30, allow_redirects=False)
+        response = session.post(url, data=data, files=files, timeout=30, allow_redirects=False)
         if response.status_code == 412:
             raise RuntimeError("B 站拒绝了专栏请求（HTTP 412），请在创作中心检查该账号能否正常投稿")
         if response.status_code != 200:
@@ -49,11 +51,13 @@ def upload_article_image(session, image, csrf):
     if mime not in {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"}:
         raise ValueError(f"B 站不支持该图片格式：{image.name}")
     with image.open("rb") as stream:
-        data = article_request(session, "article/upcover", csrf=csrf, files={"binary": (image.name, stream, mime)})
-    url = data.get("url") or data.get("image_url")
-    if not isinstance(url, str) or not url.startswith(("https://", "http://", "//")):
+        data = article_request(session, UPLOAD_IMAGE_API, csrf=csrf, biz="new_dyn", category="daily",
+                               files={"file_up": (image.name, stream, mime)})
+    url = data.get("image_url")
+    parsed = urlsplit(url) if isinstance(url, str) else None
+    if not parsed or parsed.scheme not in {"http", "https", ""} or not parsed.netloc:
         raise RuntimeError(f"B 站未返回图片地址：{image.name}")
-    return url
+    return parsed._replace(scheme="https").geturl()
 
 
 def submit_article(account_file, *, title, content_file, category, cover=None, originality="none", prepare_only=False):
@@ -96,7 +100,7 @@ def submit_article(account_file, *, title, content_file, category, cover=None, o
         }
         if cover:
             fields["banner_url"] = assets[cover]
-        draft = article_request(session, "draft/addupdate", **fields)
+        draft = article_request(session, CREATIVE_API + "draft/addupdate", **fields)
         aid = draft.get("aid")
         if not aid:
             raise RuntimeError("B 站未返回专栏草稿 ID，请在创作中心核对")
@@ -105,7 +109,7 @@ def submit_article(account_file, *, title, content_file, category, cover=None, o
         if prepare_only:
             return
         try:
-            result = article_request(session, "article/submit", aid=aid, **fields)
+            result = article_request(session, CREATIVE_API + "article/submit", aid=aid, **fields)
         except RuntimeError as exc:
             raise RuntimeError(f"{exc}。稿件草稿：{draft_url}") from exc
         link = result.get("view_url")

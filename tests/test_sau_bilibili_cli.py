@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import sau_cli
-from uploader.bilibili_uploader.article import submit_article, upload_article_image
+from uploader.bilibili_uploader.article import CREATIVE_API, UPLOAD_IMAGE_API, submit_article, upload_article_image
 
 
 class BilibiliCliTests(unittest.TestCase):
@@ -22,10 +22,10 @@ class BilibiliCliTests(unittest.TestCase):
             image.write_bytes(b"image")
 
             def post(url, *, files, data, **kwargs):
-                name, stream, mime = files["binary"]
-                self.assertTrue(url.endswith("/article/upcover"))
+                name, stream, mime = files["file_up"]
+                self.assertEqual(url, UPLOAD_IMAGE_API)
                 self.assertEqual((name, stream.read(), mime), (image.name, b"image", "image/webp"))
-                self.assertEqual(data, {"csrf": "csrf"})
+                self.assertEqual(data, {"csrf": "csrf", "biz": "new_dyn", "category": "daily"})
                 return Mock(status_code=412)
 
             session = Mock(post=Mock(side_effect=post))
@@ -45,15 +45,15 @@ class BilibiliCliTests(unittest.TestCase):
             cover = base / "photo.png"
             cover.write_bytes(b"image")
             with patch("uploader.bilibili_uploader.article.article_request", side_effect=[
-                {"url": "https://i0.hdslb.com/photo.png"}, {"aid": 11}, {"view_url": "https://www.bilibili.com/read/cv12"},
+                {"image_url": "http://i0.hdslb.com/photo.png"}, {"aid": 11}, {"view_url": "https://www.bilibili.com/read/cv12"},
             ]) as send:
                 submit_article(account, title="测试标题", content_file=body, cover=cover, category=34)
             image, draft, publication = send.call_args_list
-            self.assertEqual(image.args[1], "article/upcover")
-            self.assertEqual(draft.args[1], "draft/addupdate")
+            self.assertEqual(image.args[1], UPLOAD_IMAGE_API)
+            self.assertEqual(draft.args[1], CREATIVE_API + "draft/addupdate")
             self.assertEqual(draft.kwargs["content"], '<p>正文开头</p><img src="https://i0.hdslb.com/photo.png" alt="配图"><p>正文结尾</p>')
             self.assertEqual(draft.kwargs["banner_url"], "https://i0.hdslb.com/photo.png")
-            self.assertEqual(publication.args[1], "article/submit")
+            self.assertEqual(publication.args[1], CREATIVE_API + "article/submit")
             self.assertEqual(publication.kwargs["aid"], 11)
 
     def test_build_parser_accepts_bilibili_login(self):
