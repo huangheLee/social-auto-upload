@@ -4,7 +4,13 @@
     <el-table-column v-for="platform in platforms" :key="platform.key" :label="platform.label" :min-width="225">
       <template #default="{ row }">
         <template v-if="row.cells[platform.key]">
-          <div v-for="(line, index) in row.cells[platform.key]" :key="index" class="constraint-line">{{ line }}</div>
+          <div v-for="(line, index) in row.cells[platform.key].lines" :key="index" class="constraint-line">{{ line }}</div>
+          <el-popover v-if="row.cells[platform.key].categories.length" trigger="click" width="320" placement="bottom-start">
+            <template #reference>
+              <el-button link type="primary">查看 {{ row.cells[platform.key].categories.length }} 个分类</el-button>
+            </template>
+            <div class="category-options">{{ row.cells[platform.key].categories.join('、') }}</div>
+          </el-popover>
         </template>
         <span v-else class="unavailable">不支持</span>
       </template>
@@ -79,7 +85,7 @@ function describe(field, category) {
     if (!replacements.length) lines.push('替换：')
     if (rules.maxWithTags != null) lines.push(`描述与话题合计最多 ${rules.maxWithTags} 字`)
   }
-  if (field.choices.length) lines.push(`选项：${field.choices.join('、')}`)
+  if (field.key !== 'category' && field.choices.length) lines.push(`选项：${field.choices.join('、')}`)
   if (field.customRule?.description) lines.push(field.customRule.description)
   return lines
 }
@@ -93,7 +99,10 @@ const rows = computed(() => {
       if (!byKey.has(field.key)) byKey.set(field.key, { key: field.key, label: field.label, category, cells: {} })
       const row = byKey.get(field.key)
       row.category ||= category
-      row.cells[platform.key] = describe(field, category)
+      row.cells[platform.key] = {
+        lines: describe(field, category),
+        categories: field.key === 'category' ? field.choices : [],
+      }
     }
   }
   const first = ['title', 'short_title', 'desc', 'note', 'content_file', 'author', 'digest',
@@ -119,5 +128,6 @@ const rows = computed(() => {
 .constraint-table :deep(td.el-table__cell) { vertical-align: top; }
 .constraint-line { line-height: 1.6; overflow-wrap: anywhere; }
 .constraint-line:first-child { font-weight: 600; }
+.category-options { line-height: 1.6; overflow-wrap: anywhere; }
 .unavailable { color: var(--el-text-color-secondary); }
 </style>
