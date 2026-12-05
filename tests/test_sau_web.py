@@ -837,6 +837,30 @@ class WebWorkspaceTests(unittest.TestCase):
                 response = self.client.put(f"{endpoint}/douyin", headers=self.headers, json=legacy)
                 self.assertEqual(response.get_json()["admin_confirmation"], "yes")
 
+    def test_platform_enabled_setting_is_exposed_in_catalog_and_preserved_by_legacy_updates(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            endpoint = "/web/video-platform-preferences"
+
+            def douyin_catalog():
+                return next(row for row in self.client.get("/web/catalog").get_json() if row["key"] == "douyin")
+
+            rows = self.client.get(endpoint).get_json()["platforms"]
+            settings = next(row["settings"] for row in rows if row["key"] == "douyin")
+            self.assertEqual(settings["enabled"], "yes")
+            self.assertTrue(douyin_catalog()["enabled"])
+
+            response = self.client.put(f"{endpoint}/douyin", headers=self.headers, json={**settings, "enabled": "no"})
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(douyin_catalog()["enabled"])
+
+            legacy_settings = {key: value for key, value in settings.items() if key != "enabled"}
+            response = self.client.put(f"{endpoint}/douyin", headers=self.headers, json=legacy_settings)
+            self.assertEqual(response.get_json()["enabled"], "no")
+
+            response = self.client.put(f"{endpoint}/douyin", headers=self.headers, json=settings)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(douyin_catalog()["enabled"])
+
     def test_bilibili_long_article_is_available_and_queues_article_command(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
             "sau_web.jobs", {},

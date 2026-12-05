@@ -50,10 +50,10 @@
             </template>
           </el-table-column>
         </el-table>
-        <PublishConstraintTable v-loading="loadingConstraints" :catalog="catalog" kind="video" label="视频发布字段约束" />
+        <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="video" label="视频发布字段约束" />
       </el-tab-pane>
       <el-tab-pane label="图文" name="note" lazy>
-        <PublishConstraintTable v-loading="loadingConstraints" :catalog="catalog" kind="note" label="图文发布字段约束" />
+        <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="note" label="图文发布字段约束" />
       </el-tab-pane>
     </el-tabs>
   </main>
@@ -82,7 +82,12 @@ const columns = computed(() => [{ key: 'platform', label: '平台' },
 const rowOrder = useListOrder('platform-settings:rows', platforms, row => row.key)
 const columnOrder = useListOrder('platform-settings:columns', columns, field => field.key)
 const orderedPlatforms = rowOrder.items
-const downloadPlatforms = computed(() => orderedPlatforms.value.filter(row => row.choices.allow_download?.length > 1))
+const downloadPlatforms = computed(() => orderedPlatforms.value.filter(row => row.settings.enabled !== 'no'
+  && row.choices.allow_download?.length > 1))
+const enabledCatalog = computed(() => {
+  const settings = new Map(platforms.value.map(row => [row.key, row.settings.enabled]))
+  return catalog.value.filter(item => (settings.get(item.key) ?? (item.enabled === false ? 'no' : 'yes')) === 'yes')
+})
 const orderedColumns = columnOrder.items
 const loading = ref(false)
 const saving = reactive(new Set())

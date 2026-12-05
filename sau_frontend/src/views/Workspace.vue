@@ -299,7 +299,7 @@
 <script setup>
 import TaskLog from '../components/TaskLog.vue'
 import CopyLogButton from '../components/CopyLogButton.vue'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElDialog, ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import LoginBrowser from '../components/LoginBrowser.vue'
@@ -375,7 +375,8 @@ const addingAccount = ref(false)
 const addAccountSelect = ref(null)
 const inlineLoginPlatform = ref('')
 const inlineLoginStatus = ref('')
-const loginPlatforms = computed(() => catalog.value.filter(item => item.actions.some(action => action.key === 'login')))
+const loginPlatforms = computed(() => catalog.value.filter(item => item.enabled !== false
+  && item.actions.some(action => action.key === 'login')))
 const sessionUploadOpen = ref(false)
 const sessionUpload = ref({})
 const sessionUploadKey = ref(0)
@@ -1021,7 +1022,7 @@ async function submit() {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   timer = setInterval(async () => {
     if (polling) return
     polling = true
@@ -1033,6 +1034,8 @@ onMounted(async () => {
       polling = false
     }
   }, 2000)
+})
+onActivated(async () => {
   try {
     const [platforms, materials] = await Promise.all([
       request('/catalog'), request('/legacy/materials').catch(() => []),

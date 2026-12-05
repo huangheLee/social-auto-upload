@@ -646,7 +646,7 @@ onActivated(async () => {
   })
   try {
     const { data } = await axios.get(api + '/catalog')
-    options.value = data.flatMap(item => {
+    options.value = data.filter(item => item.enabled !== false).flatMap(item => {
       const configuration = item.actions.find(action => action.key === 'upload-video')
       return configuration ? [{ key: item.key, label: item.label, video: configuration }] : []
     })

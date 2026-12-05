@@ -267,7 +267,7 @@ def save_video_platform_preferences(platform):
         return jsonify(error="请选择有效的平台"), 400
     body = request.get_json(silent=True)
     previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {
-        "multi_device_online", "cover_aspect_ratio", "source_declaration", "admin_confirmation",
+        "enabled", "multi_device_online", "cover_aspect_ratio", "source_declaration", "admin_confirmation",
     }
     if (not isinstance(body, dict) or not previous_fields <= body.keys() <= VIDEO_PLATFORM_FIELDS.keys()
             or any(value not in field_options(platform, field) for field, value in body.items())):
@@ -421,13 +421,15 @@ def no_cache(response):
 def catalog():
     _, platforms = command_catalog()
     rules = stored_publish_rules()
-    wechat_source = video_platform_preferences(["wechat"])["wechat"]["source_declaration"]
+    preferences = video_platform_preferences(platforms)
+    wechat_source = preferences["wechat"]["source_declaration"]
     ordered_platforms = sorted(
         platforms.items(), key=lambda item: PLATFORM_PRIORITY.get(item[0], len(PLATFORM_PRIORITY)),
     )
     return jsonify([
         {
             "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
+            "enabled": preferences[platform]["enabled"] == "yes",
             "actions": [
                 {
                     "key": key, "label": ACTION_NAMES.get(key, key),
