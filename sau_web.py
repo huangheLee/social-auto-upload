@@ -241,6 +241,7 @@ def list_video_platform_preferences():
     field_labels = {
         "originality": {"yes": "有", "no": "无", "none": "无"},
         "admin_confirmation": {"yes": "需要", "no": "不需要"},
+        "login_identity_verification": {"yes": "需要", "no": "不需要"},
         "multi_device_online": {"none": "未设置"},
         "cover_aspect_ratio": {"none": "未设置"},
     }

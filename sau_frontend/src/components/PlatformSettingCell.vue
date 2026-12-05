@@ -1,6 +1,6 @@
 <template>
   <div class="setting-cell">
-    <span :class="{ muted: mutedValues.includes(value) }">{{ displayLabel ?? options.find(option => option.value === value)?.label }}</span>
+    <span :class="{ muted: mutedValues.includes(value), highlighted: highlightValues.includes(value) }">{{ displayLabel ?? options.find(option => option.value === value)?.label }}</span>
     <el-dropdown v-if="editable && options.length > 1" class="setting-editor" trigger="click" :disabled="disabled"
       @command="emit('change', $event)">
       <button type="button" class="edit-setting" :aria-label="`编辑 ${label}`" :title="`编辑 ${label}`"
@@ -30,6 +30,7 @@ defineProps({
   editable: Boolean,
   disabled: Boolean,
   mutedValues: { type: Array, default: () => [] },
+  highlightValues: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['change'])
 </script>
@@ -37,6 +38,7 @@ const emit = defineEmits(['change'])
 <style scoped>
 .setting-cell { display: flex; align-items: center; gap: 4px; min-height: 24px; }
 .muted { color: var(--el-text-color-secondary); }
+.highlighted { color: var(--el-color-primary); font-weight: 650; }
 .setting-editor { flex: none; opacity: 0; }
 .setting-cell:hover .setting-editor, .setting-editor:focus-within { opacity: 1; }
 .edit-setting { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--el-color-primary); cursor: pointer; }

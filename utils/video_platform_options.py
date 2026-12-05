@@ -23,14 +23,14 @@ AI_DECLARATIONS = {
 
 FIELDS = {
     "enabled": ("启用", "yes"),
-    "login_identity_verification": ("登录实名认证", "no"),
+    "login_identity_verification": ("登录时认证", "no"),
     "allow_download": ("允许下载", "no"),
     "originality": ("原创标识", "yes"),
     "author_declaration": ("作者声明", NONE),
     "multi_device_online": ("允许多端在线", NONE),
     "cover_aspect_ratio": ("封面宽高比", "2.35:1"),
     "source_declaration": ("内容来源声明", WECHAT_DEFAULT_SOURCE_DECLARATION),
-    "admin_confirmation": ("发布确认", "no"),
+    "admin_confirmation": ("确认后发布", "no"),
 }
 MULTI_DEVICE_DEFAULTS = {"tencent": "no", "wechat": "yes", "kuaishou": "yes"}
 ENUMS = {

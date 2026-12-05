@@ -3,7 +3,7 @@
     <el-alert v-if="visibleError" :title="visibleError" type="error" :closable="false" show-icon />
     <el-tabs v-model="activeTab" @tab-change="loadConstraints">
       <el-tab-pane label="基础信息" name="base">
-        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。选择 AI 生成时使用平台对应的作者声明。「发布确认」设为「需要」时，发布队列会显示确认提醒。</p>
+        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。选择 AI 生成时使用平台对应的作者声明。「确认后发布」设为「需要」时，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
           :data="orderedPlatforms" row-key="key" :row-class-name="platformRowClass"
           :cell-class-name="platformCellClass" border>
@@ -28,6 +28,7 @@
                 :display-label="declarationLabel(row, field.key)"
                 :options="row.choices[field.key]" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
                 :muted-values="mutedSettingValues[field.key]"
+                :highlight-values="highlightedSettingValues[field.key]"
                 @change="saveSetting(row, field.key, $event)" />
             </template>
           </el-table-column>
@@ -67,6 +68,7 @@ const mutedSettingValues = {
   allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],
   author_declaration: ['none'], source_declaration: ['none'],
 }
+const highlightedSettingValues = { admin_confirmation: ['yes'], login_identity_verification: ['yes'] }
 const columnWidths = { platform: 140, login_identity_verification: 145, source_declaration: 145,
   multi_device_online: 150, cover_aspect_ratio: 145 }
 const columns = computed(() => [{ key: 'platform', label: '平台' }, ...fields.value])
