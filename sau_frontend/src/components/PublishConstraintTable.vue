@@ -167,7 +167,7 @@ onActivated(async () => {
     collectionOptions.value = options.data.filter(row => row.kind === props.kind)
     if (authorResult) authorMappings.value = authorResult.data
   } catch (cause) {
-    loadError.value = cause.response?.data?.error || '加载合集失败'
+    loadError.value = cause.response?.data?.error || '加载平台字段配置失败'
   }
 })
 

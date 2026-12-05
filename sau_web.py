@@ -138,6 +138,7 @@ def enforce_member_endpoints():
     permissions = {
         "list_collections": ("/collections", "/publish-video", "/platform-settings"),
         "list_collection_platform_options": ("/collections", "/platform-settings"),
+        "list_author_declaration_mappings": ("/platform-settings", "/publish-video", "/publish-note"),
         "list_video_platform_preferences": ("/platform-settings",),
         "accounts": ("/accounts",),
         "edit_account_remark": ("/accounts",),
