@@ -55,7 +55,7 @@ function describe(field) {
     )
     if (rules.maxItems != null) lines.push(`最多 ${rules.maxItems} 张`)
   } else if (field.kind === 'text' || rules.min != null || rules.max != null) {
-    lines.push(`最短 ${charBound(rules.min)} · 最长 ${charBound(rules.max, rules.liveLimit ? '以发布页为准' : '未记录')}`)
+    lines.push(`最短 ${charBound(rules.min)} · 最长 ${charBound(rules.max)}`)
     if (rules.mode === 'half' || rules.mode === 'half-rounded') {
       lines.push(rules.mode === 'half-rounded' ? '单字节按半字计，向上取整' : '单字节按半字计')
     }
@@ -63,7 +63,7 @@ function describe(field) {
     lines.push(...replacements.map(([before, after]) =>
       `${replacementLabel(before)}（${[...before].length} 字） → ${replacementLabel(after)}（${[...after].length} 字）`))
     if (!replacements.length) lines.push('文本替换 无')
-    if (rules.liveLimit) lines.push('描述与话题合并计数')
+    if (rules.maxWithTags != null) lines.push(`描述与话题合计最多 ${rules.maxWithTags} 字`)
   }
   if (field.choices.length) lines.push(field.choices.join('、'))
   if (field.customRule?.description) lines.push(field.customRule.description)

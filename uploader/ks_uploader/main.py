@@ -27,6 +27,7 @@ from utils.login_qrcode import remove_qrcode_file
 from utils.login_qrcode import save_data_url_image
 from utils.log import kuaishou_logger
 from utils.video_cover import validate_video_cover
+from utils.publish_rules import kuaishou_note_description, validate_kuaishou_note_description
 
 KUAISHOU_UPLOAD_URL = "https://cp.kuaishou.com/article/publish/video"
 KUAISHOU_MANAGE_URL = "https://cp.kuaishou.com/article/manage/video?status=2&from=publish"
@@ -848,6 +849,7 @@ class KSNote(KSBaseUploader):
         self.tags = tags or []
 
     async def validate_upload_args(self):
+        validate_kuaishou_note_description(self.note, self.tags)
         await self.validate_base_args()
         if not self.title or not str(self.title).strip():
             raise ValueError("快手图文上传时，title 是必须的")
@@ -925,7 +927,7 @@ class KSNote(KSBaseUploader):
         kuaishou_logger.info(_msg("✍️", "开始填写图文内容和话题"))
         await _focus_desc_editor(page)
         tags = self.tags[:3]
-        draft = self.note + ("\n" if self.note and tags else "") + "".join(f"#{tag} " for tag in tags)
+        draft = kuaishou_note_description(self.note, tags)
         await page.keyboard.press("ControlOrMeta+A")
         await page.keyboard.press("Delete")
         await page.keyboard.insert_text(self.note)

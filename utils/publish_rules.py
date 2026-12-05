@@ -8,6 +8,7 @@ from uploader.wechat_uploader.constants import (
 from uploader.zhihu_uploader.constants import (
     ZHIHU_ARTICLE_TITLE_MAX, ZHIHU_VIDEO_TITLE_MIN, ZHIHU_VIDEO_TITLE_MAX, ZHIHU_VIDEO_DESCRIPTION_MAX,
 )
+from sau_commands.arguments import parse_tags
 from utils.video_cover import VIDEO_COVER_FIELDS, video_cover_minimum, video_cover_requirement
 
 TENCENT_SHORT_TITLE_SYMBOLS = "《》“”‘’\"':：+＋?？%％℃"
@@ -16,6 +17,7 @@ TENCENT_SHORT_TITLE_RULE = (
     "中英文逗号统一替换为空格；留空时从作品标题生成。"
 )
 DOUYIN_NOTE_IMAGE_MAX = 35
+KUAISHOU_NOTE_DESCRIPTION_MAX = 500
 SHORT_TITLE_REPLACEMENTS = [[",", " "], ["，", " "], ["°C", "℃"], ["°c", "℃"]]
 
 # Bounds mirror the current uploaders. Unverified platform constraints are
@@ -63,7 +65,7 @@ def field_constraints(platform, action, key):
             constraints["maxBytes"] = 5 * 1024 ** 2
         return constraints
     if (platform, action, key) == ("kuaishou", "upload-note", "note"):
-        return {"liveLimit": True}
+        return {"min": 0, "max": KUAISHOU_NOTE_DESCRIPTION_MAX, "maxWithTags": KUAISHOU_NOTE_DESCRIPTION_MAX}
     if (platform, action, key) == ("douyin", "upload-note", "images"):
         return {"maxItems": DOUYIN_NOTE_IMAGE_MAX}
     if (platform, action, key) == ("tencent", "upload-video", "short_title"):
@@ -94,8 +96,8 @@ def field_rule(platform, action, key, kind):
     constraints = field_constraints(platform, action, key)
     if (platform, action, key) == ("tencent", "upload-video", "short_title"):
         return TENCENT_SHORT_TITLE_RULE
-    if constraints and constraints.get("liveLimit"):
-        return "描述和话题合并计数，长度上限以快手发布编辑器为准。"
+    if constraints and "maxWithTags" in constraints:
+        return f"描述与话题合计最多 {constraints['maxWithTags']} 字。"
     if constraints and "max" in constraints:
         return length_rule(constraints)
     if action == "upload-video" and key in VIDEO_COVER_FIELDS:
@@ -150,7 +152,22 @@ def field_rule(platform, action, key, kind):
     }.get(kind, "")
 
 
+def kuaishou_note_description(note, tags):
+    topics = "".join(f"#{tag} " for tag in tags[:3])
+    return note + ("\n" if note and topics else "") + topics
+
+
+def validate_kuaishou_note_description(note, tags):
+    text = kuaishou_note_description(note, tags)
+    length = len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+    if length > KUAISHOU_NOTE_DESCRIPTION_MAX:
+        raise ValueError(f"快手图文描述与话题合计最多 {KUAISHOU_NOTE_DESCRIPTION_MAX} 字，当前 {length} 字，请缩短正文或话题")
+
+
 def validate_publish_fields(platform, action, values):
+    if (platform, action) == ("kuaishou", "upload-note"):
+        validate_kuaishou_note_description(values.get("note") or "", parse_tags(values.get("tags")))
+
     for key, bounds in TEXT_BOUNDS.get((platform, action), {}).items():
         value = values.get(key)
         if not isinstance(value, str):

@@ -135,6 +135,21 @@ class WebWorkspaceTests(unittest.TestCase):
             {platform: set(actions.choices) for platform, actions in commands.items()},
         )
 
+    def test_kuaishou_note_budget_counts_topics_after_replacement(self):
+        from utils.publish_rules import prepare_publish_fields
+
+        operation = ("kuaishou", "upload-note")
+        self.assertEqual(prepare_publish_fields(*operation, {"note": "字" * 496, "tags": "话"}, {})["note"], "字" * 496)
+        with self.assertRaisesRegex(ValueError, "当前 501 字"):
+            prepare_publish_fields(*operation, {"note": "字" * 497, "tags": "话"}, {})
+        with self.assertRaisesRegex(ValueError, "当前 3480 字"):
+            prepare_publish_fields(*operation, {"note": "字" * 3480}, {})
+        updated = prepare_publish_fields(
+            *operation, {"note": "字" * 501, "tags": ""},
+            {"note": {"replacements": [["字字", "字"]]}},
+        )
+        self.assertEqual(len(updated["note"]), 251)
+
     def test_publish_rule_metadata_matches_video_and_article_validation(self):
         from utils.publish_rules import format_tencent_short_title, validate_publish_fields
 
