@@ -121,41 +121,10 @@
             <el-button text native-type="button" @click="clearCover">移除</el-button>
           </div>
         </section>
-        <details v-show="!isMulti || settingsPlatforms.length" class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
-          <summary>更多设置</summary>
-          <div class="advanced-fields">
-            <div v-show="!isMulti" class="original-fields">
-              <label>长文原稿（文章平台优先使用）
-                <input ref="originalPicker" type="file" accept=".md,.markdown,.html,.htm,.txt"
-                  @change="original = $event.target.files[0] || null; attachments = []">
-              </label>
-              <label v-if="original">原稿配图目录
-                <input type="file" webkitdirectory multiple @change="attachments = [...$event.target.files]">
-              </label>
-            </div>
-            <fieldset v-for="item in settingsPlatforms" :key="item.key">
-              <legend>{{ item.label }}</legend>
-              <label v-for="field in item.fields" :key="field.key">
-                {{ fieldLabels[field.key] || field.flag }}
-                <span v-if="field.required" class="required">必填</span>
-                <el-checkbox v-if="field.kind === 'checkbox'" v-model="settings[item.key][field.key]" />
-                <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'" :teleported="false"
-                  v-model="settings[item.key][field.key]" :aria-label="fieldLabels[field.key] || field.flag" :clearable="!field.required">
-                  <template v-if="field.kind === 'browser'">
-                    <el-option label="无头浏览器" value="headless" /><el-option label="显示浏览器" value="headed" />
-                  </template>
-                  <template v-else>
-                    <el-option v-for="choice in field.choices" :key="choice" :value="choice" :label="String(choice)" />
-                  </template>
-                </el-select>
-                <input v-else-if="field.kind === 'schedule'" v-model="settings[item.key][field.key]" type="datetime-local">
-                <el-input v-else v-model="settings[item.key][field.key]"
-                  :type="field.kind === 'number' && !field.multiple ? 'number' : 'text'" />
-                <small v-if="field.rule || field.help">{{ fieldRuleHint(field) || field.help }}</small>
-              </label>
-            </fieldset>
-          </div>
-        </details>
+        <section v-show="!isMulti" class="surface disclosure-settings" aria-label="创作声明">
+          <el-checkbox v-model="declareOriginal" :disabled="submitting">声明为原创</el-checkbox>
+          <el-checkbox v-model="declareAiGenerated" :disabled="submitting">内容由AI生成</el-checkbox>
+        </section>
         <div class="publish-bar">
           <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
           <span v-if="progress" role="status">{{ progress }}</span>
@@ -237,11 +206,9 @@ const inlinePicker = ref()
 const cover = ref()
 const coverUrl = ref('')
 const images = ref([])
-const originalPicker = ref()
-const original = ref()
-const attachments = ref([])
 const settings = reactive({})
-const advancedOpen = ref(false)
+const declareOriginal = ref(false)
+const declareAiGenerated = ref(false)
 const loading = ref(true)
 const submitting = ref(false)
 const loadError = ref('')
@@ -257,6 +224,7 @@ let disposed = false
 const imageAccept = 'image/jpeg,image/png,image/webp,image/gif'
 const sharedFields = new Set(['account', 'title', 'note', 'content_file', 'cover', 'images'])
 const publicationFields = ['author', 'source_declaration', 'declaration', 'author_declaration', 'originality', 'claim_original', 'digest']
+const disclosureFields = new Set(['declaration', 'author_declaration', 'originality', 'claim_original'])
 const fieldLabels = {
   category: '分类',
   tags: '标签', bgm: '背景音乐', schedule: '发布时间', headless: '浏览器模式', debug: '调试模式',
@@ -284,16 +252,13 @@ const availablePlatforms = computed(() => catalog.value.flatMap(item => {
 const selectedPlatforms = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key)))
 const imageNotePlatforms = computed(() => selectedPlatforms.value.filter(item => item.action.key === 'upload-note'))
 const hasImageNotes = computed(() => imageNotePlatforms.value.length > 0)
-const hasArticleTargets = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-article'))
 const configuredPlatforms = computed(() => selectedPlatforms.value.map(item => ({
-  ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output' && field.key !== 'notef'
-    && (field.key !== 'theme' || /\.md(?:own|arkdown)?$/i.test(original.value?.name || ''))),
+  ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
+    && field.key !== 'notef' && field.key !== 'theme'),
 })).filter(item => item.fields.length))
 const publicationPlatforms = computed(() => configuredPlatforms.value.map(item => ({
-  ...item, fields: publicationFields.flatMap(key => item.fields.filter(field => field.key === key)),
-})).filter(item => item.fields.length))
-const settingsPlatforms = computed(() => configuredPlatforms.value.map(item => ({
-  ...item, fields: item.fields.filter(field => !publicationFields.includes(field.key)),
+  ...item, fields: item.fields.filter(field => !disclosureFields.has(field.key)
+    && (publicationFields.includes(field.key) || field.required)),
 })).filter(item => item.fields.length))
 const sharedFieldHints = computed(() => selectedPlatforms.value.flatMap(item => item.action.fields
   .filter(field => ['title', 'note'].includes(field.key) && (field.constraints || field.customRule?.description))
@@ -321,6 +286,25 @@ function platformLabel(key) { return catalog.value.find(item => item.key === key
 function publicationChoiceLabel(key, choice) {
   if (key !== 'originality') return String(choice)
   return { none: '不声明', original: '声明原创', repost: '转载' }[choice] || String(choice)
+}
+function disclosureValue(field, current) {
+  const choices = field.choices || []
+  if (field.key === 'claim_original') return declareOriginal.value
+  if (field.key === 'originality') {
+    const wanted = declareOriginal.value
+      ? choices.find(choice => /原创|original/i.test(String(choice)) && !/转载|repost|reprint/i.test(String(choice)))
+      : choices.find(choice => /^(none|无|不声明)$/i.test(String(choice)))
+    return wanted ?? current
+  }
+  if (field.key === 'declaration' || field.key === 'author_declaration') {
+    const wanted = declareAiGenerated.value
+      ? choices.find(choice => /AI|人工智能|生成内容/i.test(String(choice)) && !/不含|非AI/i.test(String(choice)))
+      : declareOriginal.value
+        ? choices.find(choice => /原创|original/i.test(String(choice)) && !/转载|repost|reprint/i.test(String(choice)))
+        : choices.find(choice => /^(none|无|不声明)$/i.test(String(choice)) || /不添加|无声明|不声明/.test(String(choice)))
+    return wanted ?? current
+  }
+  return current
 }
 function imageExtension(file) {
   const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }
@@ -374,14 +358,12 @@ function resetNoteDraft() {
     editor.value?.commands.clearContent()
     clearCover()
     clearInlineImages()
-    original.value = undefined
-    originalPicker.value.value = ''
-    attachments.value = []
   }
   for (const key of platforms.value) delete settings[key]
   platforms.value = []
   groupIds.value = null
-  advancedOpen.value = false
+  declareOriginal.value = false
+  declareAiGenerated.value = false
 }
 function pickInlineImage() { inlinePicker.value.click() }
 function insertInlineImage(event) {
@@ -551,8 +533,8 @@ async function submit() {
     return
   }
   const body = isMulti.value ? shortBody.value.trim() : editor.value?.getText().trim()
-  if (!title.value.trim() || (!body && (hasImageNotes.value || !original.value))) {
-    error.value = hasImageNotes.value ? '请填写标题和正文，多图平台使用编辑器中填写的正文' : '请填写标题和正文，或提供长文原稿'
+  if (!title.value.trim() || !body) {
+    error.value = hasImageNotes.value ? '请填写标题和正文，多图平台使用编辑器中填写的正文' : '请填写标题和正文'
     return
   }
   if (hasImageNotes.value && (isMulti.value ? shortBody.value.length : body.length) > shortBodyLimit) {
@@ -570,8 +552,8 @@ async function submit() {
   }
 }
 async function submitDraft() {
-  const { html, text, files } = isMulti.value || (original.value && !hasImageNotes.value)
-    ? { html: '', text: isMulti.value ? shortBody.value.trim() : '', files: new Map() }
+  const { html, text, files } = isMulti.value
+    ? { html: '', text: shortBody.value.trim(), files: new Map() }
     : await documentContent()
   const noteImages = isMulti.value ? images.value : [cover.value, ...files.values()].filter(Boolean)
   if (imagesRequired.value && !noteImages.length) {
@@ -582,9 +564,10 @@ async function submitDraft() {
   for (const item of configuredPlatforms.value) {
     advanced[item.key] = {}
     for (const field of item.fields) {
-      const value = settings[item.key][field.key]
+      const value = disclosureFields.has(field.key)
+        ? disclosureValue(field, settings[item.key][field.key])
+        : settings[item.key][field.key]
       if (field.required && (value === '' || value == null)) {
-        if (!publicationFields.includes(field.key)) advancedOpen.value = true
         error.value = `${item.label}需要填写${fieldLabels[field.key] || field.flag}`
         return
       }
@@ -599,7 +582,6 @@ async function submitDraft() {
       images: item.action.key === 'upload-note' ? noteImages : undefined,
     })
     if (warning) {
-      advancedOpen.value = true
       error.value = `${item.label}：${warning}`
       return
     }
@@ -612,10 +594,6 @@ async function submitDraft() {
   if (!isMulti.value && cover.value) data.append('cover', cover.value)
   if (isMulti.value) {
     for (const image of images.value) data.append('images', image.file)
-  }
-  if (hasArticleTargets.value && original.value) {
-    data.append('original', original.value)
-    for (const file of attachments.value) data.append('attachments', file, file.webkitRelativePath)
   }
   for (const [key, asset] of files) data.append('inline_images', asset.file, key)
   await ElMessageBox.confirm(recipients.map(([key, alias]) => `${platformLabel(key)} · ${alias}`).join('、'),

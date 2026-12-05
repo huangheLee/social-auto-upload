@@ -169,6 +169,12 @@
                 <el-option v-for="value in authorDeclarationOptions" :key="value" :label="value" :value="value" />
               </el-select>
             </label>
+            <label v-if="platforms.includes('zhihu')" class="field" for="video-work-declaration">
+              <span>作品声明</span>
+              <el-select id="video-work-declaration" v-model="workDeclaration" :disabled="submitting">
+                <el-option v-for="value in workDeclarationOptions" :key="value" :label="value" :value="value" />
+              </el-select>
+            </label>
           </div>
           <div class="settings-grid publish-overrides">
             <div v-for="field in publishOverrideFields" :key="field.key" class="field">
@@ -259,6 +265,8 @@ const collectionId = ref()
 const unifiedAuthorDeclaration = ref('')
 const authorDeclarationMappings = ref({})
 const authorDeclarationOptions = computed(() => Object.keys(authorDeclarationMappings.value))
+const workDeclaration = ref('无需标注')
+const workDeclarationOptions = ['无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考']
 const publishOverrideFields = [
   { key: 'allow_download', label: '允许下载' },
   { key: 'originality', label: '原创标识*' },
@@ -605,6 +613,7 @@ async function submit() {
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
     collection_id: collectionId.value || null,
     author_declaration: unifiedAuthorDeclaration.value,
+    work_declaration: workDeclaration.value,
     publish_overrides: publishOverrides,
     rows: rows.value.map(row => ({
       title: row.title.trim(), author: row.author.trim(), desc: row.description,

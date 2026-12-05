@@ -67,6 +67,13 @@ PLATFORM_NAMES = {
     "dayu": "大鱼号", "xueqiu": "雪球", "zhihu": "知乎", "wechat": "微信公众号",
 }
 PLATFORM_PRIORITY = {"tencent": 0, "wechat": 1, "douyin": 2, "xiaohongshu": 3, "kuaishou": 4}
+WORK_DECLARATION_ZHIHU_VALUES = {
+    "无需标注": "内容无需标注",
+    "含AI生成内容": "含 AI 生成内容",
+    "含虚构演绎内容": "含虚构演绎内容",
+    "含营销信息": "内容含营销信息",
+    "个人观点，仅供参考": "个人观点仅供参考",
+}
 QR_LOGIN_PLATFORMS = {
     "douyin", "kuaishou", "tencent", "xiaohongshu", "alipay", "weibo", "hupu", "baijiahao", "bilibili",
 }
@@ -2188,6 +2195,14 @@ def submit_video_batch():
                     if mapped not in field_options(platform, "author_declaration"):
                         raise ValueError(f"统一作者声明「{unified_author_declaration}」的{PLATFORM_NAMES.get(platform, platform)}映射值无效")
                     preferences[platform]["author_declaration"] = mapped
+        work_declaration = config.get("work_declaration", "无需标注")
+        if work_declaration not in WORK_DECLARATION_ZHIHU_VALUES:
+            raise ValueError("作品声明无效")
+        if "zhihu" in config.get("platforms", []):
+            mapped_work_declaration = WORK_DECLARATION_ZHIHU_VALUES[work_declaration]
+            if mapped_work_declaration not in field_options("zhihu", "author_declaration"):
+                raise ValueError(f"知乎不支持作品声明「{work_declaration}」")
+            preferences["zhihu"]["author_declaration"] = mapped_work_declaration
         publish_rules = stored_publish_rules()
         for index, row in enumerate(rows if rows is not None else [{}]):
             row_number = index + 1 if rows is not None else None
