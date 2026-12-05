@@ -3,7 +3,7 @@
     <el-alert v-if="activeTab === 'base' ? error : constraintsError" :title="activeTab === 'base' ? error : constraintsError" type="error" :closable="false" show-icon />
     <el-tabs v-model="activeTab" @tab-change="loadConstraints">
       <el-tab-pane label="基础" name="base">
-        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。下载或原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。</p>
+        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。下载或原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。开启「管理员确认」后，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
           :data="orderedPlatforms" row-key="key" border>
           <el-table-column v-for="field in orderedColumns" :key="field.key" :label="field.label"

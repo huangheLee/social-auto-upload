@@ -71,6 +71,7 @@
         </section>
         <TaskBrowser v-if="['queued', 'running'].includes(job.state)"
           :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
+          :admin-confirmation="job.admin_confirmation"
           placeholder="排队中，开始后显示画面" />
       </div>
     </article>

@@ -803,6 +803,40 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertIn("--source-declaration=无需声明", kwargs["args"][1][0][2])
             kwargs["args"][0]["temp"].cleanup()
 
+    def test_publish_queue_admin_confirmation_follows_platform_settings(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            def job(platform, action, state, *flags):
+                return {
+                    "platform": platform, "action": action, "state": state, "code": None,
+                    "temp": Mock(name="temp"), "log": deque(),
+                    "publish_commands": [(platform, "test", [platform, action, *flags])],
+                }
+
+            history = {
+                "wechat": job("wechat", "upload-article", "running"),
+                "prepare": job("wechat", "upload-article", "queued", "--prepare-only"),
+                "done": job("wechat", "upload-article", "finished"),
+                "douyin": job("douyin", "upload-video", "queued"),
+            }
+            for item in history.values():
+                item["temp"].name = directory
+            endpoint = "/web/video-platform-preferences"
+            with patch("sau_web.jobs", history):
+                def reminders():
+                    return {row["id"] for row in self.client.get("/web/jobs").get_json() if row.get("admin_confirmation")}
+
+                platforms = {row["key"]: row["settings"] for row in self.client.get(endpoint).get_json()["platforms"]}
+                self.assertEqual(platforms["wechat"]["admin_confirmation"], "yes")
+                self.assertEqual(reminders(), {"wechat"})
+                for platform, value in (("wechat", "no"), ("douyin", "yes")):
+                    response = self.client.put(f"{endpoint}/{platform}", headers=self.headers,
+                                               json={**platforms[platform], "admin_confirmation": value})
+                    self.assertEqual(response.status_code, 200)
+                self.assertEqual(reminders(), {"douyin"})
+                legacy = {key: value for key, value in platforms["douyin"].items() if key != "admin_confirmation"}
+                response = self.client.put(f"{endpoint}/douyin", headers=self.headers, json=legacy)
+                self.assertEqual(response.get_json()["admin_confirmation"], "yes")
+
     def test_multi_image_note_batch_checks_mode_body_and_images(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
             "sau_web.jobs", {},

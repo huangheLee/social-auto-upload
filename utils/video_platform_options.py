@@ -28,6 +28,7 @@ FIELDS = {
     "multi_device_online": ("允许多端在线", NONE),
     "cover_aspect_ratio": ("封面宽高比", "2.35:1"),
     "source_declaration": ("内容来源声明", WECHAT_DEFAULT_SOURCE_DECLARATION),
+    "admin_confirmation": ("管理员确认", "no"),
 }
 MULTI_DEVICE_DEFAULTS = {"tencent": "no", "wechat": "yes", "kuaishou": "yes"}
 ENUMS = {
@@ -46,6 +47,8 @@ MANAGED_ARGUMENTS = {
 
 
 def field_options(platform, field):
+    if field == "admin_confirmation":
+        return ("yes", "no")
     if field == "source_declaration" and platform == "wechat":
         return WECHAT_SOURCE_DECLARATIONS
     if field == "multi_device_online":
@@ -59,6 +62,8 @@ def platform_defaults(platform):
         for field, (_, default) in FIELDS.items()
     }
     defaults["multi_device_online"] = MULTI_DEVICE_DEFAULTS.get(platform, NONE)
+    if platform == "wechat":
+        defaults["admin_confirmation"] = "yes"
     return defaults
 
 

@@ -255,7 +255,8 @@ def list_video_platform_preferences():
 
 def platform_preference_keys():
     _, commands = command_catalog()
-    return [key for key, command in commands.items() if "upload-video" in command.choices or key == "wechat"]
+    return [key for key, command in commands.items()
+            if key != "article" and {"upload-video", "upload-note", "upload-article"} & command.choices.keys()]
 
 
 @web.put("/video-platform-preferences/<platform>")
@@ -265,7 +266,9 @@ def save_video_platform_preferences(platform):
     if platform not in platform_preference_keys():
         return jsonify(error="请选择有效的平台"), 400
     body = request.get_json(silent=True)
-    previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {"multi_device_online", "cover_aspect_ratio", "source_declaration"}
+    previous_fields = VIDEO_PLATFORM_FIELDS.keys() - {
+        "multi_device_online", "cover_aspect_ratio", "source_declaration", "admin_confirmation",
+    }
     if (not isinstance(body, dict) or not previous_fields <= body.keys() <= VIDEO_PLATFORM_FIELDS.keys()
             or any(value not in field_options(platform, field) for field, value in body.items())):
         return jsonify(error="请选择有效的平台配置选项"), 400
@@ -1393,7 +1396,19 @@ def make_job_history_space(count=1):
     return True
 
 
-def snapshot(job_id, job, include_log=True):
+def pending_confirmation_platforms(job):
+    if job["action"] not in PUBLISH_ACTIONS or job["state"] not in {"queued", "running"}:
+        return set()
+    if "publish_commands" not in job:
+        return {job["platform"]}
+    pending = {(target["platform"], target["alias"]) for target in job.get("targets", [])
+               if target["state"] in {"queued", "running"}}
+    return {platform for platform, alias, argv in job["publish_commands"]
+            if argv and "--prepare-only" not in argv
+            and ("targets" not in job or (platform, alias) in pending)}
+
+
+def snapshot(job_id, job, include_log=True, confirmation_preferences=None):
     directory = Path(job["temp"].name)
     artifacts = []
     if job["state"] not in {"running", "queued"}:
@@ -1405,6 +1420,13 @@ def snapshot(job_id, job, include_log=True):
         "state": job["state"], "code": job["code"], "artifacts": artifacts,
         "created_at": job.get("created_at"),
     }
+    pending = pending_confirmation_platforms(job)
+    if pending:
+        if confirmation_preferences is None:
+            confirmation_preferences = video_platform_preferences(pending)
+        response["admin_confirmation"] = any(
+            confirmation_preferences[platform]["admin_confirmation"] == "yes" for platform in pending
+        )
     if job.get("origin"):
         response["origin"] = job["origin"]
     if job.get("cancel_requested") and job["state"] == "running":
@@ -1440,7 +1462,11 @@ def job_collection():
     if request.method == "GET":
         with jobs_lock:
             history = [*reversed(jobs.items()), *reversed(account_activities.items())]
-            return jsonify([snapshot(key, job, include_log=False) for key, job in history if job_visibility(job)])
+            visible = [(key, job) for key, job in history if job_visibility(job)]
+            pending = set().union(*(pending_confirmation_platforms(job) for _, job in visible))
+            preferences = video_platform_preferences(pending) if pending else {}
+            return jsonify([snapshot(key, job, include_log=False, confirmation_preferences=preferences)
+                            for key, job in visible])
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
     platform = request.form.get("platform")
