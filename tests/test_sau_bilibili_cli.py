@@ -15,7 +15,7 @@ import sau_cli
 from uploader.bilibili_uploader.article import (
     ARTICLE_EDITOR, choose_image, read_article_cookies, submit_article, wait_for_article_editor,
 )
-from uploader.bilibili_uploader.session import check_biliup_browser_session
+from uploader.bilibili_uploader.session import PROFILE_LINK, check_biliup_browser_session
 
 
 class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
@@ -29,7 +29,7 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         login = Mock(count=AsyncMock(return_value=1))
         locator = Mock()
         locator.filter.return_value = login
-        page.locator.side_effect = lambda selector: avatar if selector.startswith(".header-entry-avatar") else locator
+        page.locator.side_effect = lambda selector: avatar if "a.header-entry-mini[href]:visible" in selector else locator
 
         @asynccontextmanager
         async def open_page(cookies):
@@ -46,6 +46,7 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "首页返回 HTTP 412"):
                 await check_biliup_browser_session("account.json")
         self.assertTrue(all(call.args[0] == "https://www.bilibili.com/" for call in page.goto.await_args_list))
+        page.locator.assert_any_call(PROFILE_LINK)
 
     async def test_failed_task_reports_latest_html_after_browser_closes(self):
         from contextlib import redirect_stdout

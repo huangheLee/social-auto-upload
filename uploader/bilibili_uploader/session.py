@@ -14,6 +14,10 @@ from utils.login_browser_view import web_login_launch_options
 from utils.task_diagnostics import capture_task_page, new_task_page
 
 ACCOUNT_INFO_URL = "https://api.bilibili.com/x/web-interface/nav"
+PROFILE_LINK = (
+    '.header-avatar-wrap a.header-entry-mini[href]:visible, '
+    '.header-avatar-wrap a.header-entry-avatar[href]:visible'
+)
 
 
 class BilibiliAccountCheckBlocked(RuntimeError):
@@ -72,11 +76,11 @@ async def check_biliup_browser_session(account_file):
             return False
         if address.scheme != "https" or address.netloc != "www.bilibili.com":
             raise RuntimeError("B 站首页跳转到其他页面，无法确认登录状态")
-        avatar = page.locator(".header-entry-avatar:visible")
+        avatar = page.locator(PROFILE_LINK)
         login = page.locator(".header-login-entry:visible").filter(has_text=re.compile(r"^\s*登录\s*$"))
         await avatar.or_(login).first.wait_for(state="visible", timeout=12000)
         if await avatar.count():
-            link = await avatar.first.evaluate("node => node.closest('a')?.href || ''")
+            link = await avatar.first.evaluate("link => link.href")
             profile = urlsplit(link)
             uid = re.fullmatch(r"/([1-9]\d*)/?", profile.path) if profile.hostname == "space.bilibili.com" else None
             if not uid:
