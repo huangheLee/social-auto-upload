@@ -275,6 +275,7 @@
         </div>
         <template v-if="selected">
           <LoginBrowser v-if="showLoginBrowser" :actions-target="`#login-actions-${selected.id}`"
+            :large-preview="selected.platform === 'douyin'"
             :key="selected.id" :keyboard="selected.platform !== 'tencent'" :endpoint="`${api}/jobs/${selected.id}/login-browser`"
             :cancel-endpoint="`${api}/jobs/${selected.id}/cancel-login`" />
           <div v-if="selected.state === 'running' && qrVersion" class="login-qr">

@@ -7,7 +7,8 @@
     <p v-if="endError" role="alert">{{ endError }}</p>
     <div v-if="open">
       <p v-if="!frame" role="status">{{ browserNotice || '正在等待服务器浏览器画面…' }}</p>
-      <img v-if="frame" :src="frame" alt="当前账号登录页面" @load="markFrameLoaded" @click="sendClick">
+      <img v-if="frame" :src="frame" :class="{ 'large-preview': largePreview }"
+        alt="当前账号登录页面" @load="markFrameLoaded" @click="sendClick">
       <div v-if="frame && keyboard" class="login-input">
         <input v-model="text" type="password" autocomplete="off" aria-label="发送到浏览器的文字"
           placeholder="先点击页面输入框，再在这里输入" maxlength="512" @keydown.enter.prevent="sendText" />
@@ -30,6 +31,7 @@ const props = defineProps({
   endpoint: { type: String, required: true },
   cancelEndpoint: { type: String, required: true },
   keyboard: Boolean,
+  largePreview: Boolean,
 })
 const open = ref(true)
 const frame = ref('')
@@ -197,6 +199,7 @@ onUnmounted(() => {
 .browser-view { margin: 14px 0; }
 .browser-view p { color: #526477; font-size: 14px; }
 .browser-view img { display: block; width: auto; height: auto; max-width: 100%; max-height: 72vh; margin-inline: auto; cursor: pointer; border: 1px solid #dfe7f0; border-radius: 8px; }
+.browser-view img.large-preview { max-height: 85vh; }
 .login-input { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .login-input input { flex: 1 1 220px; padding: 6px 8px; }
 </style>

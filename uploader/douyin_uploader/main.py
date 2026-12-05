@@ -2,6 +2,7 @@
 from datetime import datetime
 
 import asyncio
+import base64
 import inspect
 import os
 import re
@@ -42,6 +43,20 @@ DOUYIN_COOKIE_CHECK_TIMEOUT = 40
 DOUYIN_LOGIN_POLL_SECONDS = 2
 DOUYIN_LOGIN_TIMEOUT_SECONDS = 600
 DOUYIN_VERIFICATION_GRACE_SECONDS = 300
+DOUYIN_LOGIN_FIT_SCRIPT = """() => {
+    if (!(location.hostname === 'douyin.com' || location.hostname.endsWith('.douyin.com'))) return;
+    const fit = () => document.documentElement.style.setProperty('zoom', '0.75', 'important');
+    if (document.documentElement) {
+        fit();
+    } else {
+        const observer = new MutationObserver(() => {
+            if (!document.documentElement) return;
+            fit();
+            observer.disconnect();
+        });
+        observer.observe(document, {childList: true});
+    }
+}"""
 DOUYIN_VIDEO_UPLOAD_TIMEOUT = 600
 DOUYIN_VIDEO_UPLOAD_RETRIES = 1
 DOUYIN_PUBLISH_CONFIRM_TIMEOUT = 120
@@ -231,27 +246,22 @@ async def douyin_setup(account_file, handle=False, return_detail=False, qrcode_c
 
 async def _extract_douyin_qrcode_src(page: Page) -> str:
     qrcode_img = page.locator(
-        'div#animate_qrcode_container img[src^="data:image/"], '
-        'div[class*="animate_qrcode_container"] img[src^="data:image/"], '
-        'div[class*="scan_qrcode_login_content"] img[src^="data:image/"], '
-        'img[aria-label="二维码"][src^="data:image/"]'
+        '#animate_qrcode_container :is(img[src], canvas), '
+        '[class*="animate_qrcode_container"] :is(img[src], canvas), '
+        '[class*="scan_qrcode_login_content"] :is(img[aria-label="二维码"], img[src^="data:image/"], canvas), '
+        'img[aria-label="二维码"][src]'
     ).filter(visible=True).first
-    src = await qrcode_img.get_attribute("src", timeout=25000)
-    if not src:
-        raise RuntimeError("抖音登录二维码没有可读取的图片")
+    await qrcode_img.wait_for(state="visible", timeout=25000)
     if os.environ.get(LOGIN_BROWSER_ENV):
         try:
-            await qrcode_img.evaluate("""image => {
-                const root = document.documentElement;
-                if (!root.dataset.sauScanZoom && root.scrollWidth > root.clientWidth + 24) {
-                    root.dataset.sauScanZoom = '1';
-                    root.style.zoom = Math.max(0.6, root.clientWidth / root.scrollWidth);
-                }
-                image.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-            }""", timeout=1500)
+            await qrcode_img.scroll_into_view_if_needed(timeout=1500)
         except (PlaywrightError, TimeoutError, asyncio.TimeoutError):
             pass
-    return src
+    src = await qrcode_img.get_attribute("src", timeout=2000)
+    if src and src.startswith("data:image/"):
+        return src
+    png = await qrcode_img.screenshot(type="png", timeout=3000)
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
 
 async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_path: Path | None = None,
@@ -514,9 +524,8 @@ async def _wait_for_douyin_login(
 
 async def _fit_douyin_login_window(page):
     def covers_screen(screen):
-        return bool(screen and screen.x <= 0 and screen.y <= 0
-                    and screen.x + screen.window_width >= screen.width
-                    and screen.y + screen.window_height >= screen.height)
+        return bool(screen and (screen.x, screen.y, screen.window_width, screen.window_height)
+                    == (0, 0, screen.width, screen.height))
 
     await page.bring_to_front()
     session = await page.context.new_cdp_session(page)
@@ -582,6 +591,7 @@ async def douyin_cookie_gen(
             context = await set_init_script(context)
             if os.environ.get(LOGIN_BROWSER_ENV):
                 await context.add_init_script(f"({DOUYIN_INPUT_OBSERVER})();")
+                await context.add_init_script(f"({DOUYIN_LOGIN_FIT_SCRIPT})();")
             page = await context.new_page()
             if native_window:
                 fitted = False

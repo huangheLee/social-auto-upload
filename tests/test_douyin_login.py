@@ -55,7 +55,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         page = Mock(bring_to_front=AsyncMock())
         page.context.new_cdp_session = AsyncMock(return_value=session)
         with patch.object(douyin, "focused_douyin_window", AsyncMock(side_effect=[
-            LoginScreen("42", 0, 0, 1050, 980, 1600, 1000),
+            LoginScreen("42", -100, -40, 1800, 1080, 1600, 1000),
             LoginScreen("42", 0, 0, 1600, 1000, 1600, 1000),
         ])):
             self.assertTrue(await douyin._fit_douyin_login_window(page))
@@ -66,6 +66,19 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
             "windowId": 17, "bounds": {"windowState": "fullscreen"},
         })
         session.detach.assert_awaited_once()
+
+    async def test_login_can_center_and_capture_canvas_qrcode(self):
+        page = Mock()
+        qrcode = page.locator.return_value.filter.return_value.first
+        qrcode.wait_for = AsyncMock()
+        qrcode.get_attribute = AsyncMock(return_value=None)
+        qrcode.scroll_into_view_if_needed = AsyncMock()
+        qrcode.screenshot = AsyncMock(return_value=b"png")
+        with patch.dict(douyin.os.environ, {douyin.LOGIN_BROWSER_ENV: "/tmp/login"}):
+            self.assertEqual(await douyin._extract_douyin_qrcode_src(page), "data:image/png;base64,cG5n")
+        qrcode.wait_for.assert_awaited_once_with(state="visible", timeout=25000)
+        qrcode.scroll_into_view_if_needed.assert_awaited_once_with(timeout=1500)
+        qrcode.screenshot.assert_awaited_once_with(type="png", timeout=3000)
 
     async def test_existing_creator_page_can_confirm_login_without_opening_an_upload_tab(self):
         page = Mock(url="https://creator.douyin.com/creator-micro/home")
