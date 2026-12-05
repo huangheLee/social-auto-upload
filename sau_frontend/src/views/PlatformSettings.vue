@@ -73,9 +73,12 @@ const fields = ref([])
 const declarationFields = new Set(['source_declaration', 'author_declaration'])
 const mutedSettingValues = {
   allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],
+  login_identity_verification: ['no'],
   author_declaration: ['none'], source_declaration: ['none'],
 }
-const highlightedSettingValues = { admin_confirmation: ['yes'], login_identity_verification: ['yes'] }
+const highlightedSettingValues = {
+  admin_confirmation: ['yes'], login_identity_verification: ['yes'], multi_device_online: ['no'],
+}
 const columnWidths = { platform: 140, login_identity_verification: 145, source_declaration: 145,
   multi_device_online: 150, cover_aspect_ratio: 145 }
 const columns = computed(() => [{ key: 'platform', label: '平台' }, ...fields.value])

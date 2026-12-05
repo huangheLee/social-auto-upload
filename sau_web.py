@@ -240,10 +240,11 @@ def list_video_platform_preferences():
     platforms = platform_preference_keys()
     preferences = video_platform_preferences(platforms)
     field_labels = {
+        "allow_download": {"yes": "有", "no": "无"},
         "originality": {"yes": "有", "no": "无", "none": "无"},
         "admin_confirmation": {"yes": "需要", "no": "不需要"},
         "login_identity_verification": {"yes": "需要", "no": "不需要"},
-        "multi_device_online": {"none": "未设置"},
+        "multi_device_online": {"yes": "允许", "no": "不允许", "none": "未设置"},
         "cover_aspect_ratio": {"none": "未设置"},
     }
     return jsonify(
