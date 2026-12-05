@@ -14,7 +14,8 @@
             <th scope="rowgroup" class="section-heading" :colspan="platforms.length + 1">
               <div>
                 {{ group.label }}
-                <el-button v-if="canManageSharedSettings" size="small" @click="editRow(group.key)">添加行</el-button>
+                <el-button v-if="canManageSharedSettings && ['source', 'author'].includes(group.key)" size="small"
+                  @click="addValue(group.key)">添加平台取值</el-button>
                 <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
                   :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
                 <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
@@ -38,45 +39,45 @@
               <span v-else>不支持</span>
             </td>
           </tr>
-          <template v-if="group.key === 'collection'">
-            <tr v-for="row in collections" :key="row.id">
-              <th scope="row">
-                {{ row.name }}
-                <el-button v-if="canManageSharedSettings" link type="primary" @click="editRow(group.key, row, true)">编辑</el-button>
-              </th>
-              <td v-for="platform in platforms" :key="platform.key">
-                {{ row.mappings[platform.key] || (supportsCollection(platform) ? '未关联' : '不支持') }}
-              </td>
-            </tr>
-          </template>
-          <tr v-for="row in customRows.filter(item => item.group === group.key)" :key="row.id">
+          <tr v-for="entry in mappedRows(group)" :key="entry.id || entry.key">
             <th scope="row">
-              {{ row.name }}
-              <el-button v-if="canManageSharedSettings" link type="primary" @click="editRow(group.key, row)">编辑</el-button>
+              {{ entry.sourceLabel }}
+              <el-button v-if="canManageSharedSettings && entry.custom" link type="primary"
+                @click="removeValue(group.key, entry.key)">删除取值</el-button>
+              <el-button v-if="group.key === 'collection' && canManageSharedSettings" link type="primary"
+                @click="editRow(group.key, entry.collection, true)">编辑合集</el-button>
             </th>
-            <td v-for="platform in platforms" :key="platform.key">{{ row.values[platform.key] || '—' }}</td>
+            <td v-for="platform in platforms" :key="platform.key">
+              <el-select v-if="canManageSharedSettings && entry.options[platform.key]?.length"
+                :model-value="entry.values[platform.key] || ''" clearable
+                :aria-label="`${entry.sourceLabel} 映射到 ${platform.label}`"
+                @change="setMapping(group.key, entry.key, platform.key, $event)">
+                <el-option v-for="option in entry.options[platform.key]" :key="option" :label="option" :value="option" />
+              </el-select>
+              <span v-else-if="entry.values[platform.key]">{{ entry.values[platform.key] }}</span>
+              <span v-else class="unavailable">不支持</span>
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
 
-    <el-dialog :model-value="!!editing" :title="editing?.collection ? '编辑合集' : '编辑自定义行'" width="min(540px, 94vw)"
+    <el-dialog :model-value="!!editing" title="编辑合集映射" width="min(540px, 94vw)"
       :before-close="done => { if (!saving) { editing = null; done() } }">
       <el-form v-if="editing" label-position="top" :disabled="saving" @submit.prevent="saveRow">
-        <el-form-item :label="editing.collection ? '合集名称' : '行名'" required>
+        <el-form-item label="合集名称" required>
           <el-input v-model="editing.name" maxlength="80" />
         </el-form-item>
-        <el-form-item v-for="platform in platforms.filter(item => !editing.collection || supportsCollection(item))"
+        <el-form-item v-for="platform in platforms.filter(supportsCollection)"
           :key="platform.key" :label="platform.label">
-          <el-select v-if="editing.collection" v-model="editing.values[platform.key]" filterable allow-create clearable
+          <el-select v-model="editing.values[platform.key]" filterable allow-create clearable
             default-first-option placeholder="选择或输入平台合集名称">
             <el-option v-for="name in collectionOptions.find(item => item.platform === platform.key)?.names || []"
               :key="name" :label="name" :value="name" />
           </el-select>
-          <el-input v-else v-model="editing.values[platform.key]" type="textarea" maxlength="1000" />
         </el-form-item>
         <el-alert v-if="error" :title="error" type="error" :closable="false" />
-        <el-button v-if="editing.id" type="danger" plain :disabled="saving" @click="removeRow">删除</el-button>
+        <el-button v-if="editing.id" type="danger" plain :disabled="saving" @click="removeRow">删除合集</el-button>
         <el-button :disabled="saving" @click="editing = null">取消</el-button>
         <el-button type="primary" native-type="submit" :loading="saving" :disabled="!editing.name.trim()">保存</el-button>
       </el-form>
@@ -124,6 +125,8 @@ const saving = ref(false)
 const error = ref('')
 const storageKey = `sau.platform-field-rows:${props.kind}`
 const customRows = ref(readCustomRows())
+const mappingKey = `sau.platform-field-mappings:${props.kind}`
+const mappings = ref(readMappings())
 
 function readCustomRows() {
   try {
@@ -131,6 +134,14 @@ function readCustomRows() {
     return Array.isArray(saved) ? saved : []
   } catch {
     return []
+  }
+}
+
+function readMappings() {
+  try {
+    return JSON.parse(localStorage.getItem(mappingKey)) || {}
+  } catch {
+    return {}
   }
 }
 
@@ -164,6 +175,95 @@ function editRow(group, row, collection = false) {
 
 function supportsCollection(platform) {
   return props.kind === 'note' || platform.fields.some(field => groupFor(field.key) === 'collection')
+}
+
+function declarationFields(group) {
+  return group.key === 'source'
+    ? ['source_declaration', 'source', 'source_url']
+    : ['author_declaration', 'declaration', 'video_mark']
+}
+
+function mappedRows(group) {
+  if (group.key === 'collection') {
+    return collections.value.map(collection => ({
+      id: collection.id, key: String(collection.id), collection,
+      sourceLabel: collection.name, values: collection.mappings,
+      options: Object.fromEntries(platforms.value.map(platform => [platform.key,
+        collectionOptions.value.find(item => item.platform === platform.key)?.names || []])),
+    }))
+  }
+  if (!['source', 'author'].includes(group.key)) return []
+  const fields = declarationFields(group)
+  const options = Object.fromEntries(platforms.value.map(platform => {
+    const field = platform.fields.find(item => fields.includes(item.key))
+    return [platform.key, field?.choices || []]
+  }))
+  const entries = new Map()
+  for (const [platform, values] of Object.entries(options)) {
+    for (const value of values) {
+      const key = `${platform}::${value}`
+      entries.set(key, { key, sourcePlatform: platform, sourceLabel: `${platformLabel(platform)} · ${value}`,
+        values: { [platform]: value }, options, custom: false })
+    }
+  }
+  for (const item of customRows.value.filter(row => row.group === group.key)) {
+    entries.set(item.id, { key: item.id, sourcePlatform: item.sourcePlatform, sourceLabel: `${platformLabel(item.sourcePlatform)} · ${item.value}`,
+      values: mappings.value[group.key]?.[item.id] || { [item.sourcePlatform]: item.value }, options, custom: true })
+  }
+  for (const row of entries.values()) {
+    row.values = { ...row.values, ...(mappings.value[group.key]?.[row.key] || {}) }
+    row.values[row.sourcePlatform] = row.custom
+      ? customRows.value.find(item => item.id === row.key)?.value
+      : row.values[row.sourcePlatform]
+  }
+  return [...entries.values()]
+}
+
+function platformLabel(key) {
+  return platforms.value.find(platform => platform.key === key)?.label || key
+}
+
+function persistMappings(group, key, platform, value) {
+  const next = { ...mappings.value }
+  const section = { ...(next[group] || {}) }
+  section[key] = { ...(section[key] || {}) }
+  if (value) section[key][platform] = value
+  else delete section[key][platform]
+  next[group] = section
+  mappings.value = next
+  localStorage.setItem(mappingKey, JSON.stringify(next))
+}
+
+function setMapping(group, key, platform, value) {
+  if (group === 'collection') {
+    const collection = collections.value.find(row => String(row.id) === key)
+    if (!collection) return
+    collection.mappings = { ...collection.mappings }
+    if (value) collection.mappings[platform] = value
+    else delete collection.mappings[platform]
+    axios.put(`${endpoint}/${collection.id}`, collection, config)
+      .catch(cause => { loadError.value = cause.response?.data?.error || '保存合集映射失败' })
+    return
+  }
+  persistMappings(group, key, platform, value)
+}
+
+function addValue(group) {
+  const platform = platforms.value.find(item => declarationFields(group).some(key => item.fields.some(field => field.key === key)))
+  if (!platform) return
+  const value = window.prompt(`输入${platform.label}的${group === 'source' ? '来源声明' : '作者声明'}取值`)
+  if (!value?.trim()) return
+  const row = { id: `${platform.key}::custom::${Date.now()}`, group, sourcePlatform: platform.key, value: value.trim() }
+  saveCustomRows([...customRows.value, row])
+  persistMappings(group, row.id, platform.key, row.value)
+}
+
+function removeValue(group, key) {
+  saveCustomRows(customRows.value.filter(row => row.id !== key))
+  const section = { ...(mappings.value[group] || {}) }
+  delete section[key]
+  mappings.value = { ...mappings.value, [group]: section }
+  localStorage.setItem(mappingKey, JSON.stringify(mappings.value))
 }
 
 function selectCollectionPlatform(platform) {
