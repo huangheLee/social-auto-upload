@@ -1,12 +1,12 @@
 <template>
   <section :aria-label="label">
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-    <div v-for="group in groups" :key="group.key" class="field-group">
+    <div v-for="group in visibleGroups" :key="group.key" class="field-group">
       <h3 class="field-group-title">
         {{ group.label }}
         <el-button v-if="canManageSharedSettings && group.key === 'source'" size="small"
           @click="addValue(group.key)">添加平台取值</el-button>
-        <el-button v-if="canManageSharedSettings && group.key === 'author'" size="small"
+        <el-button v-if="canManageSharedSettings && group.key === 'author' && props.kind !== 'video'" size="small"
           @click="addUnifiedAuthorValue">添加平台取值</el-button>
         <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
           :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
@@ -129,6 +129,16 @@ const customRows = ref(readCustomRows())
 const mappingKey = `sau.platform-field-mappings:${props.kind}`
 const mappings = ref(readMappings())
 const authorMappings = ref({})
+const videoDeclarationValues = [
+  '无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考',
+]
+const videoDeclarationOptions = {
+  bilibili: ['内容无需标注', '含AI生成内容', '含虚构演绎内容', '内容含营销信息', '个人观点，仅供参考', '内容为转载', '内容为自制：未经作者允许，禁止转载'],
+  kuaishou: ['内容为AI生成', '演绎情节，仅供娱乐', '个人观点，仅供参考', '素材来源于网络'],
+  tencent: ['无需标注', '含AI生成内容', '内容为虛构剧情，仅供娱乐', '个人观点，仅供参考', '内容包含营销广告', '内容为自行拍摄', '内容为转载'],
+  douyin: ['内容由AI生成', '内容为个人观点或见解', '内容为转载信息', '内容含营销推广信息', '虚构演绎，仅供娱乐', '无需添加自主声明'],
+  xiaohongshu: ['虚构演绎，仅供娱乐', '笔记含AI合成内容', '内容包含营销广告'],
+}
 
 function readCustomRows() {
   try {
@@ -150,9 +160,10 @@ function readMappings() {
 const groups = [
   { key: 'base', label: '基础信息' },
   { key: 'source', label: props.kind === 'video' ? '视频来源声明*' : props.kind === 'article' ? '长文来源声明' : '图文来源声明', fields: ['source', 'source_url', 'source_declaration', 'originality', 'originality_state', 'claim_original'] },
-  { key: 'author', label: props.kind === 'video' ? '作者声明*' : '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
+  { key: 'author', label: props.kind === 'video' ? '创作声明*' : '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
+const visibleGroups = computed(() => groups.filter(group => !(props.kind === 'video' && group.key === 'source')))
 
 function groupFor(key) {
   return groups.find(group => group.fields?.includes(key))?.key ?? 'base'
@@ -190,6 +201,18 @@ function declarationFields(group) {
 function mappedRows(group) {
   if (group.key === 'collection') return []
   if (group.key === 'author') {
+    if (props.kind === 'video') {
+      const options = Object.fromEntries(platforms.value.map(platform => [
+        platform.key, videoDeclarationOptions[platform.key] || [],
+      ]))
+      return videoDeclarationValues.map(value => ({
+        key: value,
+        sourceLabel: value,
+        values: authorMappings.value[value] || {},
+        options,
+        custom: false,
+      }))
+    }
     const options = Object.fromEntries(platforms.value.map(platform => {
       const field = platform.fields.find(item => ['author_declaration', 'declaration', 'video_mark'].includes(item.key))
       return [platform.key, field?.choices || []]

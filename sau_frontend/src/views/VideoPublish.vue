@@ -163,9 +163,9 @@
               <small v-else-if="collectionId && platforms.length" class="field-note">{{ collectionSummary }}</small>
             </label>
             <label v-if="authorDeclarationOptions.length" class="field" for="video-author-declaration">
-              <span>作者声明</span>
+              <span>创作声明</span>
               <el-select id="video-author-declaration" v-model="unifiedAuthorDeclaration" clearable
-                :disabled="submitting" placeholder="选择统一作者声明">
+                :disabled="submitting" placeholder="选择统一创作声明">
                 <el-option v-for="value in authorDeclarationOptions" :key="value" :label="value" :value="value" />
               </el-select>
             </label>
@@ -263,8 +263,9 @@ const groups = ref([])
 const platforms = ref([])
 const collectionId = ref()
 const unifiedAuthorDeclaration = ref('')
-const authorDeclarationMappings = ref({})
-const authorDeclarationOptions = computed(() => Object.keys(authorDeclarationMappings.value))
+const authorDeclarationOptions = [
+  '无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考',
+]
 const workDeclaration = ref('无需标注')
 const workDeclarationOptions = ['无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考']
 const publishOverrideFields = [
@@ -665,11 +666,8 @@ onActivated(async () => {
     collectionError.value = cause.response?.data?.error || '加载本地合集失败'
   })
   try {
-    const [catalogResult, mappingResult] = await Promise.all([
-      axios.get(api + '/catalog'), axios.get(api + '/author-declaration-mappings'),
-    ])
+    const catalogResult = await axios.get(api + '/catalog')
     const data = catalogResult.data
-    authorDeclarationMappings.value = mappingResult.data
     options.value = data.filter(item => item.enabled !== false).flatMap(item => {
       const configuration = item.actions.find(action => action.key === 'upload-video')
       return configuration ? [{ key: item.key, label: item.label, video: configuration }] : []
