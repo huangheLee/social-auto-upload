@@ -81,10 +81,11 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         main.get_by_text.side_effect = lambda label: Mock(
             filter=Mock(return_value=Mock(all=AsyncMock(return_value=[article_tab] if label.fullmatch("专栏投稿") else []))),
         )
+        main.get_by_role.return_value.filter.return_value.all = AsyncMock(return_value=[])
         draft = Mock(url="https://member.bilibili.com/york/read-draft")
         draft.locator.return_value.is_visible = AsyncMock(return_value=False)
-        new_article = Mock(inner_text=AsyncMock(return_value="新建文章"))
-        draft.get_by_text.return_value.filter.return_value.all = AsyncMock(return_value=[new_article])
+        new_article = Mock(inner_text=AsyncMock(return_value="新的创作"))
+        draft.get_by_role.return_value.filter.return_value.all = AsyncMock(return_value=[new_article])
         iframe = Mock(url="https://member.bilibili.com/york/read-editor?mode=edit")
         iframe.locator.return_value.is_visible = AsyncMock(return_value=True)
         page = Mock(frames=[main], is_closed=Mock(return_value=False))
@@ -108,6 +109,7 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         entry.click.assert_awaited_once()
         article_tab.click.assert_awaited_once()
         new_article.click.assert_awaited_once()
+        draft.get_by_role.assert_called_once_with("button", name="新的创作", exact=True)
         self.assertEqual(iframe.locator.return_value.is_visible.await_count, 2)
 
     async def test_article_launches_bundled_chromium_in_container(self):

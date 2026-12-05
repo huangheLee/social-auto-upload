@@ -18,7 +18,7 @@ CREATOR_HOME = EDITOR_ORIGIN + "/platform/home"
 TITLE_EDITOR = 'textarea.title-input__inner, textarea[placeholder^="请输入标题"]'
 BODY_EDITOR = '.editor-container .eva3-editor[contenteditable="true"]'
 ARTICLE_TAB = re.compile(r"^(?:专栏投稿|图文投稿|专栏|图文)$")
-NEW_ARTICLE = re.compile(r"^(?:写文章|写专栏|新建(?:文章|专栏|图文|稿件)?|创建(?:新)?(?:文章|专栏|图文)|开始创作)$")
+NEW_ARTICLE = re.compile(r"^(?:新的创作|写文章|写专栏|新建(?:文章|专栏|图文|稿件)?|创建(?:新)?(?:文章|专栏|图文)|开始创作)$")
 
 
 async def wait_for_article_editor(page, timeout=35):
@@ -49,7 +49,9 @@ async def wait_for_article_editor(page, timeout=35):
                         entries = await frame.locator("#nav_upload_btn:visible").all()
                     elif path in {"/platform/upload/text/new-article", "/york/read-draft"}:
                         step = "新建稿件"
-                        entries = await frame.get_by_text(NEW_ARTICLE).filter(visible=True).all()
+                        entries = await frame.get_by_role("button", name="新的创作", exact=True).filter(visible=True).all()
+                        if not entries:
+                            entries = await frame.get_by_text(NEW_ARTICLE).filter(visible=True).all()
                     elif path == "/platform/upload" or path.startswith("/platform/upload/video"):
                         step = "专栏标签"
                         entries = await frame.get_by_text(ARTICLE_TAB).filter(visible=True).all()
@@ -70,7 +72,7 @@ async def wait_for_article_editor(page, timeout=35):
     if "新建稿件" not in completed_steps and any(
         url.path.rstrip("/") == "/york/read-draft" for url in urls if url.hostname == "member.bilibili.com"
     ):
-        raise RuntimeError(f"B 站已打开专栏草稿页，但未找到可用的「新建文章」入口（页面及 iframe：{paths}）")
+        raise RuntimeError(f"B 站已打开专栏草稿页，但未找到可用的「新的创作」入口（页面及 iframe：{paths}）")
     raise RuntimeError(f"B 站专栏编辑器加载超时，未发现标题和正文控件（页面及 iframe：{paths or '未加载'}）")
 
 
