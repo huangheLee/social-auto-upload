@@ -146,6 +146,7 @@ def enforce_member_endpoints():
         "list_collections": ("/collections", "/publish-video", "/platform-settings"),
         "list_collection_platform_options": ("/collections", "/platform-settings", "/publish-video"),
         "list_author_declaration_mappings": ("/platform-settings", "/publish-video", "/publish-note"),
+        "save_author_declaration_mappings": ("/platform-settings",),
         "list_video_platform_preferences": ("/platform-settings",),
         "accounts": ("/accounts",),
         "edit_account_remark": ("/accounts",),
