@@ -299,7 +299,7 @@ function setMapping(group, key, platform, value) {
     const next = { ...authorMappings.value, [key]: { ...(authorMappings.value[key] || {}) } }
     if (value) next[key][platform] = value
     else delete next[key][platform]
-    axios.put((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings', next, config)
+    axios.put(api + '/author-declaration-mappings', next, config)
       .then(({ data }) => { authorMappings.value = data })
       .catch(cause => { loadError.value = cause.response?.data?.error || '保存作者声明映射失败' })
     return
@@ -324,7 +324,7 @@ function addUnifiedAuthorValue() {
   if (authorMappings.value[label]) return
   const next = { ...authorMappings.value, [label]: {} }
   saving.value = true
-  axios.put((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings', next, config)
+  axios.put(api + '/author-declaration-mappings', next, config)
     .then(({ data }) => { authorMappings.value = data })
     .catch(cause => { loadError.value = cause.response?.data?.error || '保存统一作者声明失败' })
     .finally(() => { saving.value = false })
@@ -335,7 +335,7 @@ function removeValue(group, key) {
     const next = { ...authorMappings.value }
     delete next[key]
     saving.value = true
-    axios.put((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings', next, config)
+    axios.put(api + '/author-declaration-mappings', next, config)
       .then(({ data }) => { authorMappings.value = data })
       .catch(cause => { loadError.value = cause.response?.data?.error || '删除统一作者声明失败' })
       .finally(() => { saving.value = false })
@@ -517,6 +517,8 @@ const rows = computed(() => {
   const byKey = new Map()
   for (const platform of platforms.value) {
     for (const field of platform.fields) {
+      if (props.kind === 'video' && ['author_declaration', 'declaration', 'video_mark'].includes(field.key)) continue
+      if (props.kind === 'note' && field.key === 'content_file') continue
       if (props.kind === 'video' && field.key === 'short_title') continue
       if (props.kind === 'video' && ['thumbnail_landscape', 'thumbnail_portrait'].includes(field.key)) continue
       if (props.kind === 'video' && ['tags', 'category', 'allow_download'].includes(field.key)) continue
