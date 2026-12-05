@@ -518,21 +518,24 @@ const rows = computed(() => {
   for (const platform of platforms.value) {
     for (const field of platform.fields) {
       if (props.kind === 'video' && ['author_declaration', 'declaration', 'video_mark'].includes(field.key)) continue
-      if (props.kind === 'note' && field.key === 'content_file') continue
+      if (props.kind === 'note' && field.key === 'content_file' && !['wechat', 'bilibili'].includes(platform.key)) continue
       if (props.kind === 'video' && field.key === 'short_title') continue
       if (props.kind === 'video' && ['thumbnail_landscape', 'thumbnail_portrait'].includes(field.key)) continue
       if (props.kind === 'video' && ['tags', 'category', 'allow_download'].includes(field.key)) continue
       if (internalFields.has(field.key) || byKey.get(field.key)?.cells[platform.key]) continue
-      const category = fieldCategory(field)
+      const displayedField = props.kind === 'note' && field.key === 'content_file'
+        ? { ...field, label: '图文正文', required: true }
+        : field
+      const category = fieldCategory(displayedField)
       if (!byKey.has(field.key)) byKey.set(field.key, {
-        key: field.key, label: displayFieldLabel(field.key, field.label), category, cells: {},
+        key: field.key, label: displayFieldLabel(field.key, displayedField.label), category, cells: {},
       })
       const row = byKey.get(field.key)
       row.category ||= category
       row.cells[platform.key] = {
         lines: props.kind === 'video' && platform.key === 'tencent' && field.key === 'title'
-          ? tencentVideoTitleLines(platform) || describe(field, category)
-          : describe(field, category),
+          ? tencentVideoTitleLines(platform) || describe(displayedField, category)
+          : describe(displayedField, category),
         categories: field.key === 'category' ? field.choices : [],
       }
     }
