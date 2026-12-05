@@ -1,11 +1,13 @@
 """bilibili 的命令参数与执行逻辑。"""
 from __future__ import annotations
+import asyncio
 from argparse import SUPPRESS
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from uploader.bilibili_uploader.article import submit_article
 from uploader.bilibili_uploader.runtime import run_biliup_command
+from uploader.bilibili_uploader.session import check_biliup_session
 from uploader.bilibili_uploader.web_login import run_web_biliup_login
 from utils.login_qrcode import web_login_qrcode_options
 from sau_commands.arguments import (
@@ -91,8 +93,7 @@ async def check_bilibili_account(account_name: str) -> bool:
     account_file = resolve_account_file("bilibili", account_name)
     if not account_file.exists():
         return False
-    result = run_biliup_command(["-u", str(account_file), "renew"])
-    return result.returncode == 0
+    return await asyncio.to_thread(check_biliup_session, account_file)
 
 
 async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:

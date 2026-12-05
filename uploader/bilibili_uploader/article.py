@@ -1,6 +1,5 @@
 """Publish a column through Bilibili's creator editor."""
 import asyncio
-import json
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
@@ -9,6 +8,7 @@ from uuid import uuid4
 from patchright.async_api import Error as BrowserError, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
+from uploader.bilibili_uploader.session import read_biliup_cookies
 from utils.article_render import load_article
 from utils.login_browser_view import start_task_browser_view, web_login_launch_options
 
@@ -42,13 +42,9 @@ async def wait_for_article_editor(page, timeout=30):
 
 
 def read_article_cookies(account_file):
-    try:
-        stored = json.loads(Path(account_file).read_text(encoding="utf-8"))
-        cookies = {item["name"]: item["value"] for item in stored["cookie_info"]["cookies"]}
-        if not cookies.get("bili_jct") or not cookies.get("SESSDATA"):
-            raise ValueError("会话为空")
-    except (OSError, KeyError, TypeError, ValueError) as exc:
-        raise RuntimeError("B 站会话缺少网页投稿所需凭据，请重新扫码登录") from exc
+    cookies = read_biliup_cookies(account_file)
+    if not cookies.get("bili_jct") or not cookies.get("SESSDATA"):
+        raise RuntimeError("B 站会话缺少网页投稿所需凭据，请重新扫码登录")
     return [
         {"name": name, "value": value, "domain": ".bilibili.com", "path": "/", "secure": True}
         for name, value in cookies.items()
