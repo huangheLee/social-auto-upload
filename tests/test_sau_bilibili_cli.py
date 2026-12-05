@@ -37,23 +37,29 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         page.reload.assert_awaited_once_with(wait_until="domcontentloaded", timeout=12000)
 
     async def test_cover_upload_enables_the_custom_cover_switch_before_choosing_file(self):
-        page, frame, cover = Mock(), Mock(), Path("cover.jpg")
+        frame, cover = Mock(), Path("cover.jpg")
         switch = Mock(wait_for=AsyncMock(), get_attribute=AsyncMock(return_value="false"), click=AsyncMock())
-        upload = Mock()
+        upload = Mock(click=AsyncMock())
         settings = frame.locator.return_value.filter.return_value
-        settings.locator.side_effect = [switch, upload, Mock()]
+        file_input = Mock()
+        settings.locator.side_effect = [switch, upload, file_input, Mock()]
         crop_confirm = settings.get_by_role.return_value
         crop_confirm.click = AsyncMock()
 
-        async def choose(*args):
+        async def set_files(path, *, timeout):
             switch.click.assert_awaited_once()
-            self.assertEqual(args, (page, upload, cover))
+            upload.click.assert_awaited_once_with(timeout=10000)
+            self.assertEqual((path, timeout), ("cover.jpg", 10000))
 
+        file_input.set_input_files = AsyncMock(side_effect=set_files)
         module = "uploader.bilibili_uploader.article"
-        with patch(f"{module}.choose_image", AsyncMock(side_effect=choose)), patch(f"{module}.expect") as expect:
+        with patch(f"{module}.expect") as expect:
             expect.return_value.to_have_attribute = AsyncMock()
             expect.return_value.to_be_hidden = AsyncMock()
-            await upload_article_cover(page, frame, cover)
+            await upload_article_cover(frame, cover)
+        frame.locator.assert_any_call(".vui_popover:visible .select-method")
+        settings.locator.assert_any_call('input[type="file"]')
+        file_input.set_input_files.assert_awaited_once()
         crop_confirm.click.assert_awaited_once_with(timeout=10000)
 
     async def test_account_check_uses_homepage_identity_without_editor(self):
