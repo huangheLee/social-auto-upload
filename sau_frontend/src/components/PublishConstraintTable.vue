@@ -1,11 +1,10 @@
 <template>
   <el-table class="constraint-table" :data="rows" row-key="key" border :aria-label="label" :cell-class-name="cellClass">
     <el-table-column prop="label" label="发布字段" fixed width="135" />
-    <el-table-column v-for="platform in platforms" :key="platform.key" :prop="platform.key"
-      :label="platform.label" :min-width="225">
+    <el-table-column v-for="platform in platforms" :key="platform.key" :label="platform.label" :min-width="225">
       <template #default="{ row }">
         <template v-if="row.cells[platform.key]">
-          <div v-for="(line, index) in row.cells[platform.key].lines" :key="index" class="constraint-line">{{ line }}</div>
+          <div v-for="(line, index) in row.cells[platform.key]" :key="index" class="constraint-line">{{ line }}</div>
         </template>
         <span v-else class="unavailable">不支持</span>
       </template>
@@ -51,9 +50,8 @@ function fieldCategory(field) {
   return ''
 }
 
-function cellClass({ row, column, columnIndex }) {
-  const category = columnIndex === 0 ? row.category : row.cells[column.property]?.category
-  return category ? `constraint-${category}` : ''
+function cellClass({ row }) {
+  return row.category ? `constraint-${row.category}` : ''
 }
 
 function describe(field, category) {
@@ -93,7 +91,9 @@ const rows = computed(() => {
       if (internalFields.has(field.key) || byKey.get(field.key)?.cells[platform.key]) continue
       const category = fieldCategory(field)
       if (!byKey.has(field.key)) byKey.set(field.key, { key: field.key, label: field.label, category, cells: {} })
-      byKey.get(field.key).cells[platform.key] = { category, lines: describe(field, category) }
+      const row = byKey.get(field.key)
+      row.category ||= category
+      row.cells[platform.key] = describe(field, category)
     }
   }
   const first = ['title', 'short_title', 'desc', 'note', 'content_file', 'author', 'digest',
