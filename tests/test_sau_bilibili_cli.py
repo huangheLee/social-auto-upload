@@ -37,29 +37,30 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         page.reload.assert_awaited_once_with(wait_until="domcontentloaded", timeout=12000)
 
     async def test_cover_upload_enables_the_custom_cover_switch_before_choosing_file(self):
-        frame, cover = Mock(), Path("cover.jpg")
+        page, frame, cover = Mock(), Mock(), Path("cover.jpg")
         switch = Mock(wait_for=AsyncMock(), get_attribute=AsyncMock(return_value="false"), click=AsyncMock())
         upload = Mock(click=AsyncMock())
         settings = frame.locator.return_value.filter.return_value
-        file_input = Mock()
-        settings.locator.side_effect = [switch, upload, file_input, Mock()]
+        settings.locator.side_effect = [switch, upload, Mock()]
+        local_upload = settings.get_by_text.return_value
+        settings.wait_for = AsyncMock()
         crop_confirm = settings.get_by_role.return_value
         crop_confirm.click = AsyncMock()
 
-        async def set_files(path, *, timeout):
+        async def select_file(*args):
             switch.click.assert_awaited_once()
             upload.click.assert_awaited_once_with(timeout=10000)
-            self.assertEqual((path, timeout), ("cover.jpg", 10000))
+            self.assertEqual(args, (page, local_upload, cover))
 
-        file_input.set_input_files = AsyncMock(side_effect=set_files)
         module = "uploader.bilibili_uploader.article"
-        with patch(f"{module}.expect") as expect:
+        with patch(f"{module}.expect") as expect, patch(f"{module}.choose_image", AsyncMock(side_effect=select_file)) as choose:
             expect.return_value.to_have_attribute = AsyncMock()
             expect.return_value.to_be_hidden = AsyncMock()
-            await upload_article_cover(frame, cover)
+            await upload_article_cover(page, frame, cover)
         frame.locator.assert_any_call(".vui_popover:visible .select-method")
-        settings.locator.assert_any_call('input[type="file"]')
-        file_input.set_input_files.assert_awaited_once()
+        settings.get_by_text.assert_called_once_with("本地上传", exact=True)
+        choose.assert_awaited_once()
+        settings.wait_for.assert_awaited_once_with(state="visible", timeout=15000)
         crop_confirm.click.assert_awaited_once_with(timeout=10000)
 
     async def test_account_check_uses_homepage_identity_without_editor(self):
