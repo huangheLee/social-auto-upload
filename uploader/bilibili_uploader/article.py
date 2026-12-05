@@ -65,6 +65,7 @@ def submit_article(account_file, *, title, content_file, category, cover=None, o
     if category <= 0:
         raise ValueError("请输入有效的 B 站专栏分类 ID")
     document = load_article(content_file)
+    cover = Path(cover).resolve() if cover else None
     with requests.Session() as session:
         session.headers.update({"Origin": "https://member.bilibili.com", "Referer": ARTICLE_EDITOR})
         for name, value in cookies.items():

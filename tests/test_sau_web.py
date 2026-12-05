@@ -837,6 +837,28 @@ class WebWorkspaceTests(unittest.TestCase):
                 response = self.client.put(f"{endpoint}/douyin", headers=self.headers, json=legacy)
                 self.assertEqual(response.get_json()["admin_confirmation"], "yes")
 
+    def test_bilibili_long_article_is_available_and_queues_article_command(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
+            "sau_web.jobs", {},
+        ), patch("sau_web.Thread") as thread:
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            (cookies / "bilibili_test.json").touch()
+            catalog = self.client.get("/web/catalog").get_json()
+            bilibili = next(platform for platform in catalog if platform["key"] == "bilibili")
+            self.assertIn("upload-article", {action["key"] for action in bilibili["actions"]})
+            config = {"mode": "article", "platforms": ["bilibili"], "groups": [0],
+                      "targets": [["bilibili", "test"]], "title": "测试专栏", "body": "正文",
+                      "advanced": {"bilibili": {"category": 34}}}
+            response = self.client.post("/web/note-batches", headers=self.headers, data={
+                "confirmed": "1", "config": json.dumps(config),
+            })
+            self.assertEqual(response.status_code, 202, response.get_json())
+            task, commands = thread.call_args.kwargs["args"][:2]
+            self.assertEqual(commands[0][2][:2], ["bilibili", "upload-article"])
+            self.assertIn("--category=34", commands[0][2])
+            task["temp"].cleanup()
+
     def test_multi_image_note_batch_checks_mode_body_and_images(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
             "sau_web.jobs", {},

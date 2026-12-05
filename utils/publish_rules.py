@@ -108,6 +108,8 @@ def field_rule(platform, action, key, kind):
         return "编辑器要求 9–30 字。当前发布器会对较短标题补充文字，超长标题截断到 30 字。"
     if (platform, action, key) == ("bilibili", "upload-video", "desc"):
         return "须填写非空的视频简介。"
+    if (platform, action, key) == ("bilibili", "upload-article", "category"):
+        return "请选择 B 站专栏二级分类，或填写对应的分类 ID。"
     if (platform, action, key) == ("dayu", "upload-video", "file"):
         return "支持本地上传或公开视频直链；必须提供视频封面、分类和信息来源。"
     if platform == "dayu" and key == "source_url":
@@ -165,6 +167,9 @@ def validate_kuaishou_note_description(note, tags):
 
 
 def validate_publish_fields(platform, action, values):
+    if (platform, action) == ("bilibili", "upload-article") and isinstance(values.get("category"), int):
+        if values["category"] <= 0:
+            raise ValueError("请输入有效的 B 站专栏分类 ID")
     if (platform, action) == ("kuaishou", "upload-note"):
         validate_kuaishou_note_description(values.get("note") or "", parse_tags(values.get("tags")))
 

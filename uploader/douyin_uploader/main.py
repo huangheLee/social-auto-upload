@@ -43,19 +43,25 @@ DOUYIN_COOKIE_CHECK_TIMEOUT = 40
 DOUYIN_LOGIN_POLL_SECONDS = 2
 DOUYIN_LOGIN_TIMEOUT_SECONDS = 600
 DOUYIN_VERIFICATION_GRACE_SECONDS = 300
-DOUYIN_LOGIN_FIT_SCRIPT = """() => {
+DOUYIN_LOGIN_CENTER_SCRIPT = """() => {
     if (!(location.hostname === 'douyin.com' || location.hostname.endsWith('.douyin.com'))) return;
-    const fit = () => document.documentElement.style.setProperty('zoom', '0.5', 'important');
-    if (document.documentElement) {
-        fit();
-    } else {
-        const observer = new MutationObserver(() => {
-            if (!document.documentElement) return;
-            fit();
+    document.addEventListener('DOMContentLoaded', () => {
+        const viewport = document.scrollingElement;
+        if (!viewport || !document.body) return;
+        let centered = false;
+        const center = () => {
+            const overflow = viewport.scrollWidth - viewport.clientWidth;
+            if (centered || overflow <= 0) return;
+            centered = true;
+            viewport.scrollLeft = overflow / 2;
             observer.disconnect();
-        });
-        observer.observe(document, {childList: true});
-    }
+        };
+        const observer = new MutationObserver(center);
+        observer.observe(document.body, {childList: true, subtree: true, attributes: true});
+        window.addEventListener('load', center, {once: true});
+        window.setTimeout(() => observer.disconnect(), 30000);
+        center();
+    }, {once: true});
 }"""
 DOUYIN_VIDEO_UPLOAD_TIMEOUT = 600
 DOUYIN_VIDEO_UPLOAD_RETRIES = 1
@@ -591,7 +597,7 @@ async def douyin_cookie_gen(
             context = await set_init_script(context)
             if os.environ.get(LOGIN_BROWSER_ENV):
                 await context.add_init_script(f"({DOUYIN_INPUT_OBSERVER})();")
-                await context.add_init_script(f"({DOUYIN_LOGIN_FIT_SCRIPT})();")
+                await context.add_init_script(f"({DOUYIN_LOGIN_CENTER_SCRIPT})();")
             page = await context.new_page()
             if native_window:
                 fitted = False

@@ -1,6 +1,7 @@
 import sau_commands.arguments
 import sau_commands.bilibili
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -11,9 +12,33 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import sau_cli
+from uploader.bilibili_uploader.article import submit_article
 
 
 class BilibiliCliTests(unittest.TestCase):
+    def test_article_submission_keeps_inline_images_and_submits_saved_draft(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            account = base / "account.json"
+            account.write_text(json.dumps({"cookie_info": {"cookies": [
+                {"name": "SESSDATA", "value": "session"}, {"name": "bili_jct", "value": "csrf"},
+            ]}}), encoding="utf-8")
+            body = base / "article.html"
+            body.write_text('<p>正文开头</p><img src="photo.png" alt="配图"><p>正文结尾</p>', encoding="utf-8")
+            cover = base / "photo.png"
+            cover.write_bytes(b"image")
+            with patch("uploader.bilibili_uploader.article.article_request", side_effect=[
+                {"url": "https://i0.hdslb.com/photo.png"}, {"aid": 11}, {"view_url": "https://www.bilibili.com/read/cv12"},
+            ]) as send:
+                submit_article(account, title="测试标题", content_file=body, cover=cover, category=34)
+            image, draft, publication = send.call_args_list
+            self.assertEqual(image.args[1], "article/upcover")
+            self.assertEqual(draft.args[1], "draft/addupdate")
+            self.assertEqual(draft.kwargs["content"], '<p>正文开头</p><img src="https://i0.hdslb.com/photo.png" alt="配图"><p>正文结尾</p>')
+            self.assertEqual(draft.kwargs["banner_url"], "https://i0.hdslb.com/photo.png")
+            self.assertEqual(publication.args[1], "article/submit")
+            self.assertEqual(publication.kwargs["aid"], 11)
+
     def test_build_parser_accepts_bilibili_login(self):
         parser = sau_cli.build_parser()
         args = parser.parse_args(["bilibili", "login", "--account", "creator"])
