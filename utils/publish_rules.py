@@ -106,8 +106,6 @@ def field_rule(platform, action, key, kind):
         return f"上传 1–{DOUYIN_NOTE_IMAGE_MAX} 张图片，封面、正文配图和追加图片一起计数。"
     if (platform, action, key) == ("baijiahao", "upload-video", "title"):
         return "编辑器要求 9–30 字。当前发布器会对较短标题补充文字，超长标题截断到 30 字。"
-    if (platform, action, key) == ("bilibili", "upload-video", "desc"):
-        return "须填写非空的视频简介。"
     if (platform, action, key) == ("dayu", "upload-video", "file"):
         return "支持本地上传或公开视频直链；必须提供视频封面、分类和信息来源。"
     if platform == "dayu" and key == "source_url":
@@ -191,9 +189,6 @@ def validate_publish_fields(platform, action, values):
             raise ValueError("请选择有效的微信公众号内容来源声明")
     if (platform, action) == ("douyin", "upload-note") and len(values.get("images") or []) > DOUYIN_NOTE_IMAGE_MAX:
         raise ValueError(f"图文最多上传 {DOUYIN_NOTE_IMAGE_MAX} 张图片")
-    if (platform, action) == ("bilibili", "upload-video") and not (values.get("desc") or "").strip():
-        raise ValueError("视频简介为必填项")
-
     if (platform, action) == ("tencent", "upload-video"):
         short_title = values.get("short_title")
         if short_title:

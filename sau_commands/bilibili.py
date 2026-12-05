@@ -35,7 +35,7 @@ def register(platform_parsers):
     bilibili_upload_video_parser.add_argument("--account", required=True, help="Bilibili user-defined account_name")
     bilibili_upload_video_parser.add_argument("--file", required=True, type=existing_file_path, help="Video file path")
     bilibili_upload_video_parser.add_argument("--title", required=True, help="Video title")
-    bilibili_upload_video_parser.add_argument("--desc", required=True, help="Video description")
+    bilibili_upload_video_parser.add_argument("--desc", default="", help="Optional video description")
     bilibili_upload_video_parser.add_argument("--tid", required=True, type=int, help="Bilibili category id")
     bilibili_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     bilibili_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional Bilibili cover image path")
