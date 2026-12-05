@@ -237,7 +237,7 @@ import { Plus, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { globalGroupId, usePageGroupIds } from '../stores/globalGroup'
 import OrderHandle from '../components/OrderHandle.vue'
-import { notifyPublishQueued } from '../utils/publishQueueNotice'
+import { openPublishQueue } from '../utils/publishQueueNotice'
 import { fieldRuleHint, publishTextError } from '../utils/publishRules'
 import { useDragOrder } from '../utils/listOrder'
 import { vFileDrop } from '../utils/fileDrop'
@@ -629,7 +629,7 @@ async function submit() {
     const ids = new Set(submitted.map(job => job.id))
     jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
     resetVideoDraft()
-    notifyPublishQueued(router, 'video')
+    await openPublishQueue(router, 'video')
   } catch (cause) {
     if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
   } finally {

@@ -1,24 +1,13 @@
-import { h } from 'vue'
 import { ElNotification } from 'element-plus'
 
-export function notifyPublishQueued(router, kind) {
-  const isNote = kind === 'note'
-  const label = isNote ? '图文' : '视频'
-  const destination = { name: 'VideoQueue', query: { kind: isNote ? 'note' : 'video' } }
-  const href = router.resolve(destination).href
-  const notice = ElNotification({
+export function openPublishQueue(router, kind) {
+  const label = kind === 'note' ? '图文' : '视频'
+  ElNotification({
     title: `${label}已提交`,
-    message: h('span', [`${label}已进入`, h('a', { href }, '发布队列')]),
-    customClass: 'publish-queue-notice',
-    onClick(event) {
-      if (event?.target.closest('.el-notification__closeBtn')) return
-      if (event?.target.closest('a') && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return
-      event?.preventDefault()
-      notice.close()
-      router.push(destination)
-    },
+    message: `${label}已进入发布队列`,
     type: 'success',
     position: 'top-right',
     duration: 8000,
   })
+  return router.push({ name: 'VideoQueue', query: { kind } })
 }

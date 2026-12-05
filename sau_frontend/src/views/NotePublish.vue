@@ -172,7 +172,7 @@ import { Picture } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
-import { notifyPublishQueued } from '../utils/publishQueueNotice'
+import { openPublishQueue } from '../utils/publishQueueNotice'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
@@ -618,7 +618,7 @@ async function submitDraft() {
   const ids = new Set(submitted.map(job => job.id))
   jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
   resetNoteDraft()
-  notifyPublishQueued(router, 'note')
+  await openPublishQueue(router, 'note')
 }
 onActivated(async () => {
   try {
