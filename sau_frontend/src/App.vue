@@ -50,7 +50,7 @@
               </el-menu-item>
               <el-menu-item v-if="canOpenWorkspaceMenu('/collections')" index="/collections">
                 <el-icon><Folder /></el-icon>
-                <span>账号合集</span>
+                <span>内容合集</span>
               </el-menu-item>
               <el-menu-item v-if="canOpenWorkspaceMenu('/platform-settings')" index="/platform-settings">
                 <el-icon><Setting /></el-icon>
