@@ -5,9 +5,9 @@ from argparse import SUPPRESS
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from uploader.bilibili_uploader.article import check_article_session, submit_article
+from uploader.bilibili_uploader.article import submit_article
 from uploader.bilibili_uploader.runtime import run_biliup_command
-from uploader.bilibili_uploader.session import BilibiliAccountCheckBlocked, check_biliup_session
+from uploader.bilibili_uploader.session import BilibiliAccountCheckBlocked, check_biliup_browser_session, check_biliup_session
 from uploader.bilibili_uploader.web_login import run_web_biliup_login
 from utils.login_qrcode import web_login_qrcode_options
 from sau_commands.arguments import (
@@ -96,8 +96,8 @@ async def check_bilibili_account(account_name: str) -> bool:
     try:
         return await asyncio.to_thread(check_biliup_session, account_file)
     except BilibiliAccountCheckBlocked:
-        print("B 站登录状态接口返回 HTTP 412，改为在浏览器中核验创作者中心。", flush=True)
-        return await check_article_session(account_file)
+        print("B 站登录状态接口返回 HTTP 412，改为在浏览器中核验 B 站首页登录状态。", flush=True)
+        return await check_biliup_browser_session(account_file)
 
 
 async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:

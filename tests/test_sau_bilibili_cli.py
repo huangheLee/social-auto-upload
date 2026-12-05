@@ -15,9 +15,38 @@ import sau_cli
 from uploader.bilibili_uploader.article import (
     ARTICLE_EDITOR, choose_image, read_article_cookies, submit_article, wait_for_article_editor,
 )
+from uploader.bilibili_uploader.session import check_biliup_browser_session
 
 
 class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_account_check_uses_homepage_identity_without_editor(self):
+        from contextlib import asynccontextmanager
+
+        page = Mock(url="https://www.bilibili.com/", goto=AsyncMock(return_value=None))
+        avatar = Mock(count=AsyncMock(return_value=1))
+        avatar.first.evaluate = AsyncMock(return_value="https://space.bilibili.com/123456")
+        avatar.or_.return_value.first.wait_for = AsyncMock()
+        login = Mock(count=AsyncMock(return_value=1))
+        locator = Mock()
+        locator.filter.return_value = login
+        page.locator.side_effect = lambda selector: avatar if selector.startswith(".header-entry-avatar") else locator
+
+        @asynccontextmanager
+        async def open_page(cookies):
+            yield page
+
+        module = "uploader.bilibili_uploader.session"
+        with patch(f"{module}.open_biliup_page", open_page), patch(
+            f"{module}.read_biliup_cookies", return_value={"SESSDATA": "test", "DedeUserID": "123456"},
+        ):
+            self.assertTrue(await check_biliup_browser_session("account.json"))
+            avatar.count.return_value = 0
+            self.assertFalse(await check_biliup_browser_session("account.json"))
+            page.goto.return_value = Mock(status=412)
+            with self.assertRaisesRegex(RuntimeError, "首页返回 HTTP 412"):
+                await check_biliup_browser_session("account.json")
+        self.assertTrue(all(call.args[0] == "https://www.bilibili.com/" for call in page.goto.await_args_list))
+
     async def test_failed_task_reports_latest_html_after_browser_closes(self):
         from contextlib import redirect_stdout
         from io import StringIO
@@ -64,8 +93,8 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
             yield Mock(chromium=Mock(launch=launch))
 
         module = "uploader.bilibili_uploader.article"
-        with patch.dict(os.environ, {"SAU_WEB_CONTAINER": "1"}), patch(f"{module}.LOCAL_CHROME_PATH", None), patch(
-            f"{module}.async_playwright", playwright,
+        with patch.dict(os.environ, {"SAU_WEB_CONTAINER": "1"}), patch("uploader.bilibili_uploader.session.LOCAL_CHROME_PATH", None), patch(
+            "uploader.bilibili_uploader.session.async_playwright", playwright,
         ), patch(f"{module}.load_article"), patch(f"{module}.read_article_cookies", return_value=[]), patch(
             f"{module}.wait_for_article_editor", AsyncMock(),
         ), patch(
@@ -118,7 +147,7 @@ class BilibiliCliTests(unittest.TestCase):
             with patch("sau_commands.bilibili.resolve_account_file", return_value=account), patch(
                 "sau_commands.bilibili.run_biliup_command",
             ) as biliup, patch("uploader.bilibili_uploader.session.requests.get") as get, patch(
-                "sau_commands.bilibili.check_article_session", new=AsyncMock(return_value=True),
+                "sau_commands.bilibili.check_biliup_browser_session", new=AsyncMock(return_value=True),
             ) as browser_check:
                 get.side_effect = [
                     Mock(status_code=200, json=Mock(return_value={"code": 0, "data": {"isLogin": True}})),
