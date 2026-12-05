@@ -12,10 +12,32 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import sau_cli
-from uploader.bilibili_uploader.article import choose_image, read_article_cookies
+from uploader.bilibili_uploader.article import choose_image, read_article_cookies, submit_article
 
 
 class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_article_launches_bundled_chromium_in_container(self):
+        from contextlib import asynccontextmanager
+
+        page = Mock(url="https://member.bilibili.com/platform/article/text/new", goto=AsyncMock(return_value=None))
+        context = Mock(add_cookies=AsyncMock(), new_page=AsyncMock(return_value=page))
+        browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
+        launch = AsyncMock(return_value=browser)
+
+        @asynccontextmanager
+        async def playwright():
+            yield Mock(chromium=Mock(launch=launch))
+
+        module = "uploader.bilibili_uploader.article"
+        with patch.dict(os.environ, {"SAU_WEB_CONTAINER": "1"}), patch(f"{module}.LOCAL_CHROME_PATH", None), patch(
+            f"{module}.async_playwright", playwright,
+        ), patch(f"{module}.load_article"), patch(f"{module}.read_article_cookies", return_value=[]), patch(
+            f"{module}.fill_article", AsyncMock(),
+        ), patch(f"{module}.confirm_article", AsyncMock()):
+            await submit_article(Path("account.json"), title="测试文章", content_file=Path("article.txt"))
+        launch.assert_awaited_once_with(channel="chromium", executable_path=None, headless=True)
+        browser.close.assert_awaited_once()
+
     async def test_image_is_passed_to_file_chooser_from_editor(self):
         from contextlib import asynccontextmanager
 

@@ -9,7 +9,7 @@ from patchright.async_api import TimeoutError as BrowserTimeoutError, async_play
 
 from conf import LOCAL_CHROME_PATH
 from utils.article_render import load_article
-from utils.login_browser_view import start_task_browser_view
+from utils.login_browser_view import start_task_browser_view, web_login_launch_options
 
 ARTICLE_EDITOR = "https://member.bilibili.com/platform/article/text/new"
 EDITOR_ORIGIN = "https://member.bilibili.com"
@@ -145,9 +145,9 @@ async def submit_article(account_file, *, title, content_file, cover=None, origi
     document = load_article(content_file)
     cookies = read_article_cookies(account_file)
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(
+        browser = await playwright.chromium.launch(**web_login_launch_options(
             channel="chrome", executable_path=LOCAL_CHROME_PATH or None, headless=headless,
-        )
+        ))
         try:
             context = await browser.new_context()
             await context.add_cookies(cookies)
