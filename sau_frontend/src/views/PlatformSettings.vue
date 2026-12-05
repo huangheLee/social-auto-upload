@@ -1,9 +1,9 @@
 <template>
   <main class="platform-settings" aria-label="平台配置">
-    <el-alert v-if="activeTab === 'base' ? error : constraintsError" :title="activeTab === 'base' ? error : constraintsError" type="error" :closable="false" show-icon />
+    <el-alert v-if="visibleError" :title="visibleError" type="error" :closable="false" show-icon />
     <el-tabs v-model="activeTab" @tab-change="loadConstraints">
       <el-tab-pane label="基础" name="base">
-        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。下载或原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。开启「管理员确认」后，发布队列会显示确认提醒。</p>
+        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。开启「管理员确认」后，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
           :data="orderedPlatforms" row-key="key" border>
           <el-table-column v-for="field in orderedColumns" :key="field.key" :label="field.label"
@@ -36,6 +36,20 @@
         <PlatformFieldRules />
       </el-tab-pane>
       <el-tab-pane label="视频" name="video" lazy>
+        <el-table v-if="loading || downloadPlatforms.length" v-loading="loading" class="video-download-settings"
+          :data="downloadPlatforms" row-key="key" border aria-label="视频下载设置">
+          <el-table-column prop="label" label="平台" />
+          <el-table-column label="允许下载">
+            <template #default="{ row }">
+              <el-select v-if="workspaceRole !== 'member'" :model-value="row.settings.allow_download"
+                :aria-label="`${row.label} 允许下载`" :disabled="saving.has(row.key)"
+                @change="saveSetting(row, 'allow_download', $event)">
+                <el-option v-for="option in row.choices.allow_download" :key="option.value" :value="option.value" :label="option.label" />
+              </el-select>
+              <span v-else>{{ row.choices.allow_download.find(option => option.value === row.settings.allow_download)?.label }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="catalog" kind="video" label="视频发布字段约束" />
       </el-tab-pane>
       <el-tab-pane label="图文" name="note" lazy>
@@ -63,14 +77,21 @@ const constraintsError = ref('')
 const platforms = ref([])
 const fields = ref([])
 const columnWidths = { platform: 140, author_declaration: 240, multi_device_online: 150, cover_aspect_ratio: 145 }
-const columns = computed(() => [{ key: 'platform', label: '平台' }, ...fields.value])
+const columns = computed(() => [{ key: 'platform', label: '平台' },
+  ...fields.value.filter(field => field.key !== 'allow_download')])
 const rowOrder = useListOrder('platform-settings:rows', platforms, row => row.key)
 const columnOrder = useListOrder('platform-settings:columns', columns, field => field.key)
 const orderedPlatforms = rowOrder.items
+const downloadPlatforms = computed(() => orderedPlatforms.value.filter(row => row.choices.allow_download?.length > 1))
 const orderedColumns = columnOrder.items
 const loading = ref(false)
 const saving = reactive(new Set())
 const error = ref('')
+const visibleError = computed(() => {
+  if (activeTab.value === 'base') return error.value
+  if (activeTab.value === 'video') return error.value || constraintsError.value
+  return constraintsError.value
+})
 
 async function loadSettings() {
   if (loading.value || saving.size) return
@@ -129,4 +150,5 @@ onActivated(() => {
 .platform-settings .el-alert { margin-bottom: 12px; }
 .platform-settings .el-select { width: 100%; }
 .platform-settings-cell { display: flex; align-items: center; gap: 6px; }
+.video-download-settings { max-width: 420px; margin-bottom: 16px; }
 </style>
