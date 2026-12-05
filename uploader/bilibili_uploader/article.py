@@ -12,6 +12,7 @@ from conf import LOCAL_CHROME_PATH
 from uploader.bilibili_uploader.session import BilibiliLoginRequired, read_biliup_cookies
 from utils.article_render import load_article
 from utils.login_browser_view import start_task_browser_view, web_login_launch_options
+from utils.task_diagnostics import capture_task_page, track_task_page
 
 ARTICLE_EDITOR = "https://member.bilibili.com/platform/upload/text/frame"
 EDITOR_ORIGIN = "https://member.bilibili.com"
@@ -177,15 +178,19 @@ async def open_article_editor(account_file, *, headless=True, preview=False):
         browser = await playwright.chromium.launch(**web_login_launch_options(
             channel="chrome", executable_path=LOCAL_CHROME_PATH or None, headless=headless,
         ))
+        page = None
         try:
             context = await browser.new_context()
             await context.add_cookies(cookies)
             page = await context.new_page()
+            track_task_page(page)
             if preview:
                 start_task_browser_view(page, "bilibili")
             print("正在打开 B 站创作者中心专栏编辑器。", flush=True)
             response = await page.goto(ARTICLE_EDITOR, wait_until="domcontentloaded", timeout=35000)
             address = urlsplit(page.url)
+            status = f" · HTTP {response.status}" if response is not None else ""
+            print(f"B 站创作者中心当前路径：{address.path or '/'}{status}", flush=True)
             if address.hostname == "passport.bilibili.com":
                 raise BilibiliLoginRequired("B 站专栏编辑器跳转到了登录页，请在账号集成中重新扫码")
             if address.scheme != "https" or address.netloc != "member.bilibili.com":
@@ -193,6 +198,10 @@ async def open_article_editor(account_file, *, headless=True, preview=False):
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"B 站专栏编辑器返回 HTTP {response.status}")
             yield page, await wait_for_article_editor(page)
+        except Exception:
+            if page is not None:
+                await capture_task_page(page)
+            raise
         finally:
             await browser.close()
 

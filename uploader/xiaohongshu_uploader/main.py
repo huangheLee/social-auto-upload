@@ -12,6 +12,7 @@ from patchright.async_api import Page
 from patchright.async_api import Playwright
 from patchright.async_api import async_playwright
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
@@ -201,7 +202,7 @@ async def cookie_auth(account_file):
         try:
             context = await browser.new_context(storage_state=account_file)
             context = await set_init_script(context)
-            page = await context.new_page()
+            page = await new_task_page(context)
             await page.goto(
                 _build_xhs_creator_url(
                     "/publish/publish?from=homepage&target=video"

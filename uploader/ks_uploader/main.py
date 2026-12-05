@@ -13,6 +13,7 @@ from patchright.async_api import Playwright
 from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright, expect
 
+from utils.task_diagnostics import new_task_page
 from utils.video_download_setting import set_video_download
 
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
@@ -241,7 +242,7 @@ async def _verify_ks_login_in_context(context, login_page: Page) -> bool:
     if login_page.url.startswith(KUAISHOU_UPLOAD_URL):
         return await _has_ks_upload_controls(login_page, timeout=5000)
 
-    probe = await context.new_page()
+    probe = await new_task_page(context)
     try:
         await probe.goto(KUAISHOU_UPLOAD_URL, wait_until="domcontentloaded", timeout=8000)
         return await _has_ks_upload_controls(probe, timeout=5000)
@@ -265,7 +266,7 @@ async def cookie_auth(account_file):
         try:
             context = await browser.new_context(storage_state=account_file)
             context = await set_init_script(context)
-            page = await context.new_page()
+            page = await new_task_page(context)
             await page.goto(KUAISHOU_UPLOAD_URL)
             await page.wait_for_timeout(3000)
 

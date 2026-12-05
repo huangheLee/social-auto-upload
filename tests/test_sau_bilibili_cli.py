@@ -18,6 +18,30 @@ from uploader.bilibili_uploader.article import (
 
 
 class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_task_reports_latest_html_after_browser_closes(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        from utils.task_diagnostics import TaskBrowserDiagnostics
+
+        frame = Mock(url="https://member.bilibili.com/platform/home?token=do-not-log")
+        frame.evaluate = AsyncMock(return_value='<main><button>专栏投稿</button><span token="hide-me"></span></main>')
+        page = Mock(frames=[frame], is_closed=Mock(return_value=False))
+        diagnostics = TaskBrowserDiagnostics()
+        diagnostics.track(page)
+        await diagnostics.capture(page)
+        page.is_closed.return_value = True
+        output = StringIO()
+        try:
+            with redirect_stdout(output):
+                await diagnostics.report()
+        finally:
+            await diagnostics.close()
+        self.assertIn("失败页面 HTML 开始 · member.bilibili.com/platform/home", output.getvalue())
+        self.assertIn("<button>专栏投稿</button>", output.getvalue())
+        self.assertNotIn("do-not-log", output.getvalue())
+        self.assertNotIn("hide-me", output.getvalue())
+
     async def test_article_editor_can_be_inside_the_creator_iframe(self):
         main = Mock(url=ARTICLE_EDITOR)
         main.locator.return_value.is_visible = AsyncMock(return_value=False)

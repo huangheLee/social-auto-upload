@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from patchright.async_api import Page, Playwright, async_playwright, expect, TimeoutError as BrowserTimeoutError
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from uploader.base_video import BaseVideoUploader
 
@@ -47,7 +48,7 @@ async def _open_business_page(
     )
     try:
         context = await browser.new_context(storage_state=str(account_file))
-        page = await context.new_page()
+        page = await new_task_page(context)
         page.set_default_timeout(30_000)
         await page.goto(META_BUSINESS_URL, wait_until="domcontentloaded", timeout=120_000)
         await page.locator("body").wait_for(state="visible", timeout=30_000)

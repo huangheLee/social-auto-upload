@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from patchright.async_api import Locator, Page, Playwright, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 
 INSTAGRAM_HOME_URL = "https://www.instagram.com/"
@@ -48,7 +49,7 @@ async def _open_instagram_page(playwright: Playwright, account_file: Path, *, pr
     )
     try:
         context = await browser.new_context(storage_state=str(account_file))
-        page = await context.new_page()
+        page = await new_task_page(context)
         page.set_default_timeout(30_000)
         await page.goto(INSTAGRAM_HOME_URL, wait_until="domcontentloaded", timeout=120_000)
         return browser, context, page

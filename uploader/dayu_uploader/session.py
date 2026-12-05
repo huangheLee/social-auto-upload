@@ -7,6 +7,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, async_playwright, expect
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import LOCAL_CHROME_PATH
 
@@ -82,7 +83,7 @@ async def check_dayu_account(account_file: str | Path) -> bool:
         )
         try:
             context = await browser.new_context(storage_state=str(account_file))
-            page = await context.new_page()
+            page = await new_task_page(context)
             await page.goto(DAYU_HOME_URL, wait_until="domcontentloaded", timeout=45000)
             # 登录 iframe 的 CAS 域名和路径标识认证页；不能用普通 iframe 的存在推断登录失效。
             if await page.locator('iframe[src*="uop.dayu.com/cas/"]').count():

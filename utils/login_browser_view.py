@@ -6,6 +6,7 @@ from pathlib import Path
 from time import time
 from typing import NamedTuple
 from urllib.parse import urlsplit
+from utils.task_diagnostics import track_task_page
 
 
 LOGIN_BROWSER_ENV = "SAU_LOGIN_BROWSER_DIR"
@@ -55,6 +56,7 @@ def web_login_launch_options(*, use_container_display=False, **options):
 
 
 def start_login_view(page, platform):
+    track_task_page(page)
     directory = os.environ.get(LOGIN_BROWSER_ENV)
     if directory:
         task = asyncio.create_task(serve_login_view(page, Path(directory), platform))
@@ -321,6 +323,7 @@ TASK_BROWSER_HEARTBEAT = "task-browser-viewing"
 
 
 def start_task_browser_view(page, platform):
+    track_task_page(page)
     directory = os.environ.get(TASK_BROWSER_ENV)
     if directory:
         task = asyncio.create_task(serve_task_browser_view(page, Path(directory), platform))

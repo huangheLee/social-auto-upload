@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from patchright.async_api import Page, async_playwright, expect
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import LOCAL_CHROME_PATH
 from uploader.zhihu_uploader.constants import ZHIHU_CREATOR_URL
@@ -84,7 +85,7 @@ async def check_zhihu_account(account_file: str | Path, headless: bool = True) -
         )
         try:
             context = await browser.new_context(storage_state=str(account_file), timezone_id="Asia/Shanghai")
-            page = await context.new_page()
+            page = await new_task_page(context)
             response = await page.goto(ZHIHU_CREATOR_URL, wait_until="domcontentloaded", timeout=45000)
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"知乎创作中心访问失败，HTTP {response.status}")

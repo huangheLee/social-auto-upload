@@ -24,6 +24,7 @@ from pathlib import Path
 
 from patchright.async_api import BrowserContext, Page, Playwright, async_playwright
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
@@ -101,7 +102,7 @@ async def _create_stealth_context(browser, account_file: str | None = None) -> B
 
 async def _new_stealth_page(context: BrowserContext) -> Page:
     """创建带反检测 init script 的 page。"""
-    page = await context.new_page()
+    page = await new_task_page(context)
     await page.add_init_script(_STEALTH_SCRIPT)
     return page
 

@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from patchright.async_api import Error as PlaywrightError, Page, async_playwright, expect
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import LOCAL_CHROME_PATH
 try:
@@ -158,7 +159,7 @@ async def check_wechat_account(account_file: str | Path, headless: bool = True) 
         browser = await playwright.chromium.launch(**browser_launch_kwargs(headless))
         try:
             context = await browser.new_context(storage_state=str(account_file), timezone_id="Asia/Shanghai")
-            page = await context.new_page()
+            page = await new_task_page(context)
             response = await page.goto(WECHAT_HOME_URL, wait_until="domcontentloaded", timeout=45000)
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"微信公众号后台访问失败，HTTP {response.status}")

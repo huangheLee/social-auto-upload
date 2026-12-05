@@ -11,6 +11,7 @@ from uuid import uuid4
 from patchright.async_api import Page, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_task_browser_view
 from uploader.xueqiu_uploader.constants import (
     XUEQIU_ARTICLE_URL, XUEQIU_DECLARATIONS, XUEQIU_IMAGE_SUFFIXES, XUEQIU_VISIBILITY,
@@ -254,7 +255,7 @@ class XueqiuArticle:
                 if payload.get("is_private") is not (self.visibility == "私人"):
                     raise RuntimeError("雪球受理作品的分享范围不符，请核查原作品")
                 # 用平台返回的已发表正文创建独立页面核对，不改写编辑器模型，也不追加真实发表动作。
-                check_page = await context.new_page()
+                check_page = await new_task_page(context)
                 await check_page.set_content(payload.get("text") or "")
                 await check_xueqiu_article_content(check_page.locator("body"), self.document, self.uploaded_images)
                 result.update(success=True, status="published",

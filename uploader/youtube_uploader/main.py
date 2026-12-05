@@ -16,6 +16,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, async_playwright
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import DEBUG_MODE
 from uploader.base_video import BaseVideoUploader
@@ -55,7 +56,7 @@ async def cookie_auth(account_file) -> bool:
         try:
             context = await browser.new_context(storage_state=account_file)
             context = await set_init_script(context)
-            page = await context.new_page()
+            page = await new_task_page(context)
             await page.goto(STUDIO_URL, wait_until="domcontentloaded")
             await page.wait_for_timeout(3000)
             url = page.url

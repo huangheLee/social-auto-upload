@@ -16,7 +16,9 @@ from sau_commands import (
 from sau_commands.arguments import resolve_account_file
 from utils.publish_rules import validate_publish_fields
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
-from utils.task_diagnostics import TASK_DEBUG_ENV, redact_task_output, task_debug_line
+from utils.task_diagnostics import (
+    TASK_DEBUG_ENV, TaskBrowserDiagnostics, redact_task_output, task_browser_diagnostics, task_debug_line,
+)
 
 
 PLATFORMS = {
@@ -57,6 +59,23 @@ async def dispatch(args: argparse.Namespace) -> int:
     return await PLATFORMS[args.platform].run(args)
 
 
+async def dispatch_with_diagnostics(args: argparse.Namespace) -> int:
+    diagnostics = TaskBrowserDiagnostics()
+    token = task_browser_diagnostics.set(diagnostics)
+    try:
+        try:
+            code = await dispatch(args)
+        except Exception:
+            await diagnostics.report()
+            raise
+        if code:
+            await diagnostics.report()
+        return code
+    finally:
+        await diagnostics.close()
+        task_browser_diagnostics.reset(token)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
@@ -78,12 +97,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         started = monotonic()
         if debug:
             print(task_debug_line(f"前置校验完成，开始运行平台步骤 · {args.platform}/{args.action}"), end="")
-        code = asyncio.run(dispatch(args))
+        code = asyncio.run(dispatch_with_diagnostics(args) if debug else dispatch(args))
         if debug:
             print(task_debug_line(f"平台步骤执行完成 · 退出码 {code} · 用时 {monotonic() - started:.1f} 秒"), end="")
         return code
     except Exception as exc:
-        print(str(exc), file=sys.stderr)
+        print(redact_task_output(str(exc)), file=sys.stderr)
         if debug:
             print(redact_task_output(traceback.format_exc()), file=sys.stderr, end="")
         return 1

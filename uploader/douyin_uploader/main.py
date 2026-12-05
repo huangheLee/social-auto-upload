@@ -16,6 +16,7 @@ from patchright.async_api import Playwright
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from patchright.async_api import async_playwright
 
+from utils.task_diagnostics import new_task_page
 from utils.video_download_setting import set_video_download
 
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
@@ -221,7 +222,7 @@ async def cookie_auth(account_file):
                 if await _douyin_account_confirms_login(context):
                     return True
                 await set_init_script(context)
-                page = await context.new_page()
+                page = await new_task_page(context)
                 stage = "加载抖音创作者中心"
                 douyin_logger.info(_msg("🔍", "正在连接抖音创作者中心，验证已有会话"))
                 return await _open_douyin_upload_page(page)
@@ -626,7 +627,7 @@ async def douyin_cookie_gen(
             if os.environ.get(LOGIN_BROWSER_ENV):
                 await context.add_init_script(f"({DOUYIN_INPUT_OBSERVER})();")
                 await context.add_init_script(f"({DOUYIN_LOGIN_CENTER_SCRIPT})();")
-            page = await context.new_page()
+            page = await new_task_page(context)
             if native_window:
                 fitted = False
                 try:

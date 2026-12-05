@@ -18,6 +18,7 @@ from patchright.async_api import async_playwright
 
 from conf import BASE_DIR, DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
+from utils.task_diagnostics import new_task_page
 from utils.base_social_media import set_init_script
 from utils.log import tencent_logger
 from utils.publish_rules import format_tencent_short_title as format_str_for_short_title
@@ -106,7 +107,7 @@ async def cookie_auth(account_file):
         try:
             context = await browser.new_context(storage_state=account_file)
             context = await set_init_script(context)
-            page = await context.new_page()
+            page = await new_task_page(context)
             if not await _verify_tencent_creator_page(page):
                 tencent_logger.warning(_msg("⚠️", "未能确认视频号会话，创作者首页未出现发表视频入口"))
                 return False
@@ -451,7 +452,7 @@ async def tencent_cookie_gen(
         try:
             browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=headless))
             context = await browser.new_context()
-            page = await context.new_page()
+            page = await new_task_page(context)
             view_directory = os.environ.get(LOGIN_BROWSER_ENV)
             if view_directory:
                 browser_view = asyncio.create_task(serve_login_view(page, Path(view_directory)))

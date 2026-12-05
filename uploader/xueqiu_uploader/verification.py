@@ -5,6 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
+from utils.task_diagnostics import new_task_page
 from patchright.async_api import async_playwright, expect
 from conf import LOCAL_CHROME_PATH
 from uploader.xueqiu_uploader.constants import XUEQIU_HOME_URL
@@ -115,11 +116,11 @@ async def verify_xueqiu_result(account_file, result_file, headless=False):
         browser = await p.chromium.launch(executable_path=LOCAL_CHROME_PATH or None, channel="chrome", headless=headless)
         try:
             context = await browser.new_context(storage_state=str(account_file))
-            page = await context.new_page()
+            page = await new_task_page(context)
             record = await query_xueqiu_article(page, identity, content_id, result.get("title"), result.get("visibility"))
             if document is not None:
                 # 核对后台实际保存的正文，不改写编辑器，不触发发表动作。
-                check_page = await context.new_page()
+                check_page = await new_task_page(context)
                 await check_page.set_content(record.get("text") or "")
                 await check_xueqiu_article_content(check_page.locator("body"), document, result.get("images"))
                 await check_page.close()

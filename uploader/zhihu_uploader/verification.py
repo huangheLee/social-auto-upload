@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from utils.task_diagnostics import new_task_page
 from patchright.async_api import async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
@@ -37,7 +38,7 @@ async def verify_zhihu_result(account_file, result_file, headless=False) -> dict
         )
         try:
             context = await browser.new_context(storage_state=str(account_file), timezone_id="Asia/Shanghai")
-            page = await context.new_page()
+            page = await new_task_page(context)
             response = await page.goto(url, wait_until="domcontentloaded", timeout=45000)
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"知乎原作品 URL 访问失败，HTTP {response.status}")

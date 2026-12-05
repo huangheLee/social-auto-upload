@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from patchright.async_api import Page, async_playwright, expect
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options
 from conf import LOCAL_CHROME_PATH
 from uploader.xueqiu_uploader.constants import XUEQIU_HOME_URL
@@ -81,7 +82,7 @@ async def check_xueqiu_account(account_file: str | Path, headless=False) -> bool
         )
         try:
             context = await browser.new_context(storage_state=str(account_file))
-            page = await context.new_page()
+            page = await new_task_page(context)
             response = await page.goto(XUEQIU_HOME_URL, wait_until="domcontentloaded", timeout=45000)
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"雪球访问失败，HTTP {response.status}，不能据此判断登录失效")

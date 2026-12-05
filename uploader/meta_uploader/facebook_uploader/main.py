@@ -13,6 +13,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, async_playwright, expect
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from utils.log import facebook_logger
 
@@ -58,7 +59,7 @@ async def _open_facebook_page(playwright: Playwright, account_file: Path, *, pro
     browser = await playwright.chromium.launch(**web_login_launch_options(**launch_options))
     try:
         context = await browser.new_context(storage_state=str(account_file))
-        page = await context.new_page()
+        page = await new_task_page(context)
         page.set_default_timeout(30_000)
         await page.goto(FACEBOOK_HOME_URL, wait_until="domcontentloaded", timeout=90_000)
         await page.locator("body").wait_for(state="visible", timeout=30_000)

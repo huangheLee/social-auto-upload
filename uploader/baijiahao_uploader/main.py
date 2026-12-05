@@ -18,6 +18,7 @@ from pathlib import Path
 
 from patchright.async_api import Page, Playwright, TimeoutError as PWTimeoutError, async_playwright
 
+from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import BASE_DIR, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
@@ -188,7 +189,7 @@ async def cookie_auth(account_file):
         browser = await playwright.chromium.launch(**_build_launch_kwargs(headless=True))
         try:
             context = await browser.new_context(storage_state=account_file)
-            page = await context.new_page()
+            page = await new_task_page(context)
             await page.goto(BAIJIAHAO_HOME_URL, timeout=60000, wait_until="domcontentloaded")
             await page.wait_for_timeout(5000)
 
