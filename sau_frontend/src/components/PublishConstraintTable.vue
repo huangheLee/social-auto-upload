@@ -76,7 +76,7 @@ function describe(field, category) {
     }
     const replacements = rules.replacements ?? []
     for (const [before, after] of replacements) {
-      lines.push(`替换：${replacementLabel(before)}（${[...before].length} 字） → ${replacementLabel(after)}（${[...after].length} 字）`)
+      lines.push(`替换：${replacementLabel(before)} → ${replacementLabel(after)}`)
     }
     if (!replacements.length) lines.push('替换：无')
     if (rules.maxWithTags != null) lines.push(`描述与话题合计最多 ${rules.maxWithTags} 字`)
