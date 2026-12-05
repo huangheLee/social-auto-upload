@@ -12,14 +12,25 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import sau_cli
-from uploader.bilibili_uploader.article import choose_image, read_article_cookies, submit_article
+from uploader.bilibili_uploader.article import (
+    ARTICLE_EDITOR, choose_image, read_article_cookies, submit_article, wait_for_article_editor,
+)
 
 
 class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_article_editor_can_be_inside_the_creator_iframe(self):
+        main = Mock(url=ARTICLE_EDITOR)
+        main.locator.return_value.is_visible = AsyncMock(return_value=False)
+        iframe = Mock(url="https://member.bilibili.com/york/read-editor?mode=edit")
+        iframe.locator.return_value.is_visible = AsyncMock(return_value=True)
+        page = Mock(frames=[main, iframe])
+        self.assertIs(await wait_for_article_editor(page), iframe)
+        self.assertEqual(iframe.locator.return_value.is_visible.await_count, 2)
+
     async def test_article_launches_bundled_chromium_in_container(self):
         from contextlib import asynccontextmanager
 
-        page = Mock(url="https://member.bilibili.com/platform/article/text/new", goto=AsyncMock(return_value=None))
+        page = Mock(url=ARTICLE_EDITOR, goto=AsyncMock(return_value=None))
         context = Mock(add_cookies=AsyncMock(), new_page=AsyncMock(return_value=page))
         browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
         launch = AsyncMock(return_value=browser)
@@ -32,10 +43,13 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"SAU_WEB_CONTAINER": "1"}), patch(f"{module}.LOCAL_CHROME_PATH", None), patch(
             f"{module}.async_playwright", playwright,
         ), patch(f"{module}.load_article"), patch(f"{module}.read_article_cookies", return_value=[]), patch(
+            f"{module}.wait_for_article_editor", AsyncMock(),
+        ), patch(
             f"{module}.fill_article", AsyncMock(),
         ), patch(f"{module}.confirm_article", AsyncMock()):
             await submit_article(Path("account.json"), title="测试文章", content_file=Path("article.txt"))
         launch.assert_awaited_once_with(channel="chromium", executable_path=None, headless=True)
+        page.goto.assert_awaited_once_with(ARTICLE_EDITOR, wait_until="domcontentloaded", timeout=35000)
         browser.close.assert_awaited_once()
 
     async def test_image_is_passed_to_file_chooser_from_editor(self):
@@ -53,7 +67,7 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         local = page.get_by_text.return_value.filter.return_value.first
         local.wait_for = AsyncMock()
         local.click = AsyncMock()
-        await choose_image(page, control, Path("photo.png"), menu=True)
+        await choose_image(page, control, Path("photo.png"), menu_frame=page)
         control.click.assert_awaited_once()
         local.click.assert_awaited_once()
         file_chooser.set_files.assert_awaited_once_with("photo.png")

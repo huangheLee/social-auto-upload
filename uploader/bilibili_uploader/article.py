@@ -1,19 +1,44 @@
 """Publish a column through Bilibili's creator editor."""
+import asyncio
 import json
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from patchright.async_api import TimeoutError as BrowserTimeoutError, async_playwright, expect
+from patchright.async_api import Error as BrowserError, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
 from conf import LOCAL_CHROME_PATH
 from utils.article_render import load_article
 from utils.login_browser_view import start_task_browser_view, web_login_launch_options
 
-ARTICLE_EDITOR = "https://member.bilibili.com/platform/article/text/new"
+ARTICLE_EDITOR = "https://member.bilibili.com/platform/upload/text/frame"
 EDITOR_ORIGIN = "https://member.bilibili.com"
+TITLE_EDITOR = 'textarea.title-input__inner, textarea[placeholder^="请输入标题"]'
 BODY_EDITOR = '.editor-container .eva3-editor[contenteditable="true"]'
+
+
+async def wait_for_article_editor(page, timeout=30):
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + timeout
+    while clock() < deadline:
+        for frame in page.frames:
+            address = urlsplit(frame.url)
+            if address.scheme == "https" and address.hostname == "passport.bilibili.com":
+                raise RuntimeError("B 站专栏编辑器需要登录，请在账号集成中重新扫码")
+            if address.scheme != "https" or address.netloc != "member.bilibili.com":
+                continue
+            try:
+                if await frame.locator(TITLE_EDITOR).is_visible() and await frame.locator(BODY_EDITOR).is_visible():
+                    print(f"B 站专栏编辑器已就绪 · {address.path}", flush=True)
+                    return frame
+            except BrowserError:
+                if page.is_closed():
+                    raise
+        await asyncio.sleep(0.25)
+    urls = [urlsplit(frame.url) for frame in page.frames]
+    paths = ", ".join(f"{url.hostname}{url.path}" for url in urls if url.hostname and url.hostname.endswith(".bilibili.com"))
+    raise RuntimeError(f"B 站专栏编辑器加载超时，未发现标题和正文控件（页面及 iframe：{paths or '未加载'}）")
 
 
 def read_article_cookies(account_file):
@@ -30,11 +55,11 @@ def read_article_cookies(account_file):
     ]
 
 
-async def choose_image(page, control, image, *, menu=False):
+async def choose_image(page, control, image, *, menu_frame=None):
     async with page.expect_file_chooser(timeout=8000) as chooser:
         await control.click(timeout=5000)
-        if menu:
-            local = page.get_by_text(re.compile(r"^(本地上传|上传本地图片|上传图片)$")).filter(visible=True)
+        if menu_frame is not None:
+            local = menu_frame.get_by_text(re.compile(r"^(本地上传|上传本地图片|上传图片)$")).filter(visible=True)
             try:
                 await local.first.wait_for(state="visible", timeout=1200)
             except BrowserTimeoutError:
@@ -64,9 +89,9 @@ async def select_marker(body, marker):
     }""", marker)
 
 
-async def fill_article(page, title, document, cover, originality):
-    heading = page.locator("textarea.title-input__inner")
-    body = page.locator(BODY_EDITOR)
+async def fill_article(page, frame, title, document, cover, originality):
+    heading = frame.locator(TITLE_EDITOR)
+    body = frame.locator(BODY_EDITOR)
     await expect(heading).to_be_visible(timeout=25000)
     await expect(body).to_be_visible(timeout=15000)
     if (await heading.input_value()).strip() or (await body.inner_text()).strip() or await body.locator("img").count():
@@ -93,7 +118,7 @@ async def fill_article(page, title, document, cover, originality):
 
     # Wait for a platform-hosted image before moving to the next marker.
     uploaded = body.locator('img[src*=".hdslb.com/"], img[src*=".biliimg.com/"], img[src*=".bilibili.com/"]')
-    toolbar = page.locator("eva3-toolbar-image")
+    toolbar = frame.locator("eva3-toolbar-image")
     for index, (marker, source) in enumerate(images, 1):
         print(f"正在通过 B 站编辑器上传正文配图 {index}/{len(images)}：{source.name}", flush=True)
         try:
@@ -101,7 +126,7 @@ async def fill_article(page, title, document, cover, originality):
             count = await uploaded.count()
             await select_marker(body, marker)
             await body.press("Backspace")
-            await choose_image(page, toolbar, source, menu=True)
+            await choose_image(page, toolbar, source, menu_frame=frame)
             await expect(uploaded).to_have_count(count + 1, timeout=35000)
             await expect(body).not_to_contain_text(marker)
         except (AssertionError, BrowserTimeoutError) as exc:
@@ -109,35 +134,43 @@ async def fill_article(page, title, document, cover, originality):
 
     if cover:
         print(f"正在通过 B 站编辑器上传封面：{cover.name}", flush=True)
-        await choose_image(page, page.locator(".select-cover .upload-button"), cover)
-        crop = page.locator(".vui_dialog--content:visible").filter(has_text="选择封面的截取位置")
+        await choose_image(page, frame.locator(".select-cover .upload-button"), cover)
+        crop = frame.locator(".vui_dialog--content:visible").filter(has_text="选择封面的截取位置")
         await crop.get_by_role("button", name="确定", exact=True).click(timeout=10000)
         await expect(crop).to_be_hidden(timeout=15000)
-        await expect(page.locator(".select-cover .upload-text").filter(has_text="添加封面")).to_be_hidden(timeout=20000)
+        await expect(frame.locator(".select-cover .upload-text").filter(has_text="添加封面")).to_be_hidden(timeout=20000)
 
     if originality == "original":
-        declaration = page.get_by_role("checkbox", name=re.compile("声明此文章为原创"))
+        declaration = frame.get_by_role("checkbox", name=re.compile("声明此文章为原创"))
         if not await declaration.locator('input[type="checkbox"]').is_checked():
             await declaration.click(timeout=5000)
         await expect(declaration.locator('input[type="checkbox"]')).to_be_checked()
 
 
-async def confirm_article(page, prepare_only):
-    footer = page.locator(".publish-footer")
+async def confirm_article(page, frame, prepare_only):
+    footer = frame.locator(".publish-footer")
     label = "保存为草稿" if prepare_only else "发布"
     result = re.compile(
         r"^(?:草稿保存成功|保存草稿成功|保存为草稿成功|保存成功|已保存(?:为|到)?草稿)[！!。]?$"
-        if prepare_only else r"^(?:发布成功|投稿成功|提交成功|已提交审核|发布成功，?等待审核)[！!。]?$"
+        if prepare_only else r"^(?:发布成功|投稿成功|提交成功|你的专栏已提交成功|已提交审核|发布成功，?等待审核)[！!。]?$"
     )
     await footer.get_by_role("button", name=label, exact=True).click(timeout=10000)
-    status = page.get_by_text(result).filter(visible=True)
-    # Exclude article text itself from the result check.
-    outside_editor = status.and_(page.locator("body *:not(.eva3-editor, .eva3-editor *)"))
-    try:
-        await outside_editor.first.wait_for(state="visible", timeout=20000)
-    except BrowserTimeoutError as exc:
-        raise RuntimeError(f"已点击 B 站「{label}」，平台结果未确认，请先在创作中心核对稿件") from exc
-    print("B 站专栏草稿已保存。" if prepare_only else "B 站已确认接收专栏投稿。", flush=True)
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + 20
+    while clock() < deadline:
+        for scope in (page.main_frame, frame) if frame != page.main_frame else (frame,):
+            status = scope.get_by_text(result).filter(visible=True)
+            # Exclude article text itself from the result check.
+            outside_editor = status.and_(scope.locator("body *:not(.eva3-editor, .eva3-editor *)"))
+            try:
+                if await outside_editor.count():
+                    print("B 站专栏草稿已保存。" if prepare_only else "B 站已确认接收专栏投稿。", flush=True)
+                    return
+            except BrowserError:
+                if page.is_closed():
+                    raise
+        await asyncio.sleep(0.25)
+    raise RuntimeError(f"已点击 B 站「{label}」，平台结果未确认，请先在创作中心核对稿件")
 
 
 async def submit_article(account_file, *, title, content_file, cover=None, originality="none",
@@ -159,7 +192,8 @@ async def submit_article(account_file, *, title, content_file, cover=None, origi
                 raise RuntimeError("B 站专栏编辑器跳转到了登录页，请在账号集成中重新扫码")
             if response is not None and response.status >= 400:
                 raise RuntimeError(f"B 站专栏编辑器返回 HTTP {response.status}")
-            await fill_article(page, title.strip(), document, cover, originality)
-            await confirm_article(page, prepare_only)
+            frame = await wait_for_article_editor(page)
+            await fill_article(page, frame, title.strip(), document, cover, originality)
+            await confirm_article(page, frame, prepare_only)
         finally:
             await browser.close()
