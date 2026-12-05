@@ -2,7 +2,7 @@
   <main class="platform-settings" aria-label="平台配置">
     <el-alert v-if="visibleError" :title="visibleError" type="error" :closable="false" show-icon />
     <el-tabs v-model="activeTab" @tab-change="loadConstraints">
-      <el-tab-pane label="基础信息" name="base">
+      <el-tab-pane label="平台差异总览" name="base">
         <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。选择 AI 生成时使用平台对应的作者声明。「确认后发布」设为「需要」时，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
           :data="orderedPlatforms" row-key="key" :row-class-name="platformRowClass"
