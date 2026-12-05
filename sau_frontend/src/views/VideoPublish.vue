@@ -140,14 +140,14 @@
           </div>
           <div class="target-fields">
             <label class="field" for="video-platforms">
-              <span>发布平台</span>
+              <span>发布平台*</span>
               <el-select automatic-dropdown id="video-platforms" v-model="platforms" multiple filterable clearable
                 :disabled="!availablePlatforms.length" placeholder="选择一个或多个平台">
                 <el-option v-for="item in availablePlatforms" :key="item.key" :label="item.label" :value="item.key" />
               </el-select>
             </label>
             <label class="field" for="video-groups">
-              <span>账号分组</span>
+              <span>账号分组*</span>
               <el-select automatic-dropdown id="video-groups" v-model="groupIds" multiple filterable clearable
                 :disabled="!availableGroups.length" placeholder="选择一个或多个分组">
                 <el-option v-for="group in availableGroups" :key="group.id" :label="group.name" :value="group.id" />
@@ -261,7 +261,7 @@ const authorDeclarationMappings = ref({})
 const authorDeclarationOptions = computed(() => Object.keys(authorDeclarationMappings.value))
 const publishOverrideFields = [
   { key: 'allow_download', label: '允许下载' },
-  { key: 'originality', label: '原创标识' },
+  { key: 'originality', label: '原创标识*' },
   { key: 'ai_generated', label: 'AI生成' },
 ]
 const defaultPublishOptions = { allow_download: 'no', originality: 'yes', ai_generated: 'no' }
