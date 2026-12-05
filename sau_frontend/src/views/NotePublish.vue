@@ -2,9 +2,31 @@
   <main class="note-workspace">
     <form v-loading="loading" class="compose" @submit.prevent="submit">
       <section class="writing" aria-label="作品信息">
+        <el-radio-group v-model="mode" class="note-mode" aria-label="发布模式" :disabled="submitting" @change="error = ''">
+          <el-radio-button value="multi">多图模式</el-radio-button>
+          <el-radio-button value="article">长文模式</el-radio-button>
+        </el-radio-group>
         <input id="note-title" v-model="title" class="document-title" aria-label="标题" placeholder="输入标题">
         <span id="note-body-label" class="visually-hidden">正文</span>
-        <div class="editor-frame" v-file-drop="submitting ? null : dropInlineImages">
+        <template v-if="isMulti">
+          <textarea v-model="shortBody" class="short-body" aria-labelledby="note-body-label" aria-describedby="note-body-count"
+            placeholder="输入正文" rows="6" :maxlength="shortBodyLimit" :disabled="submitting"></textarea>
+          <p id="note-body-count" class="hint body-count">{{ shortBody.length }} / {{ shortBodyLimit }}</p>
+          <section class="gallery" aria-labelledby="note-images-label" v-file-drop="submitting ? null : addImages">
+            <h2 id="note-images-label">作品图片 <span v-if="imagesRequired" class="required">必填</span></h2>
+            <label for="note-images" class="image-picker">拖入图片，或点击选择多张图片</label>
+            <input id="note-images" class="visually-hidden" type="file" :accept="imageAccept" multiple :disabled="submitting"
+              @change="addImages([...$event.target.files]); $event.target.value = ''">
+            <ul v-if="images.length" class="image-list">
+              <li v-for="(image, index) in images" :key="image.url">
+                <img :src="image.url" :alt="image.file.name">
+                <el-button text native-type="button" :disabled="submitting" :aria-label="`移除 ${image.file.name}`"
+                  @click="removeImage(index)">移除</el-button>
+              </li>
+            </ul>
+          </section>
+        </template>
+        <div v-show="!isMulti" class="editor-frame" v-file-drop="submitting || isMulti ? null : dropInlineImages">
           <div class="toolbar">
             <div class="format-actions" role="group" aria-label="正文格式">
               <button v-for="tool in tools" :key="tool.label" type="button" @mousedown.prevent
@@ -81,7 +103,7 @@
           </fieldset>
         </section>
 
-        <section class="surface artwork" aria-labelledby="note-cover-label"
+        <section v-show="!isMulti" class="surface artwork" aria-labelledby="note-cover-label"
           v-file-drop="submitting ? null : files => setCover(files[0])">
           <h2 id="note-cover-label">封面 <span v-if="wechatCoverRequired" class="required">必填</span></h2>
           <div v-if="coverUrl" class="cover-preview"><img :src="coverUrl" alt="封面预览"></div>
@@ -95,25 +117,19 @@
             <label for="note-cover">更换封面</label>
             <el-button text native-type="button" @click="clearCover">移除</el-button>
           </div>
-          <p v-if="hasImageNotes" class="hint">图片图文会将封面作为首图。</p>
         </section>
-        <details v-if="hasImageNotes || hasArticles || settingsPlatforms.length" class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
+        <details v-show="!isMulti || settingsPlatforms.length" class="surface advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
           <summary>更多设置</summary>
           <div class="advanced-fields">
-            <label v-if="hasImageNotes" class="additional-images" v-file-drop="submitting ? null : setAdditionalImages">
-              追加图片
-              <input type="file" :accept="imageAccept" :disabled="submitting" multiple
-                @change="setAdditionalImages([...$event.target.files]); $event.target.value = ''">
-              <small>{{ images.length ? images.map(file => file.name).join('、') : '拖入图片，或点击选择' }}</small>
-            </label>
-            <template v-if="hasArticles">
+            <div v-show="!isMulti" class="original-fields">
               <label>长文原稿（文章平台优先使用）
-                <input type="file" accept=".md,.markdown,.html,.htm,.txt" @change="original = $event.target.files[0] || null">
+                <input ref="originalPicker" type="file" accept=".md,.markdown,.html,.htm,.txt"
+                  @change="original = $event.target.files[0] || null; attachments = []">
               </label>
               <label v-if="original">原稿配图目录
                 <input type="file" webkitdirectory multiple @change="attachments = [...$event.target.files]">
               </label>
-            </template>
+            </div>
             <fieldset v-for="item in settingsPlatforms" :key="item.key">
               <legend>{{ item.label }}</legend>
               <label v-for="field in item.fields" :key="field.key">
@@ -129,8 +145,6 @@
                     <el-option v-for="choice in field.choices" :key="choice" :value="choice" :label="String(choice)" />
                   </template>
                 </el-select>
-                <input v-else-if="field.kind === 'file'" type="file" accept=".txt,.md"
-                  @change="platformFiles[item.key] = $event.target.files[0] || null">
                 <input v-else-if="field.kind === 'schedule'" v-model="settings[item.key][field.key]" type="datetime-local">
                 <el-input v-else v-model="settings[item.key][field.key]"
                   :type="field.kind === 'number' && !field.multiple ? 'number' : 'text'" />
@@ -170,9 +184,21 @@ const router = useRouter()
 const catalog = ref([])
 const accounts = ref([])
 const groups = ref([])
-const platforms = ref([])
+const mode = ref('article')
+const isMulti = computed(() => mode.value === 'multi')
+const modePlatforms = reactive({ article: [], multi: [] })
+const platforms = computed({
+  get: () => modePlatforms[mode.value],
+  set: value => { modePlatforms[mode.value] = value },
+})
 const groupIds = usePageGroupIds(groups)
-const title = ref('')
+const modeTitles = reactive({ article: '', multi: '' })
+const title = computed({
+  get: () => modeTitles[mode.value],
+  set: value => { modeTitles[mode.value] = value },
+})
+const shortBody = ref('')
+const shortBodyLimit = 500
 const editor = useEditor({
   extensions: [StarterKit.configure({ heading: { levels: [2, 3] }, link: false }), Image],
   editorProps: {
@@ -196,10 +222,10 @@ const inlinePicker = ref()
 const cover = ref()
 const coverUrl = ref('')
 const images = ref([])
+const originalPicker = ref()
 const original = ref()
 const attachments = ref([])
 const settings = reactive({})
-const platformFiles = reactive({})
 const advancedOpen = ref(false)
 const loading = ref(true)
 const submitting = ref(false)
@@ -234,10 +260,13 @@ const tools = [
   { label: '引用', active: 'blockquote', run: chain => chain.toggleBlockquote() },
   { label: '代码', active: 'codeBlock', run: chain => chain.toggleCodeBlock() },
 ]
-const availablePlatforms = computed(() => catalog.value.filter(item => accounts.value.some(row => row.platform === item.key)))
+const availablePlatforms = computed(() => catalog.value.flatMap(item => {
+  const action = item.actions.find(entry => entry.key === (isMulti.value ? 'upload-note' : 'upload-article'))
+  return action && accounts.value.some(row => row.platform === item.key) ? [{ ...item, action }] : []
+}))
 const selectedPlatforms = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key)))
 const configuredPlatforms = computed(() => selectedPlatforms.value.map(item => ({
-  ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
+  ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output' && field.key !== 'notef'
     && (field.key !== 'theme' || /\.md(?:own|arkdown)?$/i.test(original.value?.name || ''))),
 })).filter(item => item.fields.length))
 const publicationPlatforms = computed(() => configuredPlatforms.value.map(item => ({
@@ -249,9 +278,9 @@ const settingsPlatforms = computed(() => configuredPlatforms.value.map(item => (
 const sharedFieldHints = computed(() => selectedPlatforms.value.flatMap(item => item.action.fields
   .filter(field => ['title', 'note'].includes(field.key) && (field.constraints || field.customRule?.description))
   .map(field => ({ key: `${item.key}/${field.key}`, text: `${item.label} · ${field.label}，${fieldRuleHint(field)}` }))))
-const hasArticles = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-article'))
 const wechatCoverRequired = computed(() => platforms.value.includes('wechat') && !settings.wechat?.prepare_only)
-const hasImageNotes = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-note'))
+const imagesRequired = computed(() => selectedPlatforms.value.some(item =>
+  item.action.fields.some(field => field.key === 'images' && field.required)))
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const missing = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
 const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
@@ -293,10 +322,17 @@ function setCover(file) {
   cover.value = file
   coverUrl.value = URL.createObjectURL(file)
 }
-function setAdditionalImages(files) {
+function addImages(files) {
   if (submitting.value) return
-  const accepted = validImages(files)
-  if (accepted.length) images.value = accepted
+  images.value.push(...validImages(files).map(file => ({ file, url: URL.createObjectURL(file) })))
+}
+function removeImage(index) {
+  URL.revokeObjectURL(images.value[index].url)
+  images.value.splice(index, 1)
+}
+function clearImages() {
+  for (const image of images.value) URL.revokeObjectURL(image.url)
+  images.value = []
 }
 function clearCover() {
   if (coverUrl.value) URL.revokeObjectURL(coverUrl.value)
@@ -309,17 +345,21 @@ function clearInlineImages() {
 }
 function resetNoteDraft() {
   title.value = ''
-  editor.value?.commands.clearContent()
-  clearCover()
-  clearInlineImages()
-  images.value = []
-  original.value = undefined
-  attachments.value = []
+  if (isMulti.value) {
+    shortBody.value = ''
+    clearImages()
+  } else {
+    editor.value?.commands.clearContent()
+    clearCover()
+    clearInlineImages()
+    original.value = undefined
+    originalPicker.value.value = ''
+    attachments.value = []
+  }
+  for (const key of platforms.value) delete settings[key]
   platforms.value = []
   groupIds.value = null
   advancedOpen.value = false
-  for (const key of Object.keys(settings)) delete settings[key]
-  for (const key of Object.keys(platformFiles)) delete platformFiles[key]
 }
 function pickInlineImage() { inlinePicker.value.click() }
 function insertInlineImage(event) {
@@ -425,9 +465,19 @@ async function submit() {
     error.value = '微信公众号发表必须选择封面'
     return
   }
-  const { html, text, files } = documentContent()
-  if (!title.value.trim() || (!text && (hasImageNotes.value || !original.value))) {
-    error.value = '请填写标题和正文，文章平台也可提供长文原稿'
+  const { html, text, files } = isMulti.value
+    ? { html: '', text: shortBody.value.trim(), files: new Map() }
+    : documentContent()
+  if (!title.value.trim() || (!text && (isMulti.value || !original.value))) {
+    error.value = isMulti.value ? '请填写标题和正文' : '请填写标题和正文，或提供长文原稿'
+    return
+  }
+  if (isMulti.value && shortBody.value.length > shortBodyLimit) {
+    error.value = `多图模式正文最多 ${shortBodyLimit} 字`
+    return
+  }
+  if (isMulti.value && imagesRequired.value && !images.value.length) {
+    error.value = '请至少上传一张作品图片'
     return
   }
   const advanced = {}
@@ -448,7 +498,7 @@ async function submit() {
   for (const item of selectedPlatforms.value) {
     const warning = publishTextError(item.action.fields, {
       ...advanced[item.key], title: title.value.trim(), note: text,
-      images: [cover.value, ...images.value, ...files.values()].filter(Boolean),
+      images: isMulti.value ? images.value.map(image => image.file) : undefined,
     })
     if (warning) {
       advancedOpen.value = true
@@ -458,19 +508,17 @@ async function submit() {
   }
   const recipients = targets.value.map(row => [row.platform, row.alias])
   const data = new FormData()
-  data.append('config', JSON.stringify({ platforms: platforms.value, groups: groupIds.value, targets: recipients,
+  data.append('config', JSON.stringify({ mode: mode.value, platforms: platforms.value, groups: groupIds.value, targets: recipients,
     title: title.value, body: text, html: text ? html : '', advanced }))
   data.append('confirmed', '1')
-  if (cover.value) data.append('cover', cover.value)
-  for (const image of images.value) data.append('images', image)
-  if (hasArticles.value && original.value) {
+  if (!isMulti.value && cover.value) data.append('cover', cover.value)
+  if (isMulti.value) {
+    for (const image of images.value) data.append('images', image.file)
+  } else if (original.value) {
     data.append('original', original.value)
     for (const file of attachments.value) data.append('attachments', file, file.webkitRelativePath)
   }
   for (const [key, asset] of files) data.append('inline_images', asset.file, key)
-  for (const key of platforms.value) {
-    if (platformFiles[key]) data.append(`file.${key}.notef`, platformFiles[key])
-  }
   submitting.value = true
   try {
     await ElMessageBox.confirm(recipients.map(([key, alias]) => `${platformLabel(key)} · ${alias}`).join('、'),
@@ -496,10 +544,7 @@ async function submit() {
 onActivated(async () => {
   try {
     const { data } = await axios.get(api + '/catalog')
-    catalog.value = data.flatMap(item => {
-      const action = item.actions.find(entry => entry.key === 'upload-note') || item.actions.find(entry => entry.key === 'upload-article')
-      return action ? [{ ...item, action }] : []
-    }).sort((left, right) => Number(right.key === 'wechat') - Number(left.key === 'wechat'))
+    catalog.value = data.sort((left, right) => Number(right.key === 'wechat') - Number(left.key === 'wechat'))
     await refresh()
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '暂时无法读取图文发布平台'
@@ -513,6 +558,7 @@ onUnmounted(() => {
   clearInterval(timer)
   clearCover()
   clearInlineImages()
+  clearImages()
 })
 </script>
 
@@ -532,6 +578,16 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .scope-accounts { margin: 5px 0 0; padding-inline-start: 18px; overflow-wrap: anywhere; }
 .scope-status.scope-status-error { color: var(--el-color-danger-dark-2, #b42318); }
 .writing { min-width: 0; min-height: calc(100dvh - 110px); padding: clamp(22px, 5vw, 68px); background: #fff; border: 1px solid #edf0ed; border-radius: 10px; }
+.note-mode { margin-bottom: 24px; }
+.short-body { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid #dfe7e3; border-radius: 8px; color: inherit; font: inherit; line-height: 1.65; resize: vertical; }
+.body-count { text-align: right; }
+.gallery, .original-fields { display: grid; gap: 10px; }
+.gallery { margin-top: 24px; }
+.image-picker { padding: 20px; border: 1px dashed #93acc7; border-radius: 8px; background: #f3f7fb; color: #2e577f; text-align: center; cursor: pointer; }
+.gallery:focus-within .image-picker { outline: 2px solid #6499d2; }
+.image-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.image-list li { display: grid; justify-items: center; border: 1px solid #edf0ed; border-radius: 8px; overflow: hidden; }
+.image-list img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #f3f7fb; }
 .document-title { width: 100%; margin-bottom: 20px; padding: 0; border: 0; background: none; outline: none; color: #202721; font-family: inherit; font-weight: 700; font-size: clamp(27px, 4vw, 40px); line-height: 1.3; }
 .document-title::placeholder { color: #858e89; }
 .document-title:focus-visible { box-shadow: 0 1px #76aa95; }
@@ -562,7 +618,6 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .hint, small { margin: 0; color: #596d82; font-size: 13px; }
 summary { font-weight: 650; }
 .advanced-fields { display: grid; gap: 14px; margin-top: 16px; }
-.additional-images { display: grid; gap: 5px; padding: 8px; overflow-wrap: anywhere; }
 .is-file-over { outline: 2px dashed #6499d2; outline-offset: -2px; background: #eaf2fc; }
 fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 15px; border: 1px solid #dfe7f0; border-radius: 9px; min-width: 0; }
 fieldset .el-select { width: 100%; }

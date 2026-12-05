@@ -747,7 +747,7 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400, response.get_json())
             self.assertIn("必须提供封面", response.get_json()["error"])
             thread.assert_not_called()
-            config.update(platforms=["wechat"], targets=[["wechat", "test"]])
+            config.update(mode="article", platforms=["wechat"], targets=[["wechat", "test"]])
             response = self.client.post("/web/note-batches", headers=self.headers, data={
                 "confirmed": "1", "config": json.dumps(config),
                 "cover": (io.BytesIO(b"image"), "cover.jpg"),
@@ -782,6 +782,43 @@ class WebWorkspaceTests(unittest.TestCase):
             kwargs = thread.call_args.kwargs
             self.assertIn("--source-declaration=无需声明", kwargs["args"][1][0][2])
             kwargs["args"][0]["temp"].cleanup()
+
+    def test_multi_image_note_batch_checks_mode_body_and_images(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
+            "sau_web.jobs", {},
+        ), patch("sau_web.Thread") as thread:
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            (cookies / "kuaishou_test.json").touch()
+            config = {"mode": "multi", "platforms": ["kuaishou"], "groups": [0],
+                      "targets": [["kuaishou", "test"]], "title": "测试标题", "body": "字" * 501}
+
+            def submit(**files):
+                return self.client.post("/web/note-batches", headers=self.headers, data={
+                    "confirmed": "1", "config": json.dumps(config), **files,
+                })
+
+            response = submit()
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("正文最多 500 字", response.get_json()["error"])
+            config["body"] = "字" * 500
+            response = submit()
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("至少上传一张", response.get_json()["error"])
+            config["mode"] = "article"
+            self.assertEqual(submit().status_code, 400)
+            thread.assert_not_called()
+
+            config["mode"] = "multi"
+            response = submit(images=[(io.BytesIO(b"one"), "one.jpg"), (io.BytesIO(b"two"), "two.png")])
+            self.assertEqual(response.status_code, 202, response.get_json())
+            job, commands = thread.call_args.kwargs["args"][:2]
+            argv = commands[0][2]
+            self.assertEqual(argv[:2], ["kuaishou", "upload-note"])
+            self.assertIn("--note=" + config["body"], argv)
+            index = argv.index("--images")
+            self.assertEqual([Path(path).name for path in argv[index + 1:index + 3]], ["one.jpg", "two.png"])
+            job["temp"].cleanup()
 
     def test_retry_can_edit_article_body_and_keep_relative_image_attachments(self):
         with TemporaryDirectory() as directory, TemporaryDirectory() as task_dir:
