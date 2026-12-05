@@ -37,9 +37,11 @@
       </el-tab-pane>
       <el-tab-pane label="视频字段处理" name="video" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="video" label="视频发布字段约束" />
+        <CollectionManagement kind="video" />
       </el-tab-pane>
       <el-tab-pane label="图文字段处理" name="note" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="note" label="图文发布字段约束" />
+        <CollectionManagement kind="note" />
       </el-tab-pane>
     </el-tabs>
   </main>
@@ -54,6 +56,7 @@ import PlatformSettingCell from '../components/PlatformSettingCell.vue'
 import PublishConstraintTable from '../components/PublishConstraintTable.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { useListOrder } from '../utils/listOrder'
+import CollectionManagement from './CollectionManagement.vue'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/video-platform-preferences'

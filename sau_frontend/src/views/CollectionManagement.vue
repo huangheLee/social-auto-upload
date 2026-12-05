@@ -1,6 +1,6 @@
 <template>
-  <main class="collection-workspace">
-    <el-tabs v-model="kind" aria-label="合集类型">
+  <main class="collection-workspace" :class="{ embedded: embeddedKind }">
+    <el-tabs v-if="!embeddedKind" v-model="selectedKind" aria-label="合集类型">
       <el-tab-pane label="视频" name="video" />
       <el-tab-pane label="图文" name="note" />
     </el-tabs>
@@ -145,7 +145,10 @@ import { platformCollectionLink } from '../utils/platformLinks'
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/collections'
 const config = { headers: { 'X-SAU-Web': '1' } }
-const kind = ref('video')
+const props = defineProps({ kind: { type: String, default: '' } })
+const embeddedKind = computed(() => !!props.kind)
+const selectedKind = ref('video')
+const kind = computed(() => props.kind || selectedKind.value)
 const collections = ref([])
 const platformOptions = ref([])
 const catalog = ref([])
@@ -448,6 +451,7 @@ onMounted(async () => {
 
 <style scoped>
 .collection-workspace { max-width: 1540px; margin: 0 auto; color: #182433; }
+.collection-workspace.embedded { max-width: none; }
 .collection-panel { padding: 16px; border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
 .collection-account { display: grid; line-height: 1.4; }
 .collection-account small { color: var(--el-text-color-secondary); }
