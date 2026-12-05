@@ -21,11 +21,13 @@ ARTICLE_TAB = re.compile(r"^(?:专栏投稿|图文投稿|专栏|图文)$")
 NEW_ARTICLE = re.compile(r"^(?:新的创作|写文章|写专栏|新建(?:文章|专栏|图文|稿件)?|创建(?:新)?(?:文章|专栏|图文)|开始创作)$")
 
 
-async def wait_for_article_editor(page, timeout=35):
+async def wait_for_article_editor(page, timeout=35, editor_timeout=45, reload_after=15):
     clock = asyncio.get_running_loop().time
     deadline = clock() + timeout
     completed_steps = set()
     tracked = {page}
+    editor_started_at = None
+    editor_reloaded = False
     while clock() < deadline:
         for candidate in reversed(page.context.pages):
             if candidate.is_closed():
@@ -33,6 +35,26 @@ async def wait_for_article_editor(page, timeout=35):
             if candidate not in tracked:
                 track_task_page(candidate)
                 tracked.add(candidate)
+            candidate_path = urlsplit(candidate.url).path.rstrip("/")
+            if candidate_path == "/platform/upload/text/new-edit":
+                if editor_started_at is None:
+                    editor_started_at = clock()
+                    deadline = editor_started_at + editor_timeout
+                    print("已打开 B 站专栏编辑页，正在等待正文编辑器加载。", flush=True)
+                has_editor_frame = any(urlsplit(frame.url).path.rstrip("/") == "/york/read-editor"
+                                       for frame in candidate.frames)
+                if not has_editor_frame and not editor_reloaded and clock() - editor_started_at >= reload_after:
+                    editor_reloaded = True
+                    print("B 站专栏编辑器 iframe 尚未加载，正在刷新当前编辑页一次。", flush=True)
+                    try:
+                        response = await candidate.reload(wait_until="domcontentloaded", timeout=12000)
+                    except BrowserTimeoutError:
+                        print("B 站专栏编辑页刷新超时，继续等待页面加载。", flush=True)
+                    else:
+                        if response is not None and response.status >= 400:
+                            raise RuntimeError(f"B 站专栏编辑页刷新返回 HTTP {response.status}")
+                    deadline = clock() + editor_timeout
+                    continue
             for frame in candidate.frames:
                 address = urlsplit(frame.url)
                 if address.scheme == "https" and address.hostname == "passport.bilibili.com":
@@ -62,6 +84,7 @@ async def wait_for_article_editor(page, timeout=35):
                         name = (await entry.inner_text(timeout=1000)).strip()
                         await entry.click(timeout=3000)
                         completed_steps.add(step)
+                        deadline = clock() + (editor_timeout if step == "新建稿件" else timeout)
                         print(f"已点击 B 站创作者中心「{name}」 · {address.path}", flush=True)
                 except BrowserError:
                     if candidate.is_closed():

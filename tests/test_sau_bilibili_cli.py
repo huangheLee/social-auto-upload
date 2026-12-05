@@ -19,6 +19,23 @@ from uploader.bilibili_uploader.session import PROFILE_LINK, check_biliup_browse
 
 
 class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_article_editor_refreshes_once_when_only_the_outer_page_loaded(self):
+        page = Mock(url="https://member.bilibili.com/platform/upload/text/new-edit", is_closed=Mock(return_value=False))
+        outer = Mock(url=page.url)
+        field = outer.locator.return_value
+        field.is_visible = AsyncMock(return_value=False)
+        iframe = Mock(url="https://member.bilibili.com/york/read-editor")
+        iframe.locator.return_value.is_visible = AsyncMock(return_value=True)
+        page.frames = [outer]
+        page.context.pages = [page]
+
+        async def reload(**kwargs):
+            page.frames.append(iframe)
+
+        page.reload = AsyncMock(side_effect=reload)
+        self.assertIs(await wait_for_article_editor(page, reload_after=0), iframe)
+        page.reload.assert_awaited_once_with(wait_until="domcontentloaded", timeout=12000)
+
     async def test_cover_upload_enables_the_custom_cover_switch_before_choosing_file(self):
         page, frame, cover = Mock(), Mock(), Path("cover.jpg")
         switch = Mock(wait_for=AsyncMock(), get_attribute=AsyncMock(return_value="false"), click=AsyncMock())
@@ -108,7 +125,7 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         draft.get_by_role.return_value.filter.return_value.all = AsyncMock(return_value=[new_article])
         iframe = Mock(url="https://member.bilibili.com/york/read-editor?mode=edit")
         iframe.locator.return_value.is_visible = AsyncMock(return_value=True)
-        page = Mock(frames=[main], is_closed=Mock(return_value=False))
+        page = Mock(url=CREATOR_HOME, frames=[main], is_closed=Mock(return_value=False))
         page.context.pages = [page]
 
         async def navigate_to_upload(**kwargs):
