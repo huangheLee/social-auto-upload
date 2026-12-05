@@ -2,7 +2,7 @@
   <main class="platform-settings" aria-label="平台配置">
     <el-alert v-if="visibleError" :title="visibleError" type="error" :closable="false" show-icon />
     <el-tabs v-model="activeTab" @tab-change="loadConstraints">
-      <el-tab-pane label="基础" name="base">
+      <el-tab-pane label="基础信息" name="base">
         <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。选择 AI 生成时使用平台对应的作者声明。「发布确认」设为「需要」时，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
           :data="orderedPlatforms" row-key="key" :row-class-name="platformRowClass"
@@ -35,17 +35,6 @@
         <PlatformFieldRules />
       </el-tab-pane>
       <el-tab-pane label="视频" name="video" lazy>
-        <el-table v-if="loading || downloadPlatforms.length" v-loading="loading" class="video-download-settings"
-          :data="downloadPlatforms" row-key="key" border aria-label="视频下载设置">
-          <el-table-column prop="label" label="平台" />
-          <el-table-column label="允许下载">
-            <template #default="{ row }">
-              <PlatformSettingCell :value="row.settings.allow_download" :label="`${row.label} 允许下载`"
-                :options="row.choices.allow_download" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
-                @change="saveSetting(row, 'allow_download', $event)" />
-            </template>
-          </el-table-column>
-        </el-table>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="video" label="视频发布字段约束" />
       </el-tab-pane>
       <el-tab-pane label="图文" name="note" lazy>
@@ -80,13 +69,10 @@ const mutedSettingValues = {
 }
 const columnWidths = { platform: 140, login_identity_verification: 145, source_declaration: 145,
   multi_device_online: 150, cover_aspect_ratio: 145 }
-const columns = computed(() => [{ key: 'platform', label: '平台' },
-  ...fields.value.filter(field => field.key !== 'allow_download')])
+const columns = computed(() => [{ key: 'platform', label: '平台' }, ...fields.value])
 const rowOrder = useListOrder('platform-settings:rows', platforms, row => row.key)
 const columnOrder = useListOrder('platform-settings:columns', columns, field => field.key)
 const orderedPlatforms = rowOrder.items
-const downloadPlatforms = computed(() => orderedPlatforms.value.filter(row => row.settings.enabled !== 'no'
-  && row.choices.allow_download?.length > 1))
 const enabledCatalog = computed(() => {
   const settings = new Map(platforms.value.map(row => [row.key, row.settings.enabled]))
   return catalog.value.filter(item => (settings.get(item.key) ?? (item.enabled === false ? 'no' : 'yes')) === 'yes')
@@ -97,7 +83,6 @@ const saving = reactive(new Set())
 const error = ref('')
 const visibleError = computed(() => {
   if (activeTab.value === 'base') return error.value
-  if (activeTab.value === 'video') return error.value || constraintsError.value
   return constraintsError.value
 })
 
@@ -186,5 +171,4 @@ onActivated(() => {
 .platform-settings :deep(.el-table tr:hover > td.platform-no-declaration) {
   background-color: var(--el-fill-color-light);
 }
-.video-download-settings { max-width: 420px; margin-bottom: 16px; }
 </style>
