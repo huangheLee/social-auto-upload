@@ -158,7 +158,7 @@ onActivated(() => {
 </script>
 
 <style scoped>
-.platform-settings { max-width: 1080px; margin: 0 auto; padding: clamp(12px, 2vw, 24px); border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
+.platform-settings { width: 100%; padding: clamp(12px, 2vw, 24px); border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
 .platform-settings-note { margin: 0 0 14px; color: #526174; font-size: 14px; }
 .platform-settings .el-alert { margin-bottom: 12px; }
 .platform-settings-cell { display: flex; align-items: center; gap: 6px; }
