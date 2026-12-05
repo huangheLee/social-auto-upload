@@ -2,10 +2,11 @@
 import json
 import tempfile
 import unittest
+from base64 import b64decode
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from patchright.async_api import Error as BrowserError, TimeoutError as BrowserTimeoutError
 
@@ -16,6 +17,7 @@ from uploader.wechat_uploader.article import (
     dismiss_wechat_editor_guide, find_recent_wechat_publication, log_wechat_failure_html, open_wechat_cover_library,
     set_wechat_source_declaration,
     prepare_wechat_square_cover, wait_for_wechat_cover_upload, wait_for_wechat_publish_button,
+    wechat_body_image_clipboard,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
@@ -509,6 +511,47 @@ class WechatEditorGuideTests(unittest.IsolatedAsyncioTestCase):
         page.locator.assert_called_once_with(EDUCATION_DIALOG)
         close.click.assert_awaited_once()
         expect.return_value.to_have_count.assert_awaited_once_with(0, timeout=5000)
+
+
+class WechatBodyImageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_jpeg_and_webp_are_pasted_at_the_marker_and_checked(self):
+        from cv2 import imencode
+        from numpy import zeros
+
+        uploader = WechatArticle.__new__(WechatArticle)
+        with tempfile.TemporaryDirectory() as directory:
+            for suffix in (".jpg", ".webp"):
+                with self.subTest(suffix=suffix):
+                    image = Path(directory) / f"正文图{suffix}"
+                    ok, data = imencode(suffix, zeros((4, 6, 3), dtype="uint8"))
+                    self.assertTrue(ok)
+                    image.write_bytes(data.tobytes())
+
+                    page = Mock(evaluate=AsyncMock())
+                    body = Mock(press=AsyncMock(), evaluate=AsyncMock())
+                    images = body.locator.return_value
+                    images.count = AsyncMock(return_value=2)
+                    with patch("uploader.wechat_uploader.article.expect") as expect:
+                        check = expect.return_value
+                        check.to_contain_text = AsyncMock()
+                        check.not_to_contain_text = AsyncMock()
+                        check.to_have_count = AsyncMock()
+                        await uploader.insert_body_image(page, body, "IMAGE_MARKER", image)
+
+                    self.assertTrue(b64decode(page.evaluate.await_args.args[1]).startswith(b"\x89PNG\r\n\x1a\n"))
+                    self.assertEqual(body.evaluate.await_args.args[1], "IMAGE_MARKER")
+                    self.assertEqual(body.press.await_args_list, [call("Backspace"), call("ControlOrMeta+V")])
+                    check.to_have_count.assert_awaited_once_with(3, timeout=30000)
+                    check.not_to_contain_text.assert_awaited_once_with("IMAGE_MARKER")
+
+    def test_gif_clipboard_preserves_original_file(self):
+        raw = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "正文图.gif"
+            image.write_bytes(raw)
+            mime, payload = wechat_body_image_clipboard(image)
+        self.assertEqual(mime, "image/gif")
+        self.assertEqual(b64decode(payload), raw)
 
 
 class WechatArticleValidationTests(unittest.TestCase):

@@ -65,6 +65,30 @@ COVER_PREVIEW = r"""boxes => [...new Set(boxes.flatMap(box => {
 FAILURE_HTML_LIMIT = 48_000
 
 
+def wechat_body_image_clipboard(image: Path) -> tuple[str, str]:
+    data = image.read_bytes()
+    suffix = image.suffix.lower()
+    # Chromium's system clipboard accepts PNG. Keep animated media as files.
+    if suffix == ".gif":
+        mime = "image/gif"
+    elif suffix == ".webp" and len(data) > 20 and data[12:16] == b"VP8X" and data[20] & 2:
+        mime = "image/webp"
+    else:
+        mime = "image/png"
+        if suffix != ".png":
+            from cv2 import IMREAD_UNCHANGED, imdecode, imencode
+            from numpy import frombuffer, uint8
+
+            pixels = imdecode(frombuffer(data, dtype=uint8), IMREAD_UNCHANGED) if data else None
+            if pixels is None:
+                raise ValueError("无法解码图片")
+            encoded, png = imencode(".png", pixels)
+            if not encoded:
+                raise ValueError("无法转换图片为 PNG")
+            data = png.tobytes()
+    return mime, base64.b64encode(data).decode("ascii")
+
+
 async def find_recent_wechat_publication(page: Page, token: str, title: str, submitted_at: int) -> str | None:
     response = None
     try:
@@ -665,56 +689,57 @@ class WechatArticle:
 
         self.uploaded_images = []
         for index, (marker, image) in enumerate(insertions, 1):
-            await expect(body).to_contain_text(marker, timeout=15000)
-            await body.evaluate("""(body, marker) => {
-                body.focus(); const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-                let node;
-                while (node = walker.nextNode()) {
-                    const offset = node.textContent.indexOf(marker);
-                    if (offset < 0) continue;
-                    const range = document.createRange();
-                    range.setStart(node, offset);
-                    range.setEnd(node, offset + marker.length);
-                    const selection = getSelection();
-                    selection.removeAllRanges();
-                    selection.addRange(range);
-                    return;
-                }
-                throw Error('找不到原稿图片位置标记');
-            }""", marker)
-            if image.suffix.lower() == ".png":
-                await page.evaluate("""async encoded => {
-                    const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-                    await navigator.clipboard.write([
-                        new ClipboardItem({'image/png': new Blob([bytes], {type: 'image/png'})})
-                    ]);
-                }""", base64.b64encode(image.read_bytes()).decode("ascii"))
-                await body.press("ControlOrMeta+A")
-                # 撤销全选对正文的影响：重新把光标放回标记处再粘贴。
-                await body.evaluate("""(body, marker) => {
-                    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-                    let node;
-                    while (node = walker.nextNode()) {
-                        const offset = node.textContent.indexOf(marker);
-                        if (offset < 0) continue;
-                        const range = document.createRange();
-                        range.setStart(node, offset);
-                        range.setEnd(node, offset + marker.length);
-                        const selection = getSelection();
-                        selection.removeAllRanges();
-                        selection.addRange(range);
-                        return;
-                    }
-                }""", marker)
-                await body.press("Backspace")
-                await body.press("ControlOrMeta+V")
-            else:
-                image_input = page.locator('input[type="file"][accept*="image"]').last
-                await image_input.set_input_files(str(image))
-            await expect(body).not_to_contain_text(marker, timeout=30000)
+            print(f"正在插入微信公众号正文图片 {index}/{len(insertions)}：{image.name}", flush=True)
+            try:
+                await self.insert_body_image(page, body, marker, image)
+            except (AssertionError, BrowserError, OSError, ValueError) as exc:
+                detail = str(exc).strip().partition("\n")[0]
+                raise RuntimeError(f"微信公众号正文第 {index} 张图片「{image.name}」插入失败：{detail}") from exc
             self.uploaded_images.append(str(image))
 
         await self.verify_form(page, title, body)
+
+    async def insert_body_image(self, page: Page, body, marker: str, image: Path) -> None:
+        await expect(body).to_contain_text(marker, timeout=15000)
+        mime, encoded = wechat_body_image_clipboard(image)
+        if mime == "image/png":
+            await page.evaluate("""async encoded => {
+                const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+                await navigator.clipboard.write([
+                    new ClipboardItem({'image/png': new Blob([bytes], {type: 'image/png'})})
+                ]);
+            }""", encoded)
+        images = body.locator('img[src]:not([src=""])')
+        previous_count = await images.count()
+        await body.evaluate("""(body, marker) => {
+            body.focus();
+            const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+            let node;
+            while (node = walker.nextNode()) {
+                const offset = node.textContent.indexOf(marker);
+                if (offset < 0) continue;
+                const range = document.createRange();
+                range.setStart(node, offset);
+                range.setEnd(node, offset + marker.length);
+                const selection = getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+                return;
+            }
+            throw Error('找不到原稿图片位置标记');
+        }""", marker)
+        await body.press("Backspace")
+        if mime == "image/png":
+            await body.press("ControlOrMeta+V")
+        else:
+            await body.evaluate("""(body, { encoded, mime, name }) => {
+                const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+                const clipboardData = new DataTransfer();
+                clipboardData.items.add(new File([bytes], name, {type: mime}));
+                body.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles: true, cancelable: true}));
+            }""", {"encoded": encoded, "mime": mime, "name": image.name})
+        await expect(images).to_have_count(previous_count + 1, timeout=30000)
+        await expect(body).not_to_contain_text(marker)
 
     async def verify_form(self, page: Page, title, body) -> None:
         """提交前核对标题、摘要和正文首段，防止粘贴丢失或串位。"""
