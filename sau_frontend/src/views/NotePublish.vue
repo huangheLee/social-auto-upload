@@ -199,22 +199,32 @@ const title = computed({
 })
 const shortBody = ref('')
 const shortBodyLimit = 500
+let clipboardImages = []
+let pastedHtml = false
 const editor = useEditor({
-  extensions: [StarterKit.configure({ heading: { levels: [2, 3] }, link: false }), Image],
+  extensions: [
+    StarterKit.configure({ heading: { levels: [2, 3] }, link: false }),
+    Image.configure({ allowBase64: true, HTMLAttributes: { referrerpolicy: 'no-referrer' } }),
+  ],
   editorProps: {
     attributes: { class: 'editor', role: 'textbox', 'aria-multiline': 'true', 'aria-labelledby': 'note-body-label' },
-    transformPastedHTML(html) {
-      const fragment = document.createElement('template')
-      fragment.innerHTML = html
-      for (const image of fragment.content.querySelectorAll('img')) {
-        if (!inlineImages.has(image.getAttribute('src'))) image.remove()
-      }
-      return fragment.innerHTML
+    handleDOMEvents: {
+      paste(_view, event) {
+        if (submitting.value) {
+          event.preventDefault()
+          return true
+        }
+        clipboardImages = [...(event.clipboardData?.files || [])].filter(imageExtension)
+        pastedHtml = false
+        queueMicrotask(() => { clipboardImages = []; pastedHtml = false })
+        return false
+      },
     },
-    handlePaste(_view, event) {
-      const files = [...(event.clipboardData?.files || [])].filter(imageExtension)
-      files.forEach(addInlineImage)
-      return files.length > 0
+    transformPastedHTML: preparePastedHtml,
+    handlePaste() {
+      if (pastedHtml || !clipboardImages.length) return false
+      clipboardImages.forEach(addInlineImage)
+      return true
     },
   },
 })
@@ -340,7 +350,9 @@ function clearCover() {
   cover.value = undefined
 }
 function clearInlineImages() {
-  for (const asset of inlineImages.values()) URL.revokeObjectURL(asset.url)
+  for (const asset of inlineImages.values()) {
+    if (asset.url.startsWith('blob:')) URL.revokeObjectURL(asset.url)
+  }
   inlineImages.clear()
 }
 function resetNoteDraft() {
@@ -377,21 +389,84 @@ function dropInlineImages(files, event) {
 }
 function addInlineImage(file) {
   if (!editor.value || submitting.value) return
-  const key = `image-${++inlineId}.${imageExtension(file)}`
-  const url = URL.createObjectURL(file)
-  inlineImages.set(url, { key, file, url })
+  const url = registerInlineFile(file)
   editor.value.chain().focus().setImage({ src: url, alt: file.name }).run()
 }
-function documentContent() {
+function registerInlineFile(file) {
+  const url = URL.createObjectURL(file)
+  inlineImages.set(url, { id: ++inlineId, file, url })
+  return url
+}
+function pastedImageSource(image) {
+  for (const attribute of ['data-src', 'data-original', 'src']) {
+    const source = image.getAttribute(attribute)?.trim() || ''
+    if (inlineImages.has(source) || /^data:image\/(jpeg|png|webp|gif);base64,/i.test(source)) return source
+    if (/^(https?:\/\/|\/\/)/i.test(source)) {
+      try {
+        const url = new URL(source, window.location.href)
+        if (!url.username && !url.password) return url.href
+      } catch {
+        continue
+      }
+    }
+  }
+}
+function preparePastedHtml(html) {
+  pastedHtml = true
+  const fragment = document.createElement('template')
+  fragment.innerHTML = html
+  const pastedImages = fragment.content.querySelectorAll('img')
+  let skipped = 0
+  for (const image of pastedImages) {
+    let source = pastedImageSource(image)
+    if (!source && clipboardImages.length) source = registerInlineFile(clipboardImages.shift())
+    if (!source) {
+      skipped++
+      image.remove()
+      continue
+    }
+    if (!inlineImages.has(source)) inlineImages.set(source, { id: ++inlineId, url: source })
+    image.setAttribute('src', source)
+    image.removeAttribute('srcset')
+  }
+  if (!pastedImages.length) {
+    for (const file of clipboardImages) {
+      const image = document.createElement('img')
+      image.setAttribute('src', registerInlineFile(file))
+      image.setAttribute('alt', file.name)
+      fragment.content.append(image)
+    }
+  }
+  if (skipped) ElMessage.warning(`${skipped} 张图片的剪贴板来源不可用，请下载后通过「插图」添加`)
+  return fragment.innerHTML
+}
+async function loadInlineFile(asset) {
+  if (!asset.file) {
+    try {
+      const blob = asset.url.startsWith('data:')
+        ? await fetch(asset.url).then(response => response.blob())
+        : (await axios.post(api + '/note-images/import', { url: asset.url }, {
+          headers: { 'X-SAU-Web': '1' }, responseType: 'blob',
+        })).data
+      if (!blob.size || !imageExtension({ type: blob.type, name: '' })) throw new Error()
+      asset.file = blob
+    } catch {
+      throw new Error(`正文图片 ${asset.id} 无法读取，请下载原图后重新插入正文`)
+    }
+  }
+  return `image-${asset.id}.${imageExtension(asset.file)}`
+}
+async function documentContent() {
   const clone = document.createElement('template')
   clone.innerHTML = editor.value?.getHTML() || ''
+  const text = editor.value?.getText().trim() || ''
   const files = new Map()
   for (const element of clone.content.querySelectorAll('*')) {
     const asset = element.tagName === 'IMG' ? inlineImages.get(element.getAttribute('src')) : undefined
-    const key = asset?.key
     const alt = element.getAttribute('alt') || ''
     for (const attribute of [...element.attributes]) element.removeAttribute(attribute.name)
     if (asset) {
+      const key = await loadInlineFile(asset)
       files.set(key, asset)
       element.setAttribute('alt', alt)
       element.setAttribute('src', `images/${key}`)
@@ -399,14 +474,14 @@ function documentContent() {
       element.remove()
     }
   }
-  return { html: clone.innerHTML, text: editor.value?.getText().trim() || '', files }
+  return { html: clone.innerHTML, text, files }
 }
 async function exportHtml() {
-  const { html, text, files } = documentContent()
-  if (!text) return ElMessage.info('请先填写正文')
-  const doc = document.createElement('template')
-  doc.innerHTML = html
   try {
+    const { html, text, files } = await documentContent()
+    if (!text && !files.size) return ElMessage.info('请先填写正文')
+    const doc = document.createElement('template')
+    doc.innerHTML = html
     await Promise.all([...doc.content.querySelectorAll('img')].map(img => new Promise((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => { img.setAttribute('src', reader.result); resolve() }
@@ -421,12 +496,12 @@ async function exportHtml() {
     download.download = `${(title.value.trim() || '图文正文').replace(/[\\/:*?"<>|]/g, '_')}.html`
     download.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch {
-    ElMessage.error('导出 HTML 失败')
+  } catch (cause) {
+    ElMessage.error(cause.message || '导出 HTML 失败')
   }
 }
 function copyRichText() {
-  if (!editor.value?.getText().trim()) return ElMessage.info('请先填写正文')
+  if (!editor.value || editor.value.isEmpty) return ElMessage.info('请先填写正文')
   const range = document.createRange()
   range.selectNodeContents(editor.value.view.dom)
   const current = window.getSelection()
@@ -465,10 +540,8 @@ async function submit() {
     error.value = '微信公众号发表必须选择封面'
     return
   }
-  const { html, text, files } = isMulti.value
-    ? { html: '', text: shortBody.value.trim(), files: new Map() }
-    : documentContent()
-  if (!title.value.trim() || (!text && (isMulti.value || !original.value))) {
+  const body = isMulti.value ? shortBody.value.trim() : editor.value?.getText().trim()
+  if (!title.value.trim() || (!body && (isMulti.value || !original.value))) {
     error.value = isMulti.value ? '请填写标题和正文' : '请填写标题和正文，或提供长文原稿'
     return
   }
@@ -480,6 +553,20 @@ async function submit() {
     error.value = '请至少上传一张作品图片'
     return
   }
+  submitting.value = true
+  try {
+    await submitDraft()
+  } catch (cause) {
+    if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
+  } finally {
+    progress.value = ''
+    submitting.value = false
+  }
+}
+async function submitDraft() {
+  const { html, text, files } = isMulti.value || original.value
+    ? { html: '', text: isMulti.value ? shortBody.value.trim() : '', files: new Map() }
+    : await documentContent()
   const advanced = {}
   for (const item of configuredPlatforms.value) {
     advanced[item.key] = {}
@@ -509,7 +596,7 @@ async function submit() {
   const recipients = targets.value.map(row => [row.platform, row.alias])
   const data = new FormData()
   data.append('config', JSON.stringify({ mode: mode.value, platforms: platforms.value, groups: groupIds.value, targets: recipients,
-    title: title.value, body: text, html: text ? html : '', advanced }))
+    title: title.value, body: text, html, advanced }))
   data.append('confirmed', '1')
   if (!isMulti.value && cover.value) data.append('cover', cover.value)
   if (isMulti.value) {
@@ -519,27 +606,19 @@ async function submit() {
     for (const file of attachments.value) data.append('attachments', file, file.webkitRelativePath)
   }
   for (const [key, asset] of files) data.append('inline_images', asset.file, key)
-  submitting.value = true
-  try {
-    await ElMessageBox.confirm(recipients.map(([key, alias]) => `${platformLabel(key)} · ${alias}`).join('、'),
-      `确认提交给 ${recipients.length} 个账号`, { confirmButtonText: '确认提交', cancelButtonText: '返回编辑' })
-    const response = await axios.post(api + '/note-batches', data, {
-      headers: { 'X-SAU-Web': '1' },
-      onUploadProgress: ({ progress: fraction }) => {
-        if (fraction != null) progress.value = fraction >= 1 ? '正在创建任务…' : `正在上传素材 ${Math.floor(fraction * 100)}%`
-      },
-    })
-    const submitted = Array.isArray(response.data) ? response.data : [response.data]
-    const ids = new Set(submitted.map(job => job.id))
-    jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
-    resetNoteDraft()
-    notifyPublishQueued(router, 'note')
-  } catch (cause) {
-    if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
-  } finally {
-    progress.value = ''
-    submitting.value = false
-  }
+  await ElMessageBox.confirm(recipients.map(([key, alias]) => `${platformLabel(key)} · ${alias}`).join('、'),
+    `确认提交给 ${recipients.length} 个账号`, { confirmButtonText: '确认提交', cancelButtonText: '返回编辑' })
+  const response = await axios.post(api + '/note-batches', data, {
+    headers: { 'X-SAU-Web': '1' },
+    onUploadProgress: ({ progress: fraction }) => {
+      if (fraction != null) progress.value = fraction >= 1 ? '正在创建任务…' : `正在上传素材 ${Math.floor(fraction * 100)}%`
+    },
+  })
+  const submitted = Array.isArray(response.data) ? response.data : [response.data]
+  const ids = new Set(submitted.map(job => job.id))
+  jobs.value = [...submitted].reverse().concat(jobs.value.filter(job => !ids.has(job.id)))
+  resetNoteDraft()
+  notifyPublishQueued(router, 'note')
 }
 onActivated(async () => {
   try {

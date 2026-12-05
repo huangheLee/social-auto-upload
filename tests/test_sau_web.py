@@ -731,6 +731,26 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(job["state"], "cancelled")
             self.assertEqual([target["state"] for target in job["targets"]], ["cancelled", "cancelled"])
 
+    def test_import_note_image_returns_image_and_rejects_private_links(self):
+        endpoint = "/web/note-images/import"
+        self.assertEqual(self.client.post(endpoint, json={"url": "https://example.com/image.png"}).status_code, 403)
+        response = self.client.post(endpoint, headers=self.headers, json={"url": "http://127.0.0.1/image.png"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("公网地址", response.get_json()["error"])
+
+        def download(url, directory):
+            self.assertEqual(url, "https://example.com/image.png")
+            path = directory / "cover.png"
+            path.write_bytes(b"image")
+            return str(path)
+
+        with patch("sau_web.download_cover_url", side_effect=download):
+            response = self.client.post(endpoint, headers=self.headers, json={"url": "https://example.com/image.png"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "image/png")
+        self.assertEqual(response.data, b"image")
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+
     def test_wechat_note_batch_requires_cover_and_honors_source_declaration(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
             "sau_web.jobs", {},

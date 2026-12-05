@@ -23,7 +23,7 @@ from time import time
 from uuid import uuid4
 from zipfile import ZipFile
 
-from flask import Blueprint, abort, g, has_request_context, jsonify, request, send_file
+from flask import Blueprint, Response, abort, g, has_request_context, jsonify, request, send_file
 from werkzeug.exceptions import Forbidden
 
 from conf import BASE_DIR
@@ -144,6 +144,7 @@ def enforce_member_endpoints():
         "upload_account_session": ("/accounts",),
         "move_account": ("/accounts",),
         "submit_note_batch": ("/publish-note",),
+        "import_note_image": ("/publish-note",),
         "stop_note_job": ("/publish-note",),
         "submit_video_batch": ("/publish-video",),
         "cancel_video_target": ("/publish-video",),
@@ -1983,6 +1984,25 @@ def note_batch_commands(parser, catalog, config, directory):
             raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
         commands.append((platform, alias, argv))
     return commands
+
+
+@web.post("/note-images/import")
+def import_note_image():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("url"), str):
+        return jsonify(error="请提供正文图片链接"), 400
+    try:
+        with TemporaryDirectory(prefix="sau-note-image-") as directory:
+            path = Path(download_cover_url(body["url"], Path(directory)))
+            data = path.read_bytes()
+    except (ValueError, OSError) as exc:
+        return jsonify(error=str(exc).replace("封面图片", "正文图片")), 400
+    return Response(data, mimetype=guess_type(path.name)[0], headers={
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @web.post("/note-batches")
