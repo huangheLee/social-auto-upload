@@ -516,11 +516,12 @@ h3 { margin: 0 0 10px; font-size: 14px; }
   background: #f7f9fc;
   border-bottom: 1px solid var(--line);
 }
-.queue-card-metadata { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: 12px; }
+.queue-card-metadata { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px 12px; text-align: left; }
+.queue-card-metadata > * { min-width: 0; max-width: 100%; }
 .queue-card-title { margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
-.queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: center; }
-.queue-card-accounts { display: grid; gap: 3px; min-width: 0; list-style: none; padding: 0; margin: 0; font-size: 13px; text-align: center; }
-.queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
+.queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.queue-card-accounts { display: grid; gap: 3px; list-style: none; padding: 0; margin: 0; font-size: 13px; }
+.queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .queue-card-accounts span { overflow-wrap: anywhere; }
 .queue-card-accounts small { color: var(--muted); }
 .queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
