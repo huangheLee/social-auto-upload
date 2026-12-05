@@ -451,17 +451,33 @@ function describe(field, category) {
   return lines
 }
 
+function tencentVideoTitleLines(platform) {
+  const alias = platform.fields.find(field => field.key === 'short_title')
+  if (!alias) return null
+  const rules = alias.constraints ?? {}
+  return [
+    `别名「${alias.label}」，${alias.required ? '必填' : '选填'}`,
+    ...(rules.min == null ? [] : [`最短：${charBound(rules.min)}`]),
+    ...(rules.max == null ? [] : [`最长：${charBound(rules.max)}`]),
+    ...(rules.replacements ?? []).map(([before, after]) =>
+      `替换：${replacementLabel(before)} → ${replacementLabel(after)}`),
+  ]
+}
+
 const rows = computed(() => {
   const byKey = new Map()
   for (const platform of platforms.value) {
     for (const field of platform.fields) {
+      if (props.kind === 'video' && field.key === 'short_title') continue
       if (internalFields.has(field.key) || byKey.get(field.key)?.cells[platform.key]) continue
       const category = fieldCategory(field)
       if (!byKey.has(field.key)) byKey.set(field.key, { key: field.key, label: field.label, category, cells: {} })
       const row = byKey.get(field.key)
       row.category ||= category
       row.cells[platform.key] = {
-        lines: describe(field, category),
+        lines: props.kind === 'video' && platform.key === 'tencent' && field.key === 'title'
+          ? tencentVideoTitleLines(platform) || describe(field, category)
+          : describe(field, category),
         categories: field.key === 'category' ? field.choices : [],
       }
     }

@@ -44,9 +44,6 @@
       <el-tab-pane label="长文字段处理" name="article" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="article" label="长文发布字段约束" />
       </el-tab-pane>
-      <el-tab-pane label="合集管理" name="collections" lazy>
-        <CollectionManagement />
-      </el-tab-pane>
     </el-tabs>
   </main>
 </template>
@@ -60,7 +57,6 @@ import PlatformSettingCell from '../components/PlatformSettingCell.vue'
 import PublishConstraintTable from '../components/PublishConstraintTable.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { useListOrder } from '../utils/listOrder'
-import CollectionManagement from './CollectionManagement.vue'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/video-platform-preferences'
