@@ -71,14 +71,21 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_resumes_checking_success_after_scan_redirect(self):
         await self.check_publication_confirmation(broadcast=True, scan_redirect=True)
 
-    async def check_publication_confirmation(self, broadcast, scan_redirect=False):
+    async def test_exhausted_quota_stops_before_publishing_when_broadcast_requested(self):
+        await self.check_publication_confirmation(broadcast=True, quota_exhausted=True)
+
+    async def test_exhausted_quota_allows_publishing_when_notifications_are_off(self):
+        await self.check_publication_confirmation(broadcast=False, quota_exhausted=True)
+
+    async def check_publication_confirmation(self, broadcast, scan_redirect=False, quota_exhausted=False):
         page = Mock()
         dialogs, modal, footer, field_errors = (Mock() for _ in range(4))
         page.locator.side_effect = [dialogs, footer, modal, field_errors]
         modal.filter.return_value.count = AsyncMock(return_value=1)
         dialog = modal.filter.return_value
-        footer_in_dialog, switch = Mock(), Mock()
-        dialog.locator.side_effect = [footer_in_dialog, switch]
+        footer_in_dialog, switch, quota = Mock(), Mock(), Mock()
+        dialog.locator.side_effect = [footer_in_dialog, switch, quota]
+        quota.get_by_text.return_value.filter.return_value.first.is_visible = AsyncMock(return_value=True)
         qr_hint, success = Mock(), Mock()
         page.get_by_text.side_effect = [qr_hint, success]
         qr_hint.filter.return_value.count = AsyncMock(return_value=0)
@@ -92,7 +99,10 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
 
         button = footer_in_dialog.get_by_role.return_value
         button.click = AsyncMock()
-        checkbox = Mock(is_checked=AsyncMock(return_value=True))
+        checkbox = Mock(
+            is_checked=AsyncMock(return_value=not quota_exhausted),
+            is_enabled=AsyncMock(return_value=not quota_exhausted),
+        )
         switch_box = Mock(click=AsyncMock())
         switch.locator.side_effect = [checkbox, switch_box]
         uploader = WechatArticle.__new__(WechatArticle)
@@ -102,8 +112,16 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
 
         with patch("uploader.wechat_uploader.article.expect") as expect:
             check_state = expect.return_value.to_be_checked = AsyncMock()
-            await uploader.confirm_publication(page, {}, Mock(), Mock())
-            if broadcast:
+            result = {}
+            if quota_exhausted and broadcast:
+                with self.assertRaisesRegex(RuntimeError, "群发通知次数已用完"):
+                    await uploader.confirm_publication(page, result, Mock(), Mock())
+                self.assertEqual(result["status"], "failed_before_submit")
+                switch_box.click.assert_not_awaited()
+                button.click.assert_not_awaited()
+                return
+            await uploader.confirm_publication(page, result, Mock(), Mock())
+            if broadcast or quota_exhausted:
                 expect.assert_not_called()
                 switch_box.click.assert_not_awaited()
             else:
