@@ -34,6 +34,7 @@ from utils.log import douyin_logger
 
 DOUYIN_PUBLISH_STRATEGY_IMMEDIATE = "immediate"
 DOUYIN_UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
+DOUYIN_ACCOUNT_INFO_URL = "https://creator.douyin.com/web/api/media/user/info/"
 DOUYIN_UPLOAD_INPUT = (
     'input[type="file"].upload-btn-input, input[type="file"].upload-input, '
     'input[type="file"][accept*="video" i], input[type="file"][accept*=".mp4" i], '
@@ -217,6 +218,8 @@ async def cookie_auth(account_file):
             try:
                 stage = "恢复登录会话"
                 context = await browser.new_context(storage_state=account_file)
+                if await _douyin_account_confirms_login(context):
+                    return True
                 await set_init_script(context)
                 page = await context.new_page()
                 stage = "加载抖音创作者中心"
@@ -323,7 +326,32 @@ async def _douyin_current_page_confirms_login(page: Page) -> bool:
         return False
 
 
+async def _douyin_account_confirms_login(context) -> bool:
+    response = None
+    try:
+        response = await context.request.get(
+            DOUYIN_ACCOUNT_INFO_URL, timeout=5000, max_redirects=0,
+            headers={"Referer": "https://creator.douyin.com/"},
+        )
+        if not response.ok:
+            return False
+        payload = await response.json()
+        user = payload.get("user") if isinstance(payload, dict) and payload.get("status_code") == 0 else None
+        uid = user.get("uid") if isinstance(user, dict) else None
+        return bool(type(uid) in {int, str} and re.fullmatch(r"[1-9]\d*", str(uid)))
+    except (PlaywrightError, ValueError, asyncio.TimeoutError, TimeoutError):
+        return False
+    finally:
+        if response is not None:
+            try:
+                await response.dispose()
+            except PlaywrightError:
+                pass
+
+
 async def _verify_douyin_login_in_context(page: Page, *, has_session=False) -> bool:
+    if has_session and await _douyin_account_confirms_login(page.context):
+        return True
     probe = None
     try:
         probe = await asyncio.wait_for(page.context.new_page(), timeout=5)
@@ -640,6 +668,7 @@ async def douyin_cookie_gen(
             if result["success"]:
                 stage = "保存登录会话"
                 await context.storage_state(path=account_file)
+                douyin_logger.success(_msg("✅", "已保存抖音登录会话"))
         except (PlaywrightTimeoutError, TimeoutError, asyncio.TimeoutError):
             result = _build_login_result(False, "timeout", f"抖音登录在「{stage}」阶段超时", account_file,
                                          current_url=page.url if page is not None else "")

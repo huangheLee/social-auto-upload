@@ -96,6 +96,7 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         page = Mock(url="https://creator.douyin.com/")
         cookie = {"name": "sessionid_ss", "value": "valid"}
         page.context.cookies = AsyncMock(side_effect=[[], [cookie], [cookie]])
+        page.context.request.get = AsyncMock(return_value=Mock(ok=False, dispose=AsyncMock()))
         page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
         sms = Mock(count=AsyncMock(return_value=0))
         page.locator.return_value = sms
@@ -114,6 +115,19 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(page.url, "https://creator.douyin.com/")
         self.assertEqual(control.wait_for.await_count, 2)
         self.assertEqual(probe.close.await_count, 2)
+
+    async def test_creator_account_response_confirms_login_without_opening_tab(self):
+        page = Mock()
+        response = Mock(ok=True, json=AsyncMock(return_value={
+            "status_code": 0, "user": {"uid": "123456"},
+        }), dispose=AsyncMock())
+        page.context.request.get = AsyncMock(return_value=response)
+        page.context.new_page = AsyncMock()
+        self.assertTrue(await douyin._verify_douyin_login_in_context(page, has_session=True))
+        page.context.new_page.assert_not_awaited()
+        response.dispose.assert_awaited_once()
+        response.json.return_value = {"status_code": 0, "user": {}}
+        self.assertFalse(await douyin._douyin_account_confirms_login(page.context))
 
     async def test_sms_input_without_challenge_heading_is_not_security_verification(self):
         await self._check_sms_prompt(heading_visible=False, message="未报告扫码")
@@ -256,6 +270,7 @@ class DouyinCookieCheckTests(unittest.IsolatedAsyncioTestCase):
 
         page = Mock(goto=AsyncMock(side_effect=douyin.PlaywrightTimeoutError("slow navigation")))
         context = Mock(new_page=AsyncMock(return_value=page))
+        context.request.get = AsyncMock(return_value=Mock(ok=False, dispose=AsyncMock()))
         browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
         launch = AsyncMock(return_value=browser)
 
