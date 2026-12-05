@@ -45,7 +45,7 @@ DOUYIN_LOGIN_TIMEOUT_SECONDS = 600
 DOUYIN_VERIFICATION_GRACE_SECONDS = 300
 DOUYIN_LOGIN_FIT_SCRIPT = """() => {
     if (!(location.hostname === 'douyin.com' || location.hostname.endsWith('.douyin.com'))) return;
-    const fit = () => document.documentElement.style.setProperty('zoom', '0.75', 'important');
+    const fit = () => document.documentElement.style.setProperty('zoom', '0.5', 'important');
     if (document.documentElement) {
         fit();
     } else {
