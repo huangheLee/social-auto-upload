@@ -64,7 +64,7 @@ const platforms = ref([])
 const fields = ref([])
 const declarationFields = new Set(['source_declaration', 'author_declaration'])
 const mutedSettingValues = {
-  originality: ['no', 'none'], admin_confirmation: ['no'],
+  allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],
   author_declaration: ['none'], source_declaration: ['none'],
 }
 const columnWidths = { platform: 140, login_identity_verification: 145, source_declaration: 145,
@@ -95,7 +95,8 @@ function declarationLabel(row, field) {
 }
 
 function platformCellClass({ row, column }) {
-  return declarationLabel(row, column.columnKey) === '无' ? 'platform-no-declaration' : ''
+  const field = column.columnKey
+  return mutedSettingValues[field]?.includes(displayedSetting(row, field)) ? 'platform-muted-cell' : ''
 }
 
 function displayedSetting(row, field) {
@@ -167,8 +168,8 @@ onActivated(() => {
   --el-table-tr-bg-color: var(--el-fill-color-light);
   --el-table-row-hover-bg-color: var(--el-fill-color);
 }
-.platform-settings :deep(.el-table td.platform-no-declaration),
-.platform-settings :deep(.el-table tr:hover > td.platform-no-declaration) {
+.platform-settings :deep(.el-table td.platform-muted-cell),
+.platform-settings :deep(.el-table tr:hover > td.platform-muted-cell) {
   background-color: var(--el-fill-color-light);
 }
 </style>

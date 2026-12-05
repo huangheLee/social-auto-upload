@@ -25,7 +25,7 @@
           <tr v-for="row in rows.filter(item => groupFor(item.key) === group.key)" :key="row.key"
             :class="row.category && 'constraint-' + row.category">
             <th scope="row">{{ row.label }}</th>
-            <td v-for="platform in platforms" :key="platform.key">
+            <td v-for="platform in platforms" :key="platform.key" :class="{ unavailable: !row.cells[platform.key] }">
               <template v-if="row.cells[platform.key]">
                 <div v-for="(line, index) in row.cells[platform.key].lines" :key="index" class="constraint-line">{{ line }}</div>
                 <el-popover v-if="row.cells[platform.key].categories.length" trigger="click" width="320" placement="bottom-start">
@@ -35,7 +35,7 @@
                   <div class="category-options">{{ row.cells[platform.key].categories.join('、') }}</div>
                 </el-popover>
               </template>
-              <span v-else class="unavailable">不支持</span>
+              <span v-else>不支持</span>
             </td>
           </tr>
           <template v-if="group.key === 'collection'">
@@ -285,16 +285,19 @@ function describe(field, category) {
   const lines = [field.required ? '必填' : '选填']
   if (category === 'image') {
     const size = rules.maxBytes == null ? '' : `≤ ${rules.maxBytes / 1024 ** 2} MiB`
-    lines.push(
-      `最小宽度：${pixelBound(rules.minWidth ?? rules.minimumPixels)}`,
-      `最小高度：${pixelBound(rules.minHeight ?? rules.minimumPixels)}`,
-      `最大宽度：${pixelBound(rules.maxWidth)}`,
-      `最大高度：${pixelBound(rules.maxHeight)}`,
-      `单张文件大小：${size}`,
-    )
+    for (const [label, value] of [
+      ['最小宽度', pixelBound(rules.minWidth ?? rules.minimumPixels)],
+      ['最小高度', pixelBound(rules.minHeight ?? rules.minimumPixels)],
+      ['最大宽度', pixelBound(rules.maxWidth)],
+      ['最大高度', pixelBound(rules.maxHeight)],
+      ['单张文件大小', size],
+    ]) {
+      if (value) lines.push(`${label}：${value}`)
+    }
     if (rules.maxItems != null) lines.push(`最多张数：${rules.maxItems} 张`)
   } else if (category === 'text') {
-    lines.push(`最短：${charBound(rules.min)}`, `最长：${charBound(rules.max)}`)
+    if (rules.min != null) lines.push(`最短：${charBound(rules.min)}`)
+    if (rules.max != null) lines.push(`最长：${charBound(rules.max)}`)
     if (rules.mode === 'half' || rules.mode === 'half-rounded') {
       lines.push(rules.mode === 'half-rounded' ? '单字节按半字计，向上取整' : '单字节按半字计')
     }
@@ -302,7 +305,6 @@ function describe(field, category) {
     for (const [before, after] of replacements) {
       lines.push(`替换：${replacementLabel(before)} → ${replacementLabel(after)}`)
     }
-    if (!replacements.length) lines.push('替换：')
     if (rules.maxWithTags != null) lines.push(`描述与话题合计最多 ${rules.maxWithTags} 字`)
   }
   if (field.key !== 'category' && field.choices.length) lines.push(`选项：${field.choices.join('、')}`)
@@ -344,5 +346,5 @@ const rows = computed(() => {
 .constraint-video { background: #fff5e4; }
 .constraint-line, .category-options { line-height: 1.6; overflow-wrap: anywhere; }
 .constraint-line:first-child { font-weight: 600; }
-.unavailable { color: var(--el-text-color-secondary); }
+.unavailable { color: var(--el-text-color-secondary); background: var(--el-fill-color-light); }
 </style>
