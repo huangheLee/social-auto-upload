@@ -66,7 +66,7 @@ PLATFORM_NAMES = {
     "instagram": "Instagram", "youtube": "YouTube", "baijiahao": "百家号",
     "dayu": "大鱼号", "xueqiu": "雪球", "zhihu": "知乎", "wechat": "微信公众号",
 }
-PLATFORM_PRIORITY = {"tencent": 0, "douyin": 1, "xiaohongshu": 2, "kuaishou": 3}
+PLATFORM_PRIORITY = {"tencent": 0, "wechat": 1, "douyin": 2, "xiaohongshu": 3, "kuaishou": 4}
 QR_LOGIN_PLATFORMS = {
     "douyin", "kuaishou", "tencent", "xiaohongshu", "alipay", "weibo", "hupu", "baijiahao", "bilibili",
 }
@@ -261,8 +261,15 @@ def list_video_platform_preferences():
 
 def platform_preference_keys():
     _, commands = command_catalog()
-    return [key for key, command in commands.items()
-            if key != "article" and {"upload-video", "upload-note", "upload-article"} & command.choices.keys()]
+    return sorted(
+        (key for key, command in commands.items()
+         if key != "article" and {"upload-video", "upload-note", "upload-article"} & command.choices.keys()),
+        key=platform_priority,
+    )
+
+
+def platform_priority(key):
+    return PLATFORM_PRIORITY.get(key, len(PLATFORM_PRIORITY))
 
 
 @web.put("/video-platform-preferences/<platform>")
@@ -430,7 +437,7 @@ def catalog():
     preferences = video_platform_preferences(platforms)
     wechat_source = preferences["wechat"]["source_declaration"]
     ordered_platforms = sorted(
-        platforms.items(), key=lambda item: PLATFORM_PRIORITY.get(item[0], len(PLATFORM_PRIORITY)),
+        platforms.items(), key=lambda item: platform_priority(item[0]),
     )
     return jsonify([
         {

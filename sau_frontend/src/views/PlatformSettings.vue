@@ -5,7 +5,7 @@
       <el-tab-pane label="基础" name="base">
         <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。选择 AI 生成时使用平台对应的作者声明。「发布确认」设为「需要」时，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
-          :data="orderedPlatforms" row-key="key" border>
+          :data="orderedPlatforms" row-key="key" :row-class-name="platformRowClass" border>
           <el-table-column v-for="field in orderedColumns" :key="field.key" :label="field.label"
             :class-name="`order-column-${field.key}`" :min-width="columnWidths[field.key] || 115">
             <template #header>
@@ -25,7 +25,7 @@
               </div>
               <PlatformSettingCell v-else :value="displayedSetting(row, field.key)" :label="`${row.label} ${field.label}`"
                 :options="row.choices[field.key]" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
-                :muted="['originality', 'admin_confirmation'].includes(field.key) && row.settings[field.key] !== 'yes'"
+                :muted-values="mutedSettingValues[field.key]"
                 @change="saveSetting(row, field.key, $event)" />
             </template>
           </el-table-column>
@@ -71,6 +71,7 @@ const loadingConstraints = ref(false)
 const constraintsError = ref('')
 const platforms = ref([])
 const fields = ref([])
+const mutedSettingValues = { originality: ['no', 'none'], admin_confirmation: ['no'] }
 const columnWidths = { platform: 140, author_declaration: 240, multi_device_online: 150, cover_aspect_ratio: 145 }
 const columns = computed(() => [{ key: 'platform', label: '平台' },
   ...fields.value.filter(field => field.key !== 'allow_download')])
@@ -92,6 +93,10 @@ const visibleError = computed(() => {
   if (activeTab.value === 'video') return error.value || constraintsError.value
   return constraintsError.value
 })
+
+function platformRowClass({ row }) {
+  return row.settings.enabled === 'no' ? 'platform-disabled-row' : ''
+}
 
 function displayedSetting(row, field) {
   const value = row.settings[field]
@@ -157,5 +162,10 @@ onActivated(() => {
 .platform-settings-note { margin: 0 0 14px; color: #526174; font-size: 14px; }
 .platform-settings .el-alert { margin-bottom: 12px; }
 .platform-settings-cell { display: flex; align-items: center; gap: 6px; }
+.platform-settings :deep(.platform-disabled-row) {
+  color: var(--el-text-color-secondary);
+  --el-table-tr-bg-color: var(--el-fill-color-light);
+  --el-table-row-hover-bg-color: var(--el-fill-color);
+}
 .video-download-settings { max-width: 420px; margin-bottom: 16px; }
 </style>

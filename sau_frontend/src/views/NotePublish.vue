@@ -636,7 +636,6 @@ onActivated(async () => {
   try {
     const { data } = await axios.get(api + '/catalog')
     catalog.value = data.filter(item => item.enabled !== false)
-      .sort((left, right) => Number(right.key === 'wechat') - Number(left.key === 'wechat'))
     await refresh()
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '暂时无法读取图文发布平台'

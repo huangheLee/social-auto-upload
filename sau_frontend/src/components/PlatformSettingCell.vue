@@ -1,6 +1,6 @@
 <template>
   <div class="setting-cell">
-    <span :class="{ muted }">{{ options.find(option => option.value === value)?.label }}</span>
+    <span :class="{ muted: mutedValues.includes(value) }">{{ options.find(option => option.value === value)?.label }}</span>
     <el-dropdown v-if="editable && options.length > 1" class="setting-editor" trigger="click" :disabled="disabled"
       @command="emit('change', $event)">
       <button type="button" class="edit-setting" :aria-label="`编辑 ${label}`" :title="`编辑 ${label}`"
@@ -10,7 +10,9 @@
       <template #dropdown>
         <el-dropdown-menu>
           <el-dropdown-item v-for="option in options" :key="option.value" :command="option.value"
-            :disabled="option.value === value || disabled">{{ option.label }}</el-dropdown-item>
+            :disabled="option.value === value || disabled">
+            <span :class="{ muted: mutedValues.includes(option.value) }">{{ option.label }}</span>
+          </el-dropdown-item>
         </el-dropdown-menu>
       </template>
     </el-dropdown>
@@ -26,7 +28,7 @@ defineProps({
   options: { type: Array, required: true },
   editable: Boolean,
   disabled: Boolean,
-  muted: Boolean,
+  mutedValues: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['change'])
 </script>

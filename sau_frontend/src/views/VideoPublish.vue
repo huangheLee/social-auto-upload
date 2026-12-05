@@ -251,7 +251,7 @@ const platforms = ref([])
 const collectionId = ref()
 const publishOverrideFields = [
   { key: 'allow_download', label: '允许下载' },
-  { key: 'originality', label: '原创' },
+  { key: 'originality', label: '原创标识' },
   { key: 'ai_generated', label: 'AI生成' },
 ]
 const defaultPublishOptions = { allow_download: 'no', originality: 'yes', ai_generated: 'no' }
