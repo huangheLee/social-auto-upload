@@ -16,7 +16,7 @@ USER_MENUS = {
     "/collections": "合集管理",
     "/platform-settings": "平台配置",
     "/groups": "分组管理",
-    "/publish-rules": "发布规则",
+    "/publish-rules": "命令行手册",
 }
 
 

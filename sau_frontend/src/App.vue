@@ -17,7 +17,7 @@
             text-color="#fff"
             active-text-color="#409EFF"
           >
-            <el-sub-menu v-if="accessReady && hasMenu(['/publish-video', '/publish-note', '/api-sync', '/publish-rules'])" index="content">
+            <el-sub-menu v-if="accessReady && hasMenu(['/publish-video', '/publish-note', '/api-sync'])" index="content">
               <template #title>
                 <el-icon><Files /></el-icon>
                 <span>内容</span>
@@ -38,12 +38,8 @@
                 <el-icon><Connection /></el-icon>
                 <span>接口对接</span>
               </el-menu-item>
-              <el-menu-item v-if="canOpenWorkspaceMenu('/publish-rules')" index="/publish-rules">
-                <el-icon><Document /></el-icon>
-                <span>发布规则</span>
-              </el-menu-item>
             </el-sub-menu>
-            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/platform-settings'])" index="account-maintenance">
+            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/platform-settings', '/publish-rules'])" index="account-maintenance">
               <template #title>
                 <el-icon><Setting /></el-icon>
                 <span>平台</span>
@@ -55,6 +51,10 @@
               <el-menu-item v-if="canOpenWorkspaceMenu('/platform-settings')" index="/platform-settings">
                 <el-icon><Setting /></el-icon>
                 <span>平台配置</span>
+              </el-menu-item>
+              <el-menu-item v-if="canOpenWorkspaceMenu('/publish-rules')" index="/publish-rules">
+                <el-icon><Document /></el-icon>
+                <span>命令行手册</span>
               </el-menu-item>
             </el-sub-menu>
             <el-sub-menu v-if="accessReady && hasMenu(['/users', '/groups'])" index="user">

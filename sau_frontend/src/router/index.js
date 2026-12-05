@@ -17,7 +17,7 @@ const routes = [
   { path: '/groups', name: 'Groups', component: () => import('../views/GroupManagement.vue'), meta: { title: '分组管理' } },
   { path: '/collections', name: 'Collections', component: () => import('../views/CollectionManagement.vue'), meta: { title: '合集管理' } },
   { path: '/platform-settings', name: 'PlatformSettings', component: () => import('../views/PlatformSettings.vue'), meta: { title: '平台配置' } },
-  { path: '/publish-rules', name: 'PublishRules', component: () => import('../views/PublishRules.vue'), meta: { title: '发布规则' } },
+  { path: '/publish-rules', name: 'PublishRules', component: () => import('../views/PublishRules.vue'), meta: { title: '命令行手册' } },
   { path: '/api-sync', name: 'ApiSync', component: () => import('../views/ApiSync.vue'), meta: { title: '接口对接' } },
   {
     path: '/account-management',
