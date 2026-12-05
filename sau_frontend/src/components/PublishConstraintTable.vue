@@ -147,7 +147,6 @@ const groups = [
   { key: 'base', label: '基础信息' },
   { key: 'source', label: props.kind === 'video' ? '视频来源声明' : '图文来源声明', fields: ['source', 'source_url', 'source_declaration', 'originality', 'originality_state', 'claim_original'] },
   { key: 'author', label: '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
-  { key: 'collection', label: '合集', fields: ['collection', 'playlist'] },
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
 
@@ -182,14 +181,7 @@ function declarationFields(group) {
 }
 
 function mappedRows(group) {
-  if (group.key === 'collection') {
-    return collections.value.map(collection => ({
-      id: collection.id, key: String(collection.id), collection,
-      sourceLabel: collection.name, values: collection.mappings,
-      options: Object.fromEntries(platforms.value.map(platform => [platform.key,
-        collectionOptions.value.find(item => item.platform === platform.key)?.names || []])),
-    }))
-  }
+  if (group.key === 'collection') return []
   if (!['source', 'author'].includes(group.key)) return []
   const fields = declarationFields(group)
   const options = Object.fromEntries(platforms.value.map(platform => {

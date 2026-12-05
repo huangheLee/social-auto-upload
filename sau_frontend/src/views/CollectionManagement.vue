@@ -7,84 +7,47 @@
 
     <section class="collection-panel" v-loading="loading">
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-      <el-table :key="`${kind}:${visibleCollections.map(item => item.id).join(',')}`"
-        :data="accountTableRows" row-key="id" empty-text="暂无可关联的账号或平台">
-        <el-table-column label="账号" min-width="230" fixed="left">
-          <template #default="{ row: account }">
-            <div v-if="account.addRow" class="collection-name">
-              <el-select v-if="addingPlatform" :ref="element => { newPlatformSelect = element }" filterable automatic-dropdown
-                aria-label="关联平台" placeholder="选择平台" :disabled="saving"
-                @change="addPlatform" @keydown.esc="cancelPlatform">
-                <el-option v-for="platform in availablePlatforms" :key="platform.key"
-                  :label="platform.label" :value="platform.key" />
-              </el-select>
-              <AddRowButton v-else label="添加账号"
-                :disabled="unavailable || !availablePlatforms.length" @click="showPlatformPicker" />
-            </div>
-            <div v-else class="collection-name">
-              <OrderHandle v-if="orderedAccounts.length > 1" :label="`拖动排序账号 ${account.label}`"
-                :data-order-key="account.id" @dragstart="accountOrder.start($event, account.id, 'row')"
-                @dragend="accountOrder.end" @keydown="accountOrder.keyboard($event, account.id)" />
-              <div class="collection-account">
-                <span :title="account.alias">{{ account.label }}</span>
-                <small>{{ account.alias ? platformLabel(account.platform) : '暂无账号' }}</small>
-              </div>
+      <div class="collection-toolbar">
+        <AddRowButton v-if="canManageSharedSettings" label="添加合集" :disabled="unavailable" @click="addRow" />
+        <el-button v-if="canManageSharedSettings" :disabled="unavailable" @click="showPlatformOptions">
+          维护平台合集选项
+        </el-button>
+      </div>
+      <el-table :key="kind" :data="visibleCollections" row-key="id" empty-text="暂无合集">
+        <el-table-column label="合集" min-width="210" fixed="left">
+          <template #default="{ row: item }">
+            <div class="collection-name">
+              <OrderHandle v-if="visibleCollections.length > 1" :label="`拖动合集 ${item.name}`"
+                :data-order-key="item.id" @dragstart="collectionOrder.start($event, item.id, 'row')"
+                @dragend="collectionOrder.end" @keydown="collectionOrder.keyboard($event, item.id)" />
+              <span>{{ item.name }}</span>
               <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit"
-                :aria-label="`修改${platformLabel(account.platform)}合集选项`"
-                title="修改平台共有的合集选项" :disabled="unavailable" @click="editPlatform(account.platform)">
+                :aria-label="`修改合集名称 ${item.name}`" :disabled="unavailable" @click="editName(item)">
                 <el-icon><EditPen /></el-icon>
               </button>
-              <button v-if="canManageSharedSettings && configuredPlatforms.includes(account.platform)" type="button"
-                class="collection-icon collection-remove" :aria-label="`清除${platformLabel(account.platform)}合集配置`"
-                title="清除平台合集配置" :disabled="unavailable" @click="removePlatform(account.platform)">×</button>
+              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-remove"
+                :aria-label="`删除合集 ${item.name}`" :disabled="unavailable" @click="remove(item)">×</button>
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-for="item in visibleCollections" :key="item.id"
-          :class-name="`order-column-${item.id}`" :min-width="210">
-          <template #header>
-            <el-input v-if="nameDraft?.id === item.id"
-              :ref="element => { nameInput = element }" v-model="nameDraft.name"
-              aria-label="修改本地合集名称" maxlength="80" :disabled="saving"
-              @keydown.enter="saveName(item, $event)" @keydown.esc="cancelNameEdit" />
-            <div v-else class="collection-name">
-              <OrderHandle v-if="visibleCollections.length > 1" :label="`拖动排序合集 ${item.name}`"
-                :data-order-key="item.id" @dragstart="collectionOrder.start($event, item.id, 'column')"
-                @dragend="collectionOrder.end" @keydown="collectionOrder.keyboard($event, item.id, true)" />
-              <span>{{ item.name }}</span>
-              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${item.name}`"
-                title="修改合集名称" :disabled="unavailable" @click="editName(item)">
-                <el-icon><EditPen /></el-icon>
-              </button>
-              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-remove" :aria-label="`删除合集 ${item.name}`"
-                title="删除合集" :disabled="unavailable" @click="remove(item)">×</button>
-            </div>
-          </template>
-          <template #default="{ row: account }">
-            <div v-if="!account.addRow" class="collection-name">
+        <el-table-column v-for="account in orderedAccounts" :key="account.id"
+          :label="`${account.label} · ${platformLabel(account.platform)}`" min-width="210">
+          <template #default="{ row: item }">
+            <div class="collection-name">
               <a v-if="collectionLinks[account.platform]" class="platform-collection-link"
                 :href="collectionLinks[account.platform].href" target="_blank" rel="noopener noreferrer"
-                :title="collectionLinkLabel(account.platform)"
-                :aria-label="`${item.mappings[account.platform] || '未关联'}，${collectionLinkLabel(account.platform)}`">
-                <span>{{ item.mappings[account.platform] || '未关联' }}</span><el-icon><Link /></el-icon>
+                :title="collectionLinkLabel(account.platform)">
+                {{ item.mappings[account.platform] || '未关联' }}<el-icon><Link /></el-icon>
               </a>
               <span v-else :class="{ 'unlinked-collection': !item.mappings[account.platform] }">
                 {{ item.mappings[account.platform] || '未关联' }}
               </span>
               <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit"
-                :aria-label="`修改${item.name}的${account.label}合集关联`"
-                title="修改平台共有的合集关联" :disabled="unavailable" @click="editLink(item, account.platform)">
+                :aria-label="`修改${item.name}的${account.label}合集关联`" :disabled="unavailable"
+                @click="editLink(item, account.platform)">
                 <el-icon><EditPen /></el-icon>
               </button>
             </div>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="addingRow ? 210 : 64">
-          <template #header>
-            <el-input v-if="addingRow" :ref="element => { newRowInput = element }" v-model="newRow.name" maxlength="80"
-              aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
-              @keydown.enter="submitRow" @keydown.esc="cancelRow" />
-            <AddRowButton v-else label="添加合集" :disabled="unavailable" @click="addRow" />
           </template>
         </el-table-column>
       </el-table>
@@ -239,6 +202,11 @@ function editPlatform(platform) {
   }
   actionError.value = ''
   platformOpen.value = true
+}
+
+function showPlatformOptions() {
+  const platform = orderedAccounts.value[0]?.platform || eligiblePlatforms.value[0]?.key
+  if (platform) editPlatform(platform)
 }
 
 async function addRow() {
