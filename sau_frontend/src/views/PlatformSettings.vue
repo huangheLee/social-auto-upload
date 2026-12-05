@@ -41,14 +41,14 @@
         </el-table>
         <PlatformFieldRules />
       </el-tab-pane>
-      <el-tab-pane label="视频字段处理" name="video" lazy>
+      <el-tab-pane label="视频发布处理" name="video" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="video" label="视频发布字段约束" />
       </el-tab-pane>
-      <el-tab-pane label="长文字段处理" name="note" lazy>
+      <el-tab-pane label="长文发布处理" name="note" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="note" label="长文发布字段约束"
           :hidden-platforms="['douyin', 'kuaishou', 'xiaohongshu']" />
       </el-tab-pane>
-      <el-tab-pane label="多图字段处理" name="article" lazy>
+      <el-tab-pane label="多图发布处理" name="article" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="note" label="多图发布字段约束"
           :hidden-platforms="['wechat', 'bilibili']" />
       </el-tab-pane>
