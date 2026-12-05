@@ -33,11 +33,11 @@ const platforms = computed(() => props.catalog.flatMap(platform => {
 }))
 
 function charBound(value) {
-  return value == null ? '未记录' : `${value} 字`
+  return value == null ? '' : `${value} 字`
 }
 
 function pixelBound(value) {
-  return value == null ? '未记录' : `${value} px`
+  return value == null ? '' : `${value} px`
 }
 
 function replacementLabel(value) {
@@ -60,7 +60,7 @@ function describe(field, category) {
   const rules = field.constraints ?? {}
   const lines = [field.required ? '必填' : '选填']
   if (category === 'image') {
-    const size = rules.maxBytes == null ? '未记录' : `≤ ${rules.maxBytes / 1024 ** 2} MiB`
+    const size = rules.maxBytes == null ? '' : `≤ ${rules.maxBytes / 1024 ** 2} MiB`
     lines.push(
       `最小宽度：${pixelBound(rules.minWidth ?? rules.minimumPixels)}`,
       `最小高度：${pixelBound(rules.minHeight ?? rules.minimumPixels)}`,
@@ -78,7 +78,7 @@ function describe(field, category) {
     for (const [before, after] of replacements) {
       lines.push(`替换：${replacementLabel(before)} → ${replacementLabel(after)}`)
     }
-    if (!replacements.length) lines.push('替换：无')
+    if (!replacements.length) lines.push('替换：')
     if (rules.maxWithTags != null) lines.push(`描述与话题合计最多 ${rules.maxWithTags} 字`)
   }
   if (field.choices.length) lines.push(`选项：${field.choices.join('、')}`)
