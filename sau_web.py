@@ -1866,8 +1866,14 @@ def run_publish_batch(job, commands):
         start_next_publish_batch()
 
 
-def note_publish_action(platform):
-    return platform.choices.get("upload-note") or platform.choices.get("upload-article")
+def note_publish_operation(platform, mode):
+    if mode == "article" and "upload-article" in platform.choices:
+        return "upload-article"
+    if "upload-note" in platform.choices:
+        return "upload-note"
+    if mode is None and "upload-article" in platform.choices:
+        return "upload-article"
+    return None
 
 
 def note_batch_commands(parser, catalog, config, directory):
@@ -1880,21 +1886,22 @@ def note_batch_commands(parser, catalog, config, directory):
     mode = config.get("mode")
     if mode not in (None, "multi", "article"):
         raise ValueError("请选择有效的图文发布模式")
-    mode_action = {"multi": "upload-note", "article": "upload-article"}.get(mode)
     if (not isinstance(title, str) or not title.strip() or not isinstance(body, str)
             or not isinstance(html, str) or not isinstance(advanced, dict)):
         raise ValueError("请填写有效的图文标题和正文")
     if (not isinstance(keys, list) or not keys or not all(
-            isinstance(key, str) and key in catalog
-            and (catalog[key].choices.get(mode_action) if mode_action else note_publish_action(catalog[key]))
-            for key in keys)):
+            isinstance(key, str) and key in catalog for key in keys)):
         raise ValueError("请选择支持图文发布的平台")
-    if mode == "multi":
+    operations = {key: note_publish_operation(catalog[key], mode) for key in keys}
+    if None in operations.values():
+        raise ValueError("请选择支持图文发布的平台")
+    image_note_keys = {key for key, operation in operations.items() if operation == "upload-note"}
+    if mode is not None and image_note_keys:
         if not body.strip():
             raise ValueError("请填写多图模式正文")
         if len(body.encode("utf-16-le", errors="surrogatepass")) // 2 > KUAISHOU_NOTE_DESCRIPTION_MAX:
             raise ValueError(f"多图模式正文最多 {KUAISHOU_NOTE_DESCRIPTION_MAX} 字")
-        if any(f"file.{key}.notef" in request.files for key in keys):
+        if any(f"file.{key}.notef" in request.files for key in image_note_keys):
             raise ValueError("请直接填写多图模式正文")
     targets = batch_targets(list(dict.fromkeys(keys)), groups)
     confirmed = config.get("targets")
@@ -1913,7 +1920,7 @@ def note_batch_commands(parser, catalog, config, directory):
     inline_paths = [Path(save_file(image, directory / "inline")) for image in request.files.getlist("inline_images")]
     images = ([cover_path] if cover_path else []) + [str(path) for path in inline_paths] + image_paths
     article_path = None
-    if mode == "article" or (mode is None and any("upload-note" not in catalog[key].choices for key in keys)):
+    if "upload-article" in operations.values():
         original = request.files.get("original")
         article = directory / "article"
         document = None
@@ -1945,7 +1952,7 @@ def note_batch_commands(parser, catalog, config, directory):
                      if "wechat" in keys else None)
     commands = []
     for index, (platform, alias) in enumerate(targets, start=1):
-        operation = mode_action or ("upload-note" if "upload-note" in catalog[platform].choices else "upload-article")
+        operation = operations[platform]
         command = catalog[platform].choices[operation]
         settings = advanced.get(platform, {})
         if not isinstance(settings, dict):
@@ -1953,7 +1960,7 @@ def note_batch_commands(parser, catalog, config, directory):
         if platform == "wechat":
             settings = {"source_declaration": wechat_source, **settings}
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
-            if mode == "multi":
+            if mode is not None:
                 raise ValueError("请至少上传一张作品图片")
             commands.append((platform, alias, None))
             continue
@@ -1968,7 +1975,7 @@ def note_batch_commands(parser, catalog, config, directory):
             raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
         argv = [platform, operation, f"--account={alias}", f"--title={values['title']}"]
         visited = {"account", "title", "overwrite"}
-        if mode == "multi":
+        if mode is not None and operation == "upload-note":
             visited.add("notef")
         for action in fields(command):
             key = action.dest

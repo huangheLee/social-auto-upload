@@ -880,7 +880,7 @@ class WebWorkspaceTests(unittest.TestCase):
             response = submit()
             self.assertEqual(response.status_code, 400)
             self.assertIn("至少上传一张", response.get_json()["error"])
-            config["mode"] = "article"
+            config["mode"] = "invalid"
             self.assertEqual(submit().status_code, 400)
             thread.assert_not_called()
 
@@ -894,6 +894,48 @@ class WebWorkspaceTests(unittest.TestCase):
             index = argv.index("--images")
             self.assertEqual([Path(path).name for path in argv[index + 1:index + 3]], ["one.jpg", "two.png"])
             job["temp"].cleanup()
+
+    def test_long_article_can_submit_wechat_article_and_kuaishou_image_note(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), patch(
+            "sau_web.jobs", {},
+        ) as jobs, patch("sau_web.Thread"):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            for platform in ("wechat", "kuaishou"):
+                (cookies / f"{platform}_test.json").touch()
+            config = {"mode": "article", "platforms": ["wechat", "kuaishou"], "groups": [0],
+                      "targets": [["wechat", "test"], ["kuaishou", "test"]], "title": "混合投稿",
+                      "body": "字" * 501, "html": '<p>短正文</p><img src="images/inline.png">'}
+
+            def submit():
+                return self.client.post("/web/note-batches", headers=self.headers, data={
+                    "confirmed": "1", "config": json.dumps(config),
+                    "cover": (io.BytesIO(b"cover"), "cover.jpg"),
+                    "inline_images": (io.BytesIO(b"inline"), "inline.png"),
+                    "images": (io.BytesIO(b"extra"), "extra.png"),
+                })
+
+            response = submit()
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("正文最多 500 字", response.get_json()["error"])
+            config["body"] = "短正文"
+            response = submit()
+            self.assertEqual(response.status_code, 202, response.get_json())
+            try:
+                argv = {job["platform"]: job["publish_commands"][0][2] for job in jobs.values()}
+                article = Path(argv["wechat"][argv["wechat"].index("--content-file") + 1])
+                self.assertEqual(argv["wechat"][1], "upload-article")
+                self.assertIn('src="images/inline.png"', article.read_text(encoding="utf-8"))
+                self.assertTrue((article.parent / "images" / "inline.png").is_file())
+                note = argv["kuaishou"]
+                self.assertEqual(note[1], "upload-note")
+                self.assertIn("--note=短正文", note)
+                index = note.index("--images")
+                self.assertEqual([Path(value).name for value in note[index + 1:index + 4]],
+                                 ["cover.jpg", "inline.png", "extra.png"])
+            finally:
+                for job in jobs.values():
+                    job["temp"].cleanup()
 
     def test_retry_can_edit_article_body_and_keep_relative_image_attachments(self):
         with TemporaryDirectory() as directory, TemporaryDirectory() as task_dir:

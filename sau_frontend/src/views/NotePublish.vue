@@ -12,19 +12,6 @@
           <textarea v-model="shortBody" class="short-body" aria-labelledby="note-body-label" aria-describedby="note-body-count"
             placeholder="输入正文" rows="6" :maxlength="shortBodyLimit" :disabled="submitting"></textarea>
           <p id="note-body-count" class="hint body-count">{{ shortBody.length }} / {{ shortBodyLimit }}</p>
-          <section class="gallery" aria-labelledby="note-images-label" v-file-drop="submitting ? null : addImages">
-            <h2 id="note-images-label">作品图片 <span v-if="imagesRequired" class="required">必填</span></h2>
-            <label for="note-images" class="image-picker">拖入图片，或点击选择多张图片</label>
-            <input id="note-images" class="visually-hidden" type="file" :accept="imageAccept" multiple :disabled="submitting"
-              @change="addImages([...$event.target.files]); $event.target.value = ''">
-            <ul v-if="images.length" class="image-list">
-              <li v-for="(image, index) in images" :key="image.url">
-                <img :src="image.url" :alt="image.file.name">
-                <el-button text native-type="button" :disabled="submitting" :aria-label="`移除 ${image.file.name}`"
-                  @click="removeImage(index)">移除</el-button>
-              </li>
-            </ul>
-          </section>
         </template>
         <div v-show="!isMulti" class="editor-frame" v-file-drop="submitting || isMulti ? null : dropInlineImages">
           <div class="toolbar">
@@ -41,6 +28,23 @@
           </div>
           <EditorContent :editor="editor" class="document-body" :class="{ 'is-empty': editor?.isEmpty }" />
         </div>
+        <p v-if="!isMulti && hasImageNotes" class="hint body-count">
+          {{ imageNotePlatforms.map(item => item.label).join('、') }}正文最多 {{ shortBodyLimit }} 字 · {{ articleBodyLength }} / {{ shortBodyLimit }}
+        </p>
+        <section v-if="isMulti || hasImageNotes" class="gallery" aria-labelledby="note-images-label" v-file-drop="submitting ? null : addImages">
+          <h2 id="note-images-label">作品图片 <span v-if="imagesRequired" class="required">必填</span></h2>
+          <small v-if="!isMulti" class="hint">封面、正文插图和此处添加的图片会用于多图平台。</small>
+          <label for="note-images" class="image-picker">拖入图片，或点击选择多张图片</label>
+          <input id="note-images" class="visually-hidden" type="file" :accept="imageAccept" multiple :disabled="submitting"
+            @change="addImages([...$event.target.files]); $event.target.value = ''">
+          <ul v-if="images.length" class="image-list">
+            <li v-for="(image, index) in images" :key="image.url">
+              <img :src="image.url" :alt="image.file.name">
+              <el-button text native-type="button" :disabled="submitting" :aria-label="`移除 ${image.file.name}`"
+                @click="removeImage(index)">移除</el-button>
+            </li>
+          </ul>
+        </section>
         <input ref="inlinePicker" type="file" :accept="imageAccept" hidden @change="insertInlineImage">
       </section>
 
@@ -199,9 +203,11 @@ const title = computed({
 })
 const shortBody = ref('')
 const shortBodyLimit = 500
+const articleBodyLength = ref(0)
 let clipboardImages = []
 let pastedHtml = false
 const editor = useEditor({
+  onUpdate: ({ editor }) => { articleBodyLength.value = editor.getText().trim().length },
   extensions: [
     StarterKit.configure({ heading: { levels: [2, 3] }, link: false }),
     Image.configure({ allowBase64: true, HTMLAttributes: { referrerpolicy: 'no-referrer' } }),
@@ -231,7 +237,11 @@ const editor = useEditor({
 const inlinePicker = ref()
 const cover = ref()
 const coverUrl = ref('')
-const images = ref([])
+const modeImages = reactive({ multi: [], article: [] })
+const images = computed({
+  get: () => modeImages[mode.value],
+  set: value => { modeImages[mode.value] = value },
+})
 const originalPicker = ref()
 const original = ref()
 const attachments = ref([])
@@ -272,10 +282,14 @@ const tools = [
   { label: '代码', active: 'codeBlock', run: chain => chain.toggleCodeBlock() },
 ]
 const availablePlatforms = computed(() => catalog.value.flatMap(item => {
-  const action = item.actions.find(entry => entry.key === (isMulti.value ? 'upload-note' : 'upload-article'))
+  const action = (!isMulti.value && item.actions.find(entry => entry.key === 'upload-article'))
+    || item.actions.find(entry => entry.key === 'upload-note')
   return action && accounts.value.some(row => row.platform === item.key) ? [{ ...item, action }] : []
 }))
 const selectedPlatforms = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key)))
+const imageNotePlatforms = computed(() => selectedPlatforms.value.filter(item => item.action.key === 'upload-note'))
+const hasImageNotes = computed(() => imageNotePlatforms.value.length > 0)
+const hasArticleTargets = computed(() => selectedPlatforms.value.some(item => item.action.key === 'upload-article'))
 const configuredPlatforms = computed(() => selectedPlatforms.value.map(item => ({
   ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output' && field.key !== 'notef'
     && (field.key !== 'theme' || /\.md(?:own|arkdown)?$/i.test(original.value?.name || ''))),
@@ -358,9 +372,9 @@ function clearInlineImages() {
 }
 function resetNoteDraft() {
   title.value = ''
+  clearImages()
   if (isMulti.value) {
     shortBody.value = ''
-    clearImages()
   } else {
     editor.value?.commands.clearContent()
     clearCover()
@@ -542,16 +556,12 @@ async function submit() {
     return
   }
   const body = isMulti.value ? shortBody.value.trim() : editor.value?.getText().trim()
-  if (!title.value.trim() || (!body && (isMulti.value || !original.value))) {
-    error.value = isMulti.value ? '请填写标题和正文' : '请填写标题和正文，或提供长文原稿'
+  if (!title.value.trim() || (!body && (hasImageNotes.value || !original.value))) {
+    error.value = hasImageNotes.value ? '请填写标题和正文，多图平台使用编辑器中填写的正文' : '请填写标题和正文，或提供长文原稿'
     return
   }
-  if (isMulti.value && shortBody.value.length > shortBodyLimit) {
-    error.value = `多图模式正文最多 ${shortBodyLimit} 字`
-    return
-  }
-  if (isMulti.value && imagesRequired.value && !images.value.length) {
-    error.value = '请至少上传一张作品图片'
+  if (hasImageNotes.value && (isMulti.value ? shortBody.value.length : body.length) > shortBodyLimit) {
+    error.value = `${imageNotePlatforms.value.map(item => item.label).join('、')}正文最多 ${shortBodyLimit} 字`
     return
   }
   submitting.value = true
@@ -565,9 +575,14 @@ async function submit() {
   }
 }
 async function submitDraft() {
-  const { html, text, files } = isMulti.value || original.value
+  const { html, text, files } = isMulti.value || (original.value && !hasImageNotes.value)
     ? { html: '', text: isMulti.value ? shortBody.value.trim() : '', files: new Map() }
     : await documentContent()
+  const noteImages = [!isMulti.value && cover.value, ...files.values(), ...images.value].filter(Boolean)
+  if (imagesRequired.value && !noteImages.length) {
+    error.value = '请至少上传一张作品图片'
+    return
+  }
   const advanced = {}
   for (const item of configuredPlatforms.value) {
     advanced[item.key] = {}
@@ -586,7 +601,7 @@ async function submitDraft() {
   for (const item of selectedPlatforms.value) {
     const warning = publishTextError(item.action.fields, {
       ...advanced[item.key], title: title.value.trim(), note: text,
-      images: isMulti.value ? images.value.map(image => image.file) : undefined,
+      images: item.action.key === 'upload-note' ? noteImages : undefined,
     })
     if (warning) {
       advancedOpen.value = true
@@ -600,9 +615,10 @@ async function submitDraft() {
     title: title.value, body: text, html, advanced }))
   data.append('confirmed', '1')
   if (!isMulti.value && cover.value) data.append('cover', cover.value)
-  if (isMulti.value) {
+  if (hasImageNotes.value) {
     for (const image of images.value) data.append('images', image.file)
-  } else if (original.value) {
+  }
+  if (hasArticleTargets.value && original.value) {
     data.append('original', original.value)
     for (const file of attachments.value) data.append('attachments', file, file.webkitRelativePath)
   }
@@ -638,7 +654,9 @@ onUnmounted(() => {
   clearInterval(timer)
   clearCover()
   clearInlineImages()
-  clearImages()
+  for (const gallery of Object.values(modeImages)) {
+    for (const image of gallery) URL.revokeObjectURL(image.url)
+  }
 })
 </script>
 
