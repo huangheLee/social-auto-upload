@@ -148,7 +148,7 @@ function readMappings() {
 
 const groups = [
   { key: 'base', label: '基础信息' },
-  { key: 'source', label: props.kind === 'video' ? '视频来源声明' : '图文来源声明', fields: ['source', 'source_url', 'source_declaration', 'originality', 'originality_state', 'claim_original'] },
+  { key: 'source', label: props.kind === 'video' ? '视频来源声明' : props.kind === 'article' ? '长文来源声明' : '图文来源声明', fields: ['source', 'source_url', 'source_declaration', 'originality', 'originality_state', 'claim_original'] },
   { key: 'author', label: '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
@@ -161,7 +161,7 @@ onActivated(async () => {
   loadError.value = ''
   try {
     const requests = [axios.get(endpoint), axios.get(endpoint + '/platform-options')]
-    if (props.kind === 'video') requests.push(axios.get((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings'))
+    if (props.kind === 'video' || props.kind === 'article') requests.push(axios.get((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings'))
     const [list, options, authorResult] = await Promise.all(requests)
     collections.value = list.data.filter(row => row.kind === props.kind)
     collectionOptions.value = options.data.filter(row => row.kind === props.kind)
@@ -393,8 +393,10 @@ const internalFields = new Set(['proxy', 'upload_timeout', 'prepare_only', 'resu
 const platforms = computed(() => props.catalog.flatMap(platform => {
   const action = props.kind === 'video'
     ? platform.actions.find(action => action.key === 'upload-video')
-    : platform.actions.find(action => action.key === 'upload-note')
-      ?? platform.actions.find(action => action.key === 'upload-article')
+    : props.kind === 'article'
+      ? platform.actions.find(action => action.key === 'upload-article')
+      : platform.actions.find(action => action.key === 'upload-note')
+        ?? platform.actions.find(action => action.key === 'upload-article')
   return action ? [{ key: platform.key, label: platform.label, fields: action.fields }] : []
 }))
 

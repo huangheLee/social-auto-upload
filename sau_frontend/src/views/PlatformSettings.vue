@@ -41,6 +41,9 @@
       <el-tab-pane label="图文字段处理" name="note" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="note" label="图文发布字段约束" />
       </el-tab-pane>
+      <el-tab-pane label="长文字段处理" name="article" lazy>
+        <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="article" label="长文发布字段约束" />
+      </el-tab-pane>
       <el-tab-pane label="合集管理" name="collections" lazy>
         <CollectionManagement />
       </el-tab-pane>
