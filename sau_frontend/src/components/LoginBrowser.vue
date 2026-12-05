@@ -6,7 +6,7 @@
   <section v-if="open || endError" class="browser-view">
     <p v-if="endError" role="alert">{{ endError }}</p>
     <div v-if="open">
-      <p v-if="!frame" role="status">{{ browserNotice || '正在等待服务器浏览器画面…' }}</p>
+      <p v-if="browserNotice || !frame" role="status">{{ browserNotice || '正在等待服务器浏览器画面…' }}</p>
       <img v-if="frame" :src="frame" :class="{ 'large-preview': largePreview }"
         alt="当前账号登录页面" @load="markFrameLoaded" @click="sendClick">
       <div v-if="frame && keyboard" class="login-input">
@@ -66,14 +66,16 @@ async function poll(version) {
       'screen-unavailable': '暂未取得抖音的完整屏幕画面，正在重试。可使用任务记录中的二维码扫码。',
     }[unavailable] || ''
     if (browserNotice.value) {
-      clearFrame()
+      route = ''
       inputStatus.value = ''
       pendingResult?.finish(false)
       return
     }
-    if (response.status === 200) {
+    if (response.status === 200 && response.headers.get('Content-Type')?.startsWith('image/')) {
+      route = ''
       const blob = await response.blob()
       if (version !== generation) return
+      if (!blob.size) return
       const previous = frame.value
       frame.value = URL.createObjectURL(blob)
       route = response.headers.get('X-SAU-Browser-Route') || ''
@@ -83,11 +85,11 @@ async function poll(version) {
         lastResult = JSON.parse(receipt)
         if (lastResult.id === pendingResult?.id) pendingResult.finish(lastResult.delivered)
       }
-    } else if (version === generation) {
-      clearFrame()
+    } else {
+      route = ''
     }
   } catch {
-    if (version === generation) clearFrame()
+    if (version === generation) route = ''
   } finally {
     if (version === generation) timer = setTimeout(() => poll(version), 1500)
   }

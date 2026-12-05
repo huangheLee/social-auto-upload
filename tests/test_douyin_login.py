@@ -82,14 +82,18 @@ class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_existing_creator_page_can_confirm_login_without_opening_an_upload_tab(self):
         page = Mock(url="https://creator.douyin.com/creator-micro/home")
-        page.context.cookies = AsyncMock(return_value=[{"name": "sessionid_ss", "value": "valid"}])
+        page.context.cookies = AsyncMock(side_effect=TimeoutError)
         page.context.new_page = AsyncMock()
         page.get_by_text.return_value.first.is_visible = AsyncMock(return_value=False)
-        page.locator.return_value.count = AsyncMock(return_value=1)
+        page.locator.side_effect = lambda selector: Mock(count=AsyncMock(return_value=int(
+            "#douyin-creator-master-side-upload:visible" in selector
+            or "#douyin-creator-master-menu-nav-content:visible" in selector
+        )))
 
         result = await douyin._wait_for_douyin_login(page, "account.json", {}, poll_interval=0, max_checks=1)
 
         self.assertTrue(result["success"])
+        page.context.cookies.assert_not_awaited()
         page.context.new_page.assert_not_awaited()
 
     async def test_login_retries_verification_without_waiting_for_qr_page_redirect(self):

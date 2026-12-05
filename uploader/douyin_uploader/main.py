@@ -44,7 +44,7 @@ DOUYIN_UPLOAD_INPUT = (
 DOUYIN_COOKIE_CHECK_TIMEOUT = 40
 DOUYIN_LOGIN_POLL_SECONDS = 2
 DOUYIN_LOGIN_TIMEOUT_SECONDS = 600
-DOUYIN_VERIFICATION_GRACE_SECONDS = 300
+DOUYIN_VERIFICATION_GRACE_SECONDS = 600
 DOUYIN_LOGIN_CENTER_SCRIPT = """() => {
     if (!(location.hostname === 'douyin.com' || location.hostname.endsWith('.douyin.com'))) return;
     document.addEventListener('DOMContentLoaded', () => {
@@ -320,9 +320,15 @@ async def _douyin_current_page_confirms_login(page: Page) -> bool:
     try:
         if url.path.rstrip("/") == "/creator-micro/content/upload":
             return bool(await page.locator(DOUYIN_UPLOAD_INPUT).count())
-        upload = page.locator('a[href^="/creator-micro/content/upload"]:visible')
-        manage = page.locator('a[href^="/creator-micro/content/manage"]:visible')
-        return bool(await upload.count() and await manage.count())
+        if url.path.rstrip("/") != "/creator-micro/home":
+            return False
+        upload = page.locator(
+            '#douyin-creator-master-side-upload:visible, a[href^="/creator-micro/content/upload"]:visible'
+        )
+        manage = page.locator(
+            '#douyin-creator-master-menu-nav-content:visible, a[href^="/creator-micro/content/manage"]:visible'
+        )
+        return bool(await upload.count() and await manage.count() and page.url == url.geturl())
     except PlaywrightError:
         return False
 
@@ -441,8 +447,9 @@ async def _wait_for_douyin_login(
                 browser_location = "工作台的登录浏览器画面" if web_browser else "浏览器"
                 douyin_logger.warning(_msg("⚠️", f"检测到抖音短信或安全验证，请在{browser_location}中完成确认"))
                 saw_2fa = True
-                if web_browser and poll_interval > 0:
+                if poll_interval > 0:
                     deadline = max(deadline, now + DOUYIN_VERIFICATION_GRACE_SECONDS)
+                    douyin_logger.info("抖音安全验证可继续等待 600 秒")
             if web_browser:
                 await asyncio.sleep(poll_interval)
                 continue
@@ -459,6 +466,15 @@ async def _wait_for_douyin_login(
                 if challenge_clear_polls < 2:
                     await asyncio.sleep(poll_interval)
                     continue
+
+        if not has_challenge and urlsplit(page.url).path.rstrip("/") == "/creator-micro/home":
+            try:
+                confirmed_here = await asyncio.wait_for(_douyin_current_page_confirms_login(page), timeout=3)
+            except TimeoutError:
+                confirmed_here = False
+            if confirmed_here:
+                douyin_logger.success(_msg("🥳", "已在当前抖音创作者中心页面确认登录"))
+                return _build_login_result(True, "success", "抖音扫码登录成功", account_file, qrcode_info, page.url)
 
         if not saw_scan:
             try:

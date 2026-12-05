@@ -52,9 +52,9 @@ watch(() => active.value ? props.endpoint : undefined, (endpoint, _, onCleanup) 
       })
       const blob = response.status === 200 && response.headers.get('Content-Type')?.startsWith('image/')
         ? await response.blob() : null
-      if (!controller.signal.aborted) setFrame(blob ? URL.createObjectURL(blob) : '')
+      if (!controller.signal.aborted && blob?.size) setFrame(URL.createObjectURL(blob))
     } catch {
-      if (!controller.signal.aborted) setFrame()
+      // Keep displaying the last frame while the stream reconnects.
     } finally {
       if (!controller.signal.aborted) {
         timer = setTimeout(poll, Math.max(0, refreshIntervalMs - (performance.now() - started)))
