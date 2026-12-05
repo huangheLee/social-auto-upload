@@ -148,8 +148,8 @@ function readMappings() {
 
 const groups = [
   { key: 'base', label: '基础信息' },
-  { key: 'source', label: props.kind === 'video' ? '视频来源声明' : props.kind === 'article' ? '长文来源声明' : '图文来源声明', fields: ['source', 'source_url', 'source_declaration', 'originality', 'originality_state', 'claim_original'] },
-  { key: 'author', label: '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
+  { key: 'source', label: props.kind === 'video' ? '视频来源声明*' : props.kind === 'article' ? '长文来源声明' : '图文来源声明', fields: ['source', 'source_url', 'source_declaration', 'originality', 'originality_state', 'claim_original'] },
+  { key: 'author', label: props.kind === 'video' ? '作者声明*' : '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
 
@@ -464,16 +464,22 @@ function tencentVideoTitleLines(platform) {
   ]
 }
 
+function displayFieldLabel(key, label) {
+  return props.kind === 'video' && ['account', 'title', 'file'].includes(key) ? `${label}*` : label
+}
+
 const rows = computed(() => {
   const byKey = new Map()
   for (const platform of platforms.value) {
     for (const field of platform.fields) {
       if (props.kind === 'video' && field.key === 'short_title') continue
       if (props.kind === 'video' && ['thumbnail_landscape', 'thumbnail_portrait'].includes(field.key)) continue
-      if (props.kind === 'video' && ['account', 'tags', 'category', 'allow_download'].includes(field.key)) continue
+      if (props.kind === 'video' && ['tags', 'category', 'allow_download'].includes(field.key)) continue
       if (internalFields.has(field.key) || byKey.get(field.key)?.cells[platform.key]) continue
       const category = fieldCategory(field)
-      if (!byKey.has(field.key)) byKey.set(field.key, { key: field.key, label: field.label, category, cells: {} })
+      if (!byKey.has(field.key)) byKey.set(field.key, {
+        key: field.key, label: displayFieldLabel(field.key, field.label), category, cells: {},
+      })
       const row = byKey.get(field.key)
       row.category ||= category
       row.cells[platform.key] = {
