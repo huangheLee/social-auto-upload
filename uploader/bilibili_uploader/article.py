@@ -97,6 +97,26 @@ async def choose_image(page, control, image, *, menu_frame=None):
     await (await chooser.value).set_files(str(image))
 
 
+async def upload_article_cover(page, frame, cover):
+    print(f"正在通过 B 站编辑器上传封面：{cover.name}", flush=True)
+    settings = frame.locator(".publish-settings .form-item").filter(
+        has=frame.locator(".form-item-label").filter(has_text=re.compile(r"^自定义封面$")),
+    )
+    switch = settings.locator(".vui_switch--switch")
+    await switch.wait_for(state="visible", timeout=10000)
+    if await switch.get_attribute("aria-checked") == "false":
+        await switch.click(timeout=5000)
+        print("已开启 B 站专栏「自定义封面」。", flush=True)
+    await expect(switch).to_have_attribute("aria-checked", "true", timeout=5000)
+    await choose_image(page, settings.locator(".select-cover .upload-button"), cover)
+    crop = frame.locator(".vui_dialog--content:visible").filter(has_text="选择封面的截取位置")
+    await crop.get_by_role("button", name="确定", exact=True).click(timeout=10000)
+    await expect(crop).to_be_hidden(timeout=15000)
+    await expect(settings.locator(".select-cover .upload-text").filter(has_text="添加封面")).to_be_hidden(timeout=20000)
+    await expect(switch).to_have_attribute("aria-checked", "true")
+    print("B 站专栏封面裁剪已确认。", flush=True)
+
+
 async def select_marker(body, marker):
     await body.evaluate("""(editor, marker) => {
         editor.focus();
@@ -161,12 +181,7 @@ async def fill_article(page, frame, title, document, cover, originality):
             raise RuntimeError(f"B 站正文配图「{source.name}」未在编辑器中上传完成") from exc
 
     if cover:
-        print(f"正在通过 B 站编辑器上传封面：{cover.name}", flush=True)
-        await choose_image(page, frame.locator(".select-cover .upload-button"), cover)
-        crop = frame.locator(".vui_dialog--content:visible").filter(has_text="选择封面的截取位置")
-        await crop.get_by_role("button", name="确定", exact=True).click(timeout=10000)
-        await expect(crop).to_be_hidden(timeout=15000)
-        await expect(frame.locator(".select-cover .upload-text").filter(has_text="添加封面")).to_be_hidden(timeout=20000)
+        await upload_article_cover(page, frame, cover)
 
     if originality == "original":
         declaration = frame.get_by_role("checkbox", name=re.compile("声明此文章为原创"))

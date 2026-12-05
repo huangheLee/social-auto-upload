@@ -13,12 +13,32 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import sau_cli
 from uploader.bilibili_uploader.article import (
-    CREATOR_HOME, choose_image, read_article_cookies, submit_article, wait_for_article_editor,
+    CREATOR_HOME, choose_image, read_article_cookies, submit_article, upload_article_cover, wait_for_article_editor,
 )
 from uploader.bilibili_uploader.session import PROFILE_LINK, check_biliup_browser_session
 
 
 class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cover_upload_enables_the_custom_cover_switch_before_choosing_file(self):
+        page, frame, cover = Mock(), Mock(), Path("cover.jpg")
+        switch = Mock(wait_for=AsyncMock(), get_attribute=AsyncMock(return_value="false"), click=AsyncMock())
+        upload = Mock()
+        settings = frame.locator.return_value.filter.return_value
+        settings.locator.side_effect = [switch, upload, Mock()]
+        crop_confirm = settings.get_by_role.return_value
+        crop_confirm.click = AsyncMock()
+
+        async def choose(*args):
+            switch.click.assert_awaited_once()
+            self.assertEqual(args, (page, upload, cover))
+
+        module = "uploader.bilibili_uploader.article"
+        with patch(f"{module}.choose_image", AsyncMock(side_effect=choose)), patch(f"{module}.expect") as expect:
+            expect.return_value.to_have_attribute = AsyncMock()
+            expect.return_value.to_be_hidden = AsyncMock()
+            await upload_article_cover(page, frame, cover)
+        crop_confirm.click.assert_awaited_once_with(timeout=10000)
+
     async def test_account_check_uses_homepage_identity_without_editor(self):
         from contextlib import asynccontextmanager
 
