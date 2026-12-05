@@ -112,6 +112,7 @@ const props = defineProps({
   catalog: { type: Array, required: true },
   kind: { type: String, required: true },
   label: { type: String, required: true },
+  hiddenPlatforms: { type: Array, default: () => [] },
 })
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -139,7 +140,9 @@ const videoDeclarationOptions = {
   douyin: ['内容由AI生成', '内容为个人观点或见解', '内容为转载信息', '内容含营销推广信息', '虚构演绎，仅供娱乐', '无需添加自主声明'],
   xiaohongshu: ['虚构演绎，仅供娱乐', '笔记含AI合成内容', '内容包含营销广告'],
 }
-const noteDeclarationValues = ['是否原创', '是否使用AI']
+const noteDeclarationValues = [
+  '原创&AI生成', '原创&非AI生成', '非原创&非AI生成', '非原创&AI生成',
+]
 const noteDeclarationOptions = {
   wechat: ['内容由AI生成', '素材来源官方媒体/网络新闻', '内容剧情演绎，仅供娱乐', '个人观点，仅供参考', '健康医疗分享，仅供参考', '投资观点，仅供参考', '无需声明'],
   bilibili: ['是否原创', '是否使用AI'],
@@ -172,7 +175,8 @@ const groups = [
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
 const visibleGroups = computed(() => groups.filter(group => group.key !== 'product'
-  && !(['video', 'note'].includes(props.kind) && group.key === 'source')))
+  && !(group.key === 'source' && ['video', 'note', 'article'].includes(props.kind))
+  && !(group.key === 'author' && props.kind === 'article')))
 
 function groupFor(key) {
   return groups.find(group => group.fields?.includes(key))?.key ?? 'base'
@@ -436,6 +440,7 @@ async function removeRow() {
 const imageFields = new Set(['thumbnail', 'thumbnail_landscape', 'thumbnail_portrait', 'cover', 'images'])
 const internalFields = new Set(['proxy', 'upload_timeout', 'prepare_only', 'result', 'output', 'overwrite', 'debug', 'draft', 'headless'])
 const platforms = computed(() => props.catalog.flatMap(platform => {
+  if (props.hiddenPlatforms.includes(platform.key)) return []
   const action = props.kind === 'video'
     ? platform.actions.find(action => action.key === 'upload-video')
     : props.kind === 'article'
@@ -510,6 +515,9 @@ function tencentVideoTitleLines(platform) {
 }
 
 function displayFieldLabel(key, label) {
+  if (props.kind === 'article' && key === 'content_file') return '正文'
+  if (props.kind === 'note' && key === 'images') return '内容图'
+  if (props.kind === 'note' && key === 'cover') return '封面图'
   return props.kind === 'video' && ['account', 'title', 'file'].includes(key) ? `${label}*` : label
 }
 
@@ -517,14 +525,16 @@ const rows = computed(() => {
   const byKey = new Map()
   for (const platform of platforms.value) {
     for (const field of platform.fields) {
+      if (props.kind === 'note' && ['account', 'no_broadcast', 'notef', 'digest'].includes(field.key)) continue
       if (props.kind === 'video' && ['author_declaration', 'declaration', 'video_mark'].includes(field.key)) continue
       if (props.kind === 'note' && field.key === 'content_file' && !['wechat', 'bilibili'].includes(platform.key)) continue
+      if (['note', 'article'].includes(props.kind) && field.key === 'qr_timeout') continue
       if (props.kind === 'video' && field.key === 'short_title') continue
       if (props.kind === 'video' && ['thumbnail_landscape', 'thumbnail_portrait'].includes(field.key)) continue
       if (props.kind === 'video' && ['tags', 'category', 'allow_download'].includes(field.key)) continue
       if (internalFields.has(field.key) || byKey.get(field.key)?.cells[platform.key]) continue
       const displayedField = props.kind === 'note' && field.key === 'content_file'
-        ? { ...field, label: '图文正文', required: true }
+        ? { ...field, label: '正文', required: true }
         : field
       const category = fieldCategory(displayedField)
       if (!byKey.has(field.key)) byKey.set(field.key, {
