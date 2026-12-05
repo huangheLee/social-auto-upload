@@ -9,36 +9,58 @@ from uuid import uuid4
 from patchright.async_api import Error as BrowserError, TimeoutError as BrowserTimeoutError, expect
 
 from uploader.bilibili_uploader.session import BilibiliLoginRequired, browser_cookies, open_biliup_page, read_biliup_cookies
-from utils.login_browser_view import start_task_browser_view
 from utils.article_render import load_article
-from utils.login_browser_view import start_task_browser_view, web_login_launch_options
-from utils.task_diagnostics import capture_task_page, track_task_page
+from utils.login_browser_view import start_task_browser_view
+from utils.task_diagnostics import track_task_page
 
-ARTICLE_EDITOR = "https://member.bilibili.com/platform/upload/text/frame"
 EDITOR_ORIGIN = "https://member.bilibili.com"
+CREATOR_HOME = EDITOR_ORIGIN + "/platform/home"
 TITLE_EDITOR = 'textarea.title-input__inner, textarea[placeholder^="请输入标题"]'
 BODY_EDITOR = '.editor-container .eva3-editor[contenteditable="true"]'
+ARTICLE_ENTRY = re.compile(r"^(?:专栏投稿|图文投稿|写文章|新建文章|新建专栏|专栏|图文)$")
 
 
-async def wait_for_article_editor(page, timeout=30):
+async def wait_for_article_editor(page, timeout=35):
     clock = asyncio.get_running_loop().time
     deadline = clock() + timeout
+    visited = set()
+    tracked = {page}
     while clock() < deadline:
-        for frame in page.frames:
-            address = urlsplit(frame.url)
-            if address.scheme == "https" and address.hostname == "passport.bilibili.com":
-                raise BilibiliLoginRequired("B 站专栏编辑器需要登录，请在账号集成中重新扫码")
-            if address.scheme != "https" or address.netloc != "member.bilibili.com":
+        for candidate in reversed(page.context.pages):
+            if candidate.is_closed():
                 continue
-            try:
-                if await frame.locator(TITLE_EDITOR).is_visible() and await frame.locator(BODY_EDITOR).is_visible():
-                    print(f"B 站专栏编辑器已就绪 · {address.path}", flush=True)
-                    return frame
-            except BrowserError:
-                if page.is_closed():
-                    raise
+            if candidate not in tracked:
+                track_task_page(candidate)
+                tracked.add(candidate)
+            for frame in candidate.frames:
+                address = urlsplit(frame.url)
+                if address.scheme == "https" and address.hostname == "passport.bilibili.com":
+                    raise BilibiliLoginRequired("B 站专栏编辑器需要登录，请在账号集成中重新扫码")
+                if address.scheme != "https" or address.netloc != "member.bilibili.com":
+                    continue
+                try:
+                    if await frame.locator(TITLE_EDITOR).is_visible() and await frame.locator(BODY_EDITOR).is_visible():
+                        print(f"B 站专栏编辑器已就绪 · {address.path}", flush=True)
+                        return frame
+                    if address.path.rstrip("/") == "/platform/home":
+                        entries = await frame.locator("#nav_upload_btn:visible").all()
+                    elif address.path.startswith("/platform/upload"):
+                        entries = await frame.get_by_text(ARTICLE_ENTRY).filter(visible=True).all()
+                    else:
+                        continue
+                    for entry in entries:
+                        name = (await entry.inner_text(timeout=1000)).strip()
+                        key = (candidate, address.path, name)
+                        if key not in visited:
+                            visited.add(key)
+                            await entry.click(timeout=3000)
+                            print(f"已点击 B 站创作者中心「{name}」 · {address.path}", flush=True)
+                            break
+                except BrowserError:
+                    if candidate.is_closed():
+                        continue
         await asyncio.sleep(0.25)
-    urls = [urlsplit(frame.url) for frame in page.frames]
+    urls = [urlsplit(frame.url) for candidate in page.context.pages for frame in candidate.frames]
     paths = ", ".join(f"{url.hostname}{url.path}" for url in urls if url.hostname and url.hostname.endswith(".bilibili.com"))
     raise RuntimeError(f"B 站专栏编辑器加载超时，未发现标题和正文控件（页面及 iframe：{paths or '未加载'}）")
 
@@ -173,8 +195,8 @@ async def open_article_editor(account_file, *, headless=True, preview=False):
     async with open_biliup_page(read_article_cookies(account_file), headless=headless) as page:
         if preview:
             start_task_browser_view(page, "bilibili")
-        print("正在打开 B 站创作者中心专栏编辑器。", flush=True)
-        response = await page.goto(ARTICLE_EDITOR, wait_until="domcontentloaded", timeout=35000)
+        print("正在打开 B 站创作者中心，准备进入「投稿」。", flush=True)
+        response = await page.goto(CREATOR_HOME, wait_until="domcontentloaded", timeout=35000)
         address = urlsplit(page.url)
         status = f" · HTTP {response.status}" if response is not None else ""
         print(f"B 站创作者中心当前路径：{address.path or '/'}{status}", flush=True)
@@ -184,7 +206,11 @@ async def open_article_editor(account_file, *, headless=True, preview=False):
             raise RuntimeError("B 站专栏编辑器跳转到未知页面，无法确认登录状态")
         if response is not None and response.status >= 400:
             raise RuntimeError(f"B 站专栏编辑器返回 HTTP {response.status}")
-        yield page, await wait_for_article_editor(page)
+        frame = await wait_for_article_editor(page)
+        if frame.page != page and preview:
+            await page.close()
+            start_task_browser_view(frame.page, "bilibili")
+        yield frame.page, frame
 
 
 async def submit_article(account_file, *, title, content_file, cover=None, originality="none",

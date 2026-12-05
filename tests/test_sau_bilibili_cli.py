@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import sau_cli
 from uploader.bilibili_uploader.article import (
-    ARTICLE_EDITOR, choose_image, read_article_cookies, submit_article, wait_for_article_editor,
+    CREATOR_HOME, choose_image, read_article_cookies, submit_article, wait_for_article_editor,
 )
 from uploader.bilibili_uploader.session import PROFILE_LINK, check_biliup_browser_session
 
@@ -73,18 +73,34 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("hide-me", output.getvalue())
 
     async def test_article_editor_can_be_inside_the_creator_iframe(self):
-        main = Mock(url=ARTICLE_EDITOR)
-        main.locator.return_value.is_visible = AsyncMock(return_value=False)
+        main = Mock(url=CREATOR_HOME)
+        field = Mock(is_visible=AsyncMock(return_value=False))
+        entry = Mock(inner_text=AsyncMock(return_value="投稿"))
+        main.locator.side_effect = lambda selector: Mock(all=AsyncMock(return_value=[entry])) if selector.startswith("#nav_upload_btn") else field
+        article_tab = Mock(inner_text=AsyncMock(return_value="专栏投稿"))
+        main.get_by_text.return_value.filter.return_value.all = AsyncMock(return_value=[article_tab])
         iframe = Mock(url="https://member.bilibili.com/york/read-editor?mode=edit")
         iframe.locator.return_value.is_visible = AsyncMock(return_value=True)
-        page = Mock(frames=[main, iframe])
+        page = Mock(frames=[main], is_closed=Mock(return_value=False))
+        page.context.pages = [page]
+
+        async def navigate_to_upload(**kwargs):
+            main.url = "https://member.bilibili.com/platform/upload/video/frame"
+
+        async def open_editor(**kwargs):
+            page.frames.append(iframe)
+
+        entry.click = AsyncMock(side_effect=navigate_to_upload)
+        article_tab.click = AsyncMock(side_effect=open_editor)
         self.assertIs(await wait_for_article_editor(page), iframe)
+        entry.click.assert_awaited_once()
+        article_tab.click.assert_awaited_once()
         self.assertEqual(iframe.locator.return_value.is_visible.await_count, 2)
 
     async def test_article_launches_bundled_chromium_in_container(self):
         from contextlib import asynccontextmanager
 
-        page = Mock(url=ARTICLE_EDITOR, goto=AsyncMock(return_value=None))
+        page = Mock(url=CREATOR_HOME, goto=AsyncMock(return_value=None))
         context = Mock(add_cookies=AsyncMock(), new_page=AsyncMock(return_value=page))
         browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
         launch = AsyncMock(return_value=browser)
@@ -97,13 +113,13 @@ class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {"SAU_WEB_CONTAINER": "1"}), patch("uploader.bilibili_uploader.session.LOCAL_CHROME_PATH", None), patch(
             "uploader.bilibili_uploader.session.async_playwright", playwright,
         ), patch(f"{module}.load_article"), patch(f"{module}.read_article_cookies", return_value=[]), patch(
-            f"{module}.wait_for_article_editor", AsyncMock(),
+            f"{module}.wait_for_article_editor", AsyncMock(return_value=Mock(page=page)),
         ), patch(
             f"{module}.fill_article", AsyncMock(),
         ), patch(f"{module}.confirm_article", AsyncMock()):
             await submit_article(Path("account.json"), title="测试文章", content_file=Path("article.txt"))
         launch.assert_awaited_once_with(channel="chromium", executable_path=None, headless=True)
-        page.goto.assert_awaited_once_with(ARTICLE_EDITOR, wait_until="domcontentloaded", timeout=35000)
+        page.goto.assert_awaited_once_with(CREATOR_HOME, wait_until="domcontentloaded", timeout=35000)
         browser.close.assert_awaited_once()
 
     async def test_image_is_passed_to_file_chooser_from_editor(self):
