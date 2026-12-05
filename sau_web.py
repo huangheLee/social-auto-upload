@@ -144,6 +144,7 @@ def enforce_member_endpoints():
         "upload_account_session": ("/accounts",),
         "move_account": ("/accounts",),
         "submit_note_batch": ("/publish-note",),
+        "list_bilibili_article_categories": ("/publish-note",),
         "import_note_image": ("/publish-note",),
         "stop_note_job": ("/publish-note",),
         "submit_video_batch": ("/publish-video",),
@@ -2029,6 +2030,16 @@ def import_note_image():
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
     })
+
+
+@web.get("/bilibili/article-categories")
+def list_bilibili_article_categories():
+    from uploader.bilibili_uploader.article import article_categories
+
+    try:
+        return jsonify(article_categories())
+    except RuntimeError as exc:
+        return jsonify(error=str(exc)), 502
 
 
 @web.post("/note-batches")

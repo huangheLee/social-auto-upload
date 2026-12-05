@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from uploader.bilibili_uploader.article import submit_article
 from uploader.bilibili_uploader.runtime import run_biliup_command
 from uploader.bilibili_uploader.web_login import run_web_biliup_login
 from utils.login_qrcode import web_login_qrcode_options
@@ -35,6 +36,14 @@ def register(platform_parsers):
     bilibili_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     bilibili_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional Bilibili cover image path")
     bilibili_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+    article = bilibili_actions.add_parser("upload-article", help="提交哔哩哔哩专栏长文")
+    article.add_argument("--account", required=True)
+    article.add_argument("--title", required=True)
+    article.add_argument("--content-file", required=True, type=existing_file_path, help="HTML、Markdown 或 TXT 正文")
+    article.add_argument("--category", required=True, type=int, help="B 站专栏二级分类 ID")
+    article.add_argument("--cover", type=existing_file_path, help="专栏头图")
+    article.add_argument("--originality", choices=("none", "original", "repost"), default="none")
+    article.add_argument("--prepare-only", action="store_true", help="仅保存专栏草稿")
 
 
 @dataclass(slots=True)
@@ -128,6 +137,13 @@ async def run(args):
         is_valid = await check_bilibili_account(args.account)
         print("valid" if is_valid else "invalid")
         return 0 if is_valid else 1
+
+    if args.action == "upload-article":
+        submit_article(
+            resolve_account_file("bilibili", args.account), title=args.title, content_file=args.content_file,
+            category=args.category, cover=args.cover, originality=args.originality, prepare_only=args.prepare_only,
+        )
+        return 0
 
     if args.action == "upload-video":
         request = BilibiliVideoUploadRequest(

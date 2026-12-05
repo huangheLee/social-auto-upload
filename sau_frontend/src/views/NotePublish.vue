@@ -136,6 +136,10 @@
                 {{ fieldLabels[field.key] || field.flag }}
                 <span v-if="field.required" class="required">必填</span>
                 <el-checkbox v-if="field.kind === 'checkbox'" v-model="settings[item.key][field.key]" />
+                <el-select v-else-if="item.key === 'bilibili' && field.key === 'category' && bilibiliCategories.length"
+                  v-model="settings[item.key][field.key]" aria-label="B 站专栏分类" filterable :teleported="false" placeholder="选择专栏分类">
+                  <el-option v-for="option in bilibiliCategories" :key="option.id" :label="option.label" :value="option.id" />
+                </el-select>
                 <el-select v-else-if="field.kind === 'select' || field.kind === 'browser'" :teleported="false"
                   v-model="settings[item.key][field.key]" :aria-label="fieldLabels[field.key] || field.flag" :clearable="!field.required">
                   <template v-if="field.kind === 'browser'">
@@ -182,6 +186,7 @@ import { vFileDrop } from '../utils/fileDrop'
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const router = useRouter()
 const catalog = ref([])
+const bilibiliCategories = ref([])
 const accounts = ref([])
 const groups = ref([])
 const mode = ref('article')
@@ -253,6 +258,7 @@ const imageAccept = 'image/jpeg,image/png,image/webp,image/gif'
 const sharedFields = new Set(['account', 'title', 'note', 'content_file', 'cover', 'images'])
 const publicationFields = ['author', 'source_declaration', 'declaration', 'author_declaration', 'originality', 'claim_original', 'digest']
 const fieldLabels = {
+  category: '分类',
   tags: '标签', bgm: '背景音乐', schedule: '发布时间', headless: '浏览器模式', debug: '调试模式',
   notef: '正文文本文件', theme: 'Markdown 主题', source: '来源', source_url: '来源链接', author: '作者',
   cover_indices: '正文封面序号', visibility: '可见范围', declaration: '创作声明', digest: '摘要',
@@ -294,6 +300,17 @@ const imagesRequired = computed(() => selectedPlatforms.value.some(item =>
 const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
 const missing = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
 const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
+
+watch(() => !isMulti.value && platforms.value.includes('bilibili'), async selected => {
+  if (!selected || bilibiliCategories.value.length) return
+  advancedOpen.value = true
+  try {
+    const { data } = await axios.get(api + '/bilibili/article-categories')
+    bilibiliCategories.value = data
+  } catch {
+    // The numeric field still accepts a known category ID.
+  }
+})
 
 watch(availablePlatforms, available => {
   const selected = platforms.value.filter(key => available.some(item => item.key === key))
