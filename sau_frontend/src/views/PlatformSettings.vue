@@ -13,7 +13,11 @@
                 <OrderHandle v-if="orderedColumns.length > 1" :label="`拖动排序列 ${field.label}`"
                   :data-order-key="field.key" @dragstart="columnOrder.start($event, field.key, 'column')"
                   @dragend="columnOrder.end" @keydown="columnOrder.keyboard($event, field.key, true)" />
-                <span>{{ field.label }}</span>
+                <el-tooltip v-if="['multi_device_online', 'admin_confirmation', 'login_identity_verification'].includes(field.key)"
+                  :content="headerTooltip(field.key)" placement="top">
+                  <span>{{ field.label }}</span>
+                </el-tooltip>
+                <span v-else>{{ field.label }}</span>
               </div>
             </template>
             <template #default="{ row }">
@@ -23,12 +27,15 @@
                   @dragend="rowOrder.end" @keydown="rowOrder.keyboard($event, row.key)" />
                 <span>{{ row.label }}</span>
               </div>
-              <PlatformSettingCell v-else :value="displayedSetting(row, field.key)" :label="`${row.label} ${field.label}`"
-                :display-label="declarationLabel(row, field.key)"
-                :options="row.choices[field.key]" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
-                :muted-values="mutedSettingValues[field.key]"
-                :highlight-values="highlightedSettingValues[field.key]"
-                @change="saveSetting(row, field.key, $event)" />
+              <el-tooltip v-else :content="settingTooltip(field.key, row.settings[field.key])" placement="top"
+                :disabled="!settingTooltip(field.key, row.settings[field.key])">
+                <PlatformSettingCell :value="displayedSetting(row, field.key)" :label="`${row.label} ${field.label}`"
+                  :display-label="declarationLabel(row, field.key)"
+                  :options="row.choices[field.key]" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
+                  :muted-values="mutedSettingValues[field.key]"
+                  :highlight-values="highlightedSettingValues[field.key]"
+                  @change="saveSetting(row, field.key, $event)" />
+              </el-tooltip>
             </template>
           </el-table-column>
         </el-table>
@@ -68,6 +75,9 @@ const constraintsError = ref('')
 const platforms = ref([])
 const fields = ref([])
 const declarationFields = new Set(['source_declaration', 'author_declaration'])
+const multiDeviceTooltip = '在外部浏览器登录账号，将导致账号认证失效'
+const confirmationTooltip = '最后的发布确认，需要人工扫码确认'
+const loginVerificationTooltip = '登录操作需要多次验证，请保持耐心'
 const mutedSettingValues = {
   allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],
   login_identity_verification: ['no'],
@@ -105,6 +115,19 @@ function platformRowClass({ row }) {
 
 function declarationLabel(row, field) {
   if (declarationFields.has(field)) return row.settings[field] === 'none' ? '无' : '有'
+}
+
+function headerTooltip(field) {
+  if (field === 'multi_device_online') return multiDeviceTooltip
+  if (field === 'login_identity_verification') return loginVerificationTooltip
+  return confirmationTooltip
+}
+
+function settingTooltip(field, value) {
+  if (field === 'multi_device_online' && value === 'no') return multiDeviceTooltip
+  if (field === 'admin_confirmation' && value === 'yes') return confirmationTooltip
+  if (field === 'login_identity_verification' && value === 'yes') return loginVerificationTooltip
+  return ''
 }
 
 function platformCellClass({ row, column }) {
