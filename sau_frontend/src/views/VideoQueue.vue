@@ -17,7 +17,6 @@
       :aria-label="job.title || '发布任务'">
       <header class="queue-card-header">
         <div class="queue-card-metadata">
-          <h3 class="queue-card-title">{{ job.title || '未填写标题' }}</h3>
           <ul class="queue-card-accounts" aria-label="发布账号">
             <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || target.account || ''}`">
               <span>{{ platformLabel(target.platform) }}{{ target.alias || target.account ? ` · ${target.alias || target.account}` : '' }}</span>
@@ -27,6 +26,7 @@
           <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
             aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
           <span v-else class="queue-card-time">时间未知</span>
+          <h3 class="queue-card-title">{{ job.title || '未填写标题' }}</h3>
         </div>
         <div class="queue-card-actions">
           <template v-if="kind === 'video'">
@@ -517,7 +517,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
   border-bottom: 1px solid var(--line);
 }
 .queue-card-metadata { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: 12px; }
-.queue-card-title { margin: 0; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.queue-card-title { margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
 .queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: center; }
 .queue-card-accounts { display: grid; gap: 3px; min-width: 0; list-style: none; padding: 0; margin: 0; font-size: 13px; text-align: center; }
 .queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; }
