@@ -54,7 +54,7 @@
               </el-menu-item>
               <el-menu-item v-if="canOpenWorkspaceMenu('/platform-settings')" index="/platform-settings">
                 <el-icon><Setting /></el-icon>
-                <span>平台配置</span>
+                <span>字段处理</span>
               </el-menu-item>
               <el-menu-item v-if="canOpenWorkspaceMenu('/publish-rules')" index="/publish-rules">
                 <el-icon><Document /></el-icon>
