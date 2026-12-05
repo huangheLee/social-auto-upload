@@ -1,28 +1,25 @@
 <template>
   <section :aria-label="label">
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-    <div class="table-scroll" tabindex="0" :aria-label="label">
-      <table class="constraint-table">
-        <thead>
+    <div v-for="group in groups" :key="group.key" class="field-group">
+      <h3 class="field-group-title">
+        {{ group.label }}
+        <el-button v-if="canManageSharedSettings && ['source', 'author'].includes(group.key)" size="small"
+          @click="addValue(group.key)">添加平台取值</el-button>
+        <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
+          :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
+        <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
+          :disabled="!!loadError" @click="editCollectionOptions">维护平台合集选项</el-button>
+      </h3>
+      <div class="table-scroll" tabindex="0" :aria-label="group.label">
+        <table class="constraint-table">
+          <thead>
           <tr>
             <th scope="col">发布字段</th>
             <th v-for="platform in platforms" :key="platform.key" scope="col">{{ platform.label }}</th>
           </tr>
         </thead>
-        <tbody v-for="group in groups" :key="group.key">
-          <tr>
-            <th scope="rowgroup" class="section-heading" :colspan="platforms.length + 1">
-              <div>
-                {{ group.label }}
-                <el-button v-if="canManageSharedSettings && ['source', 'author'].includes(group.key)" size="small"
-                  @click="addValue(group.key)">添加平台取值</el-button>
-                <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
-                  :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
-                <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
-                  :disabled="!!loadError" @click="editCollectionOptions">维护平台合集选项</el-button>
-              </div>
-            </th>
-          </tr>
+        <tbody>
           <tr v-for="row in rows.filter(item => groupFor(item.key) === group.key)" :key="row.key"
             :class="row.category && 'constraint-' + row.category">
             <th scope="row">{{ row.label }}</th>
@@ -59,7 +56,8 @@
             </td>
           </tr>
         </tbody>
-      </table>
+        </table>
+      </div>
     </div>
 
     <el-dialog :model-value="!!editing" title="编辑合集映射" width="min(540px, 94vw)"
@@ -435,6 +433,8 @@ const rows = computed(() => {
 </script>
 
 <style scoped>
+.field-group { margin: 20px 0 26px; }
+.field-group-title { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 15px; }
 .table-scroll { overflow-x: auto; }
 .constraint-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .constraint-table th, .constraint-table td { min-width: 225px; padding: 8px 12px; border: 1px solid var(--el-border-color-lighter); vertical-align: top; overflow-wrap: anywhere; text-align: left; }
