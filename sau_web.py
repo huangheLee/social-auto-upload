@@ -136,8 +136,8 @@ def enforce_member_endpoints():
         return
     endpoint = request.endpoint.removeprefix("sau_web.")
     permissions = {
-        "list_collections": ("/collections", "/publish-video"),
-        "list_collection_platform_options": ("/collections",),
+        "list_collections": ("/collections", "/publish-video", "/platform-settings"),
+        "list_collection_platform_options": ("/collections", "/platform-settings"),
         "list_video_platform_preferences": ("/platform-settings",),
         "accounts": ("/accounts",),
         "edit_account_remark": ("/accounts",),

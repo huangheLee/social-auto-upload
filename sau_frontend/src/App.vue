@@ -43,7 +43,7 @@
                 <span>发布规则</span>
               </el-menu-item>
             </el-sub-menu>
-            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/collections', '/platform-settings'])" index="account-maintenance">
+            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/platform-settings'])" index="account-maintenance">
               <template #title>
                 <el-icon><Setting /></el-icon>
                 <span>平台</span>
@@ -51,10 +51,6 @@
               <el-menu-item v-if="canOpenWorkspaceMenu('/accounts')" index="/accounts">
                 <el-icon><User /></el-icon>
                 <span>账号集成</span>
-              </el-menu-item>
-              <el-menu-item v-if="canOpenWorkspaceMenu('/collections')" index="/collections">
-                <el-icon><Collection /></el-icon>
-                <span>合集管理</span>
               </el-menu-item>
               <el-menu-item v-if="canOpenWorkspaceMenu('/platform-settings')" index="/platform-settings">
                 <el-icon><Setting /></el-icon>
@@ -132,7 +128,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowDown, Collection, Connection, Document, Files, Fold, Folder, Picture, Setting, User, UserFilled, VideoCamera } from '@element-plus/icons-vue'
+import { ArrowDown, Connection, Document, Files, Fold, Folder, Picture, Setting, User, UserFilled, VideoCamera } from '@element-plus/icons-vue'
 import { globalGroupId, globalGroups, setMemberDefaultGroup, updateGlobalGroups } from './stores/globalGroup'
 import { canOpenWorkspaceMenu, workspaceMenus, workspaceRole } from './stores/workspaceAccess'
 
