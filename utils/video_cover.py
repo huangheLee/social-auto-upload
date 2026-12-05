@@ -6,12 +6,12 @@ VIDEO_COVER_FIELDS = frozenset({"thumbnail", "thumbnail_landscape", "thumbnail_p
 
 
 def video_cover_minimum(*, kuaishou=False):
-    return 401 if kuaishou else 400
+    return 400
 
 
 def video_cover_requirement(*, kuaishou=False):
     if kuaishou:
-        return f"快手封面宽和高都必须大于 {video_cover_minimum(kuaishou=True) - 1} px"
+        return f"快手封面宽和高都不能低于 {video_cover_minimum(kuaishou=True)} px"
     return f"视频封面宽和高都不能低于 {video_cover_minimum()} px"
 
 

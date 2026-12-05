@@ -39,7 +39,7 @@
                 <span>接口对接</span>
               </el-menu-item>
             </el-sub-menu>
-            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/platform-settings', '/publish-rules'])" index="account-maintenance">
+            <el-sub-menu v-if="accessReady && hasMenu(['/accounts', '/collections', '/platform-settings', '/publish-rules'])" index="account-maintenance">
               <template #title>
                 <el-icon><Setting /></el-icon>
                 <span>平台</span>
@@ -47,6 +47,10 @@
               <el-menu-item v-if="canOpenWorkspaceMenu('/accounts')" index="/accounts">
                 <el-icon><User /></el-icon>
                 <span>账号集成</span>
+              </el-menu-item>
+              <el-menu-item v-if="canOpenWorkspaceMenu('/collections')" index="/collections">
+                <el-icon><Folder /></el-icon>
+                <span>账号合集</span>
               </el-menu-item>
               <el-menu-item v-if="canOpenWorkspaceMenu('/platform-settings')" index="/platform-settings">
                 <el-icon><Setting /></el-icon>

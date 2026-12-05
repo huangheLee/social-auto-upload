@@ -452,7 +452,7 @@ function sizeRequirement(kuaishou) {
 }
 
 function coverSizeError(width, height, kuaishou) {
-  const minimum = coverRule(kuaishou)?.constraints?.minimumPixels ?? (kuaishou ? 401 : 400)
+  const minimum = coverRule(kuaishou)?.constraints?.minimumPixels ?? 400
   if (width >= minimum && height >= minimum) return ''
   return `${sizeRequirement(kuaishou)} 当前为 ${width} × ${height} px。`
 }
