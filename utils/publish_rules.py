@@ -35,7 +35,7 @@ TEXT_BOUNDS = {
 }
 
 FIELD_LABELS = {
-    "account": "发布账号", "title": "标题", "desc": "视频简介", "note": "图文正文", "body": "正文",
+    "account": "发布账号", "title": "标题", "desc": "视频介绍", "note": "图文正文", "body": "正文",
     "file": "视频文件", "images": "图文图片", "thumbnail": "视频封面",
     "thumbnail_landscape": "横版封面", "thumbnail_portrait": "竖版封面", "cover": "封面",
     "short_title": "短标题", "author": "作者", "digest": "摘要", "content_file": "长文原稿",
