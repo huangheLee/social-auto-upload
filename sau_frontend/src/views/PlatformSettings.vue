@@ -1,37 +1,47 @@
 <template>
   <main class="platform-settings" aria-label="平台配置">
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-    <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。下载或原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。</p>
-    <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
-      :data="orderedPlatforms" row-key="key" border>
-      <el-table-column v-for="field in orderedColumns" :key="field.key" :label="field.label"
-        :class-name="`order-column-${field.key}`" :min-width="columnWidths[field.key] || 115">
-        <template #header>
-          <div class="platform-settings-cell">
-            <OrderHandle v-if="orderedColumns.length > 1" :label="`拖动排序列 ${field.label}`"
-              :data-order-key="field.key" @dragstart="columnOrder.start($event, field.key, 'column')"
-              @dragend="columnOrder.end" @keydown="columnOrder.keyboard($event, field.key, true)" />
-            <span>{{ field.label }}</span>
-          </div>
-        </template>
-        <template #default="{ row }">
-          <div v-if="field.key === 'platform'" class="platform-settings-cell">
-            <OrderHandle v-if="orderedPlatforms.length > 1" :label="`拖动排序平台 ${row.label}`"
-              :data-order-key="row.key" @dragstart="rowOrder.start($event, row.key, 'row')"
-              @dragend="rowOrder.end" @keydown="rowOrder.keyboard($event, row.key)" />
-            <span>{{ row.label }}</span>
-          </div>
-          <el-select v-else-if="workspaceRole !== 'member' && row.choices[field.key].length > 1"
-            :model-value="row.settings[field.key]" :aria-label="`${row.label} ${field.label}`"
-            :disabled="saving.has(row.key)" @change="saveSetting(row, field.key, $event)">
-            <el-option v-for="option in row.choices[field.key]" :key="option.value"
-              :value="option.value" :label="option.label" />
-          </el-select>
-          <span v-else>{{ row.choices[field.key].find(option => option.value === row.settings[field.key])?.label }}</span>
-        </template>
-      </el-table-column>
-    </el-table>
-    <PlatformFieldRules />
+    <el-alert v-if="activeTab === 'base' ? error : constraintsError" :title="activeTab === 'base' ? error : constraintsError" type="error" :closable="false" show-icon />
+    <el-tabs v-model="activeTab" @tab-change="loadConstraints">
+      <el-tab-pane label="基础" name="base">
+        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。下载或原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。</p>
+        <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
+          :data="orderedPlatforms" row-key="key" border>
+          <el-table-column v-for="field in orderedColumns" :key="field.key" :label="field.label"
+            :class-name="`order-column-${field.key}`" :min-width="columnWidths[field.key] || 115">
+            <template #header>
+              <div class="platform-settings-cell">
+                <OrderHandle v-if="orderedColumns.length > 1" :label="`拖动排序列 ${field.label}`"
+                  :data-order-key="field.key" @dragstart="columnOrder.start($event, field.key, 'column')"
+                  @dragend="columnOrder.end" @keydown="columnOrder.keyboard($event, field.key, true)" />
+                <span>{{ field.label }}</span>
+              </div>
+            </template>
+            <template #default="{ row }">
+              <div v-if="field.key === 'platform'" class="platform-settings-cell">
+                <OrderHandle v-if="orderedPlatforms.length > 1" :label="`拖动排序平台 ${row.label}`"
+                  :data-order-key="row.key" @dragstart="rowOrder.start($event, row.key, 'row')"
+                  @dragend="rowOrder.end" @keydown="rowOrder.keyboard($event, row.key)" />
+                <span>{{ row.label }}</span>
+              </div>
+              <el-select v-else-if="workspaceRole !== 'member' && row.choices[field.key].length > 1"
+                :model-value="row.settings[field.key]" :aria-label="`${row.label} ${field.label}`"
+                :disabled="saving.has(row.key)" @change="saveSetting(row, field.key, $event)">
+                <el-option v-for="option in row.choices[field.key]" :key="option.value"
+                  :value="option.value" :label="option.label" />
+              </el-select>
+              <span v-else>{{ row.choices[field.key].find(option => option.value === row.settings[field.key])?.label }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <PlatformFieldRules />
+      </el-tab-pane>
+      <el-tab-pane label="视频" name="video" lazy>
+        <PublishConstraintTable v-loading="loadingConstraints" :catalog="catalog" kind="video" label="视频发布字段约束" />
+      </el-tab-pane>
+      <el-tab-pane label="图文" name="note" lazy>
+        <PublishConstraintTable v-loading="loadingConstraints" :catalog="catalog" kind="note" label="图文发布字段约束" />
+      </el-tab-pane>
+    </el-tabs>
   </main>
 </template>
 
@@ -40,10 +50,16 @@ import { computed, onActivated, reactive, ref } from 'vue'
 import axios from 'axios'
 import { workspaceRole } from '../stores/workspaceAccess'
 import PlatformFieldRules from '../components/PlatformFieldRules.vue'
+import PublishConstraintTable from '../components/PublishConstraintTable.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { useListOrder } from '../utils/listOrder'
 
-const endpoint = (import.meta.env.VITE_API_BASE_URL || '') + '/web/video-platform-preferences'
+const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
+const endpoint = api + '/video-platform-preferences'
+const activeTab = ref('base')
+const catalog = ref([])
+const loadingConstraints = ref(false)
+const constraintsError = ref('')
 const platforms = ref([])
 const fields = ref([])
 const columnWidths = { platform: 140, author_declaration: 240, multi_device_online: 150, cover_aspect_ratio: 145 }
@@ -87,7 +103,24 @@ async function saveSetting(platform, field, value) {
   }
 }
 
-onActivated(loadSettings)
+async function loadConstraints(tab) {
+  if (tab === 'base' || loadingConstraints.value) return
+  constraintsError.value = ''
+  loadingConstraints.value = true
+  try {
+    const { data } = await axios.get(api + '/catalog')
+    catalog.value = data
+  } catch (cause) {
+    constraintsError.value = cause.response?.data?.error || '无法读取发布字段约束'
+  } finally {
+    loadingConstraints.value = false
+  }
+}
+
+onActivated(() => {
+  loadSettings()
+  loadConstraints(activeTab.value)
+})
 </script>
 
 <style scoped>

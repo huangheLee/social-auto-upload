@@ -862,6 +862,42 @@ class KSNote(KSBaseUploader):
             normalized_image_paths.append(str(self.validate_image_file(image_path)))
         self.image_paths = normalized_image_paths
 
+    def note_description_error(self, page: Page):
+        pattern = re.compile(r"(?:描述|字数|正文).{0,24}(?:超出|超过|过长|上限|不能多于|不能超过)")
+        return page.locator('[role="dialog"], [role="alert"], .ant-form-item-explain, .ant-message-notice').get_by_text(
+            pattern
+        ).filter(visible=True).first
+
+    async def check_note_description(self, page: Page, draft: str) -> None:
+        counter = await page.evaluate(r"""() => {
+            const editor = document.activeElement;
+            if (!editor?.matches('textarea, input, [contenteditable="true"]')) return null;
+            if (editor.maxLength > 0) return [null, editor.maxLength];
+            for (let scope = editor.parentElement, depth = 0;
+                 scope && depth < 4 && scope.tagName !== 'BODY';
+                 scope = scope.parentElement, depth++) {
+                const counters = new Set();
+                for (const node of scope.querySelectorAll('span, div, small, output')) {
+                    if (editor.contains(node) || node.contains(editor) || !node.getClientRects().length ||
+                        getComputedStyle(node).visibility !== 'visible') continue;
+                    const match = node.textContent.trim().match(/^([0-9]+)\s*[\/／]\s*([1-9][0-9]*)\s*(?:字|字符)?$/);
+                    if (match) counters.add(match.slice(1).join('/'));
+                }
+                if (counters.size === 1) return [...counters][0].split('/').map(Number);
+                if (counters.size > 1) break;
+            }
+            return null;
+        }""")
+        error = self.note_description_error(page)
+        if counter:
+            current, maximum = counter
+            if current is None:
+                current = len(draft.encode("utf-16-le", errors="surrogatepass")) // 2
+            if current > maximum:
+                raise ValueError(f"快手图文描述最多 {maximum} 字（含话题），当前 {current} 字，请缩短正文或话题")
+        if await error.count():
+            raise ValueError(f"快手图文描述校验失败：{(await error.inner_text(timeout=1000)).strip()}，请缩短正文或话题")
+
     async def upload_note_content(self, page: Page) -> None:
         kuaishou_logger.info(_msg("🏃", f"开始上传图文，共 {len(self.image_paths)} 张图片"))
         kuaishou_logger.info(_msg("🔀", "正在切换到图文发布"))
@@ -888,16 +924,21 @@ class KSNote(KSBaseUploader):
 
         kuaishou_logger.info(_msg("✍️", "开始填写图文内容和话题"))
         await _focus_desc_editor(page)
-        await page.keyboard.press("Backspace")
-        await page.keyboard.press("Control+KeyA")
+        tags = self.tags[:3]
+        draft = self.note + ("\n" if self.note and tags else "") + "".join(f"#{tag} " for tag in tags)
+        await page.keyboard.press("ControlOrMeta+A")
         await page.keyboard.press("Delete")
-        await page.keyboard.type(self.note)
-        await page.keyboard.press("Enter")
+        await page.keyboard.insert_text(self.note)
+        await self.check_note_description(page, self.note)
+        if tags and self.note:
+            await page.keyboard.press("Enter")
 
-        for index, tag in enumerate(self.tags[:3], start=1):
+        for index, tag in enumerate(tags, start=1):
             kuaishou_logger.info(_msg("🏷️", f"正在添加第 {index} 个话题: #{tag}"))
             await page.keyboard.type(f"#{tag} ")
             await asyncio.sleep(2)
+        if tags:
+            await self.check_note_description(page, draft)
 
         max_retries = 60
         retry_count = 0
@@ -930,10 +971,7 @@ class KSNote(KSBaseUploader):
         await self.submit_note(page)
 
     async def submit_note(self, page: Page) -> None:
-        error_text = re.compile(r"(?:描述|字数|正文).{0,24}(?:超出|超过|过长|上限|不能多于|不能超过)")
-        error = page.locator('[role="dialog"], [role="alert"], .ant-form-item-explain, .ant-message-notice').get_by_text(
-            error_text
-        ).filter(visible=True).first
+        error = self.note_description_error(page)
         if await error.count():
             raise ValueError(f"快手图文描述校验失败：{(await error.inner_text(timeout=1000)).strip()}")
         await page.get_by_text("发布", exact=True).click(timeout=5000)

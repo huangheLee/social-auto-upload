@@ -58,7 +58,12 @@ def format_tencent_short_title(value: str, *, explicit: bool = False) -> str:
 
 def field_constraints(platform, action, key):
     if action == "upload-video" and key in VIDEO_COVER_FIELDS:
-        return {"minimumPixels": video_cover_minimum(kuaishou=platform == "kuaishou")}
+        constraints = {"minimumPixels": video_cover_minimum(kuaishou=platform == "kuaishou")}
+        if key == "thumbnail" and platform in {"dayu", "weibo"}:
+            constraints["maxBytes"] = 5 * 1024 ** 2
+        return constraints
+    if (platform, action, key) == ("kuaishou", "upload-note", "note"):
+        return {"liveLimit": True}
     if (platform, action, key) == ("douyin", "upload-note", "images"):
         return {"maxItems": DOUYIN_NOTE_IMAGE_MAX}
     if (platform, action, key) == ("tencent", "upload-video", "short_title"):
@@ -89,6 +94,8 @@ def field_rule(platform, action, key, kind):
     constraints = field_constraints(platform, action, key)
     if (platform, action, key) == ("tencent", "upload-video", "short_title"):
         return TENCENT_SHORT_TITLE_RULE
+    if constraints and constraints.get("liveLimit"):
+        return "描述和话题合并计数，长度上限以快手发布编辑器为准。"
     if constraints and "max" in constraints:
         return length_rule(constraints)
     if action == "upload-video" and key in VIDEO_COVER_FIELDS:

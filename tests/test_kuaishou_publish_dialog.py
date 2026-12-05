@@ -82,3 +82,25 @@ def test_login_checks_changed_session_without_waiting_for_qr_form_to_disappear()
         assert login_page.url == kuaishou.KUAISHOU_LOGIN_URL
 
     asyncio.run(scenario())
+
+
+
+def test_note_description_uses_the_editor_counter_and_fails_before_submit():
+    from unittest.mock import AsyncMock, Mock
+
+    from uploader.ks_uploader.main import KSNote
+
+    async def scenario():
+        page = Mock(evaluate=AsyncMock(side_effect=[[501, 500], [500, 500]]))
+        uploader = KSNote.__new__(KSNote)
+        uploader.note_description_error = Mock(return_value=Mock(count=AsyncMock(return_value=0)))
+
+        try:
+            await uploader.check_note_description(page, "正文")
+        except ValueError as exc:
+            assert "最多 500 字（含话题），当前 501 字" in str(exc)
+        else:
+            raise AssertionError("超限描述应停止发布")
+        await uploader.check_note_description(page, "正文")
+
+    asyncio.run(scenario())
