@@ -171,7 +171,8 @@ const groups = [
   { key: 'author', label: props.kind === 'video' ? '创作声明*' : '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
-const visibleGroups = computed(() => groups.filter(group => !(['video', 'note'].includes(props.kind) && group.key === 'source')))
+const visibleGroups = computed(() => groups.filter(group => group.key !== 'product'
+  && !(['video', 'note'].includes(props.kind) && group.key === 'source')))
 
 function groupFor(key) {
   return groups.find(group => group.fields?.includes(key))?.key ?? 'base'
