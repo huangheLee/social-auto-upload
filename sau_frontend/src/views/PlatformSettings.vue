@@ -3,7 +3,7 @@
     <el-alert v-if="visibleError" :title="visibleError" type="error" :closable="false" show-icon />
     <el-tabs v-model="activeTab" @tab-change="loadConstraints">
       <el-tab-pane label="基础" name="base">
-        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。原创设为「无」时跳过该项，选择 AI 生成时使用平台对应的作者声明。开启「管理员确认」后，发布队列会显示确认提醒。</p>
+        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。选择 AI 生成时使用平台对应的作者声明。「发布确认」设为「需要」时，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
           :data="orderedPlatforms" row-key="key" border>
           <el-table-column v-for="field in orderedColumns" :key="field.key" :label="field.label"
@@ -23,13 +23,10 @@
                   @dragend="rowOrder.end" @keydown="rowOrder.keyboard($event, row.key)" />
                 <span>{{ row.label }}</span>
               </div>
-              <el-select v-else-if="workspaceRole !== 'member' && row.choices[field.key].length > 1"
-                :model-value="row.settings[field.key]" :aria-label="`${row.label} ${field.label}`"
-                :disabled="saving.has(row.key)" @change="saveSetting(row, field.key, $event)">
-                <el-option v-for="option in row.choices[field.key]" :key="option.value"
-                  :value="option.value" :label="option.label" />
-              </el-select>
-              <span v-else>{{ row.choices[field.key].find(option => option.value === row.settings[field.key])?.label }}</span>
+              <PlatformSettingCell v-else :value="displayedSetting(row, field.key)" :label="`${row.label} ${field.label}`"
+                :options="row.choices[field.key]" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
+                :muted="['originality', 'admin_confirmation'].includes(field.key) && row.settings[field.key] !== 'yes'"
+                @change="saveSetting(row, field.key, $event)" />
             </template>
           </el-table-column>
         </el-table>
@@ -41,12 +38,9 @@
           <el-table-column prop="label" label="平台" />
           <el-table-column label="允许下载">
             <template #default="{ row }">
-              <el-select v-if="workspaceRole !== 'member'" :model-value="row.settings.allow_download"
-                :aria-label="`${row.label} 允许下载`" :disabled="saving.has(row.key)"
-                @change="saveSetting(row, 'allow_download', $event)">
-                <el-option v-for="option in row.choices.allow_download" :key="option.value" :value="option.value" :label="option.label" />
-              </el-select>
-              <span v-else>{{ row.choices.allow_download.find(option => option.value === row.settings.allow_download)?.label }}</span>
+              <PlatformSettingCell :value="row.settings.allow_download" :label="`${row.label} 允许下载`"
+                :options="row.choices.allow_download" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
+                @change="saveSetting(row, 'allow_download', $event)" />
             </template>
           </el-table-column>
         </el-table>
@@ -64,6 +58,7 @@ import { computed, onActivated, reactive, ref } from 'vue'
 import axios from 'axios'
 import { workspaceRole } from '../stores/workspaceAccess'
 import PlatformFieldRules from '../components/PlatformFieldRules.vue'
+import PlatformSettingCell from '../components/PlatformSettingCell.vue'
 import PublishConstraintTable from '../components/PublishConstraintTable.vue'
 import OrderHandle from '../components/OrderHandle.vue'
 import { useListOrder } from '../utils/listOrder'
@@ -97,6 +92,14 @@ const visibleError = computed(() => {
   if (activeTab.value === 'video') return error.value || constraintsError.value
   return constraintsError.value
 })
+
+function displayedSetting(row, field) {
+  const value = row.settings[field]
+  if (field === 'originality' && value === 'none' && row.choices[field].some(option => option.value === 'no')) {
+    return 'no'
+  }
+  return value
+}
 
 async function loadSettings() {
   if (loading.value || saving.size) return
@@ -153,7 +156,6 @@ onActivated(() => {
 .platform-settings { max-width: 1080px; margin: 0 auto; padding: clamp(12px, 2vw, 24px); border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
 .platform-settings-note { margin: 0 0 14px; color: #526174; font-size: 14px; }
 .platform-settings .el-alert { margin-bottom: 12px; }
-.platform-settings .el-select { width: 100%; }
 .platform-settings-cell { display: flex; align-items: center; gap: 6px; }
 .video-download-settings { max-width: 420px; margin-bottom: 16px; }
 </style>

@@ -238,15 +238,21 @@ def video_platform_preferences(platforms):
 def list_video_platform_preferences():
     platforms = platform_preference_keys()
     preferences = video_platform_preferences(platforms)
+    field_labels = {
+        "originality": {"yes": "有", "no": "无", "none": "无"},
+        "admin_confirmation": {"yes": "需要", "no": "不需要"},
+        "multi_device_online": {"none": "未设置"},
+        "cover_aspect_ratio": {"none": "未设置"},
+    }
     return jsonify(
         fields=[{"key": key, "label": label} for key, (label, _) in VIDEO_PLATFORM_FIELDS.items()],
         platforms=[{
             "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
             "settings": preferences[platform],
             "choices": {
-                field: [{"value": value, "label": "未设置" if field in {"multi_device_online", "cover_aspect_ratio"} and value == "none"
-                         else VIDEO_OPTION_LABELS.get(value, value)}
-                        for value in field_options(platform, field)]
+                field: [{"value": value, "label": field_labels.get(field, {}).get(value, VIDEO_OPTION_LABELS.get(value, value))}
+                        for value in field_options(platform, field)
+                        if field != "originality" or value != "none" or "no" not in field_options(platform, field)]
                 for field in VIDEO_PLATFORM_FIELDS
             },
         } for platform in platforms],
