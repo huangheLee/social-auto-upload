@@ -114,7 +114,8 @@ const props = defineProps({
   label: { type: String, required: true },
 })
 
-const endpoint = (import.meta.env.VITE_API_BASE_URL || '') + '/web/collections'
+const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
+const endpoint = api + '/collections'
 const config = { headers: { 'X-SAU-Web': '1' } }
 const collections = ref([])
 const collectionOptions = ref([])
@@ -161,7 +162,7 @@ onActivated(async () => {
   loadError.value = ''
   try {
     const requests = [axios.get(endpoint), axios.get(endpoint + '/platform-options')]
-    if (props.kind === 'video' || props.kind === 'article') requests.push(axios.get((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings'))
+    if (props.kind === 'video' || props.kind === 'article') requests.push(axios.get(api + '/author-declaration-mappings'))
     const [list, options, authorResult] = await Promise.all(requests)
     collections.value = list.data.filter(row => row.kind === props.kind)
     collectionOptions.value = options.data.filter(row => row.kind === props.kind)
