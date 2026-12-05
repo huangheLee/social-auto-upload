@@ -1,5 +1,4 @@
 """Submit a Bilibili column using the account's existing web session."""
-import base64
 from html import escape
 import json
 from mimetypes import guess_type
@@ -28,14 +27,18 @@ def article_categories():
         raise RuntimeError("暂时无法读取 B 站专栏分类") from exc
 
 
-def article_request(session, endpoint, **data):
+def article_request(session, endpoint, *, files=None, **data):
     try:
-        response = session.post(CREATIVE_API + endpoint, data=data, timeout=30, allow_redirects=False)
+        response = session.post(CREATIVE_API + endpoint, data=data, files=files, timeout=30, allow_redirects=False)
+        if response.status_code == 412:
+            raise RuntimeError("B 站拒绝了专栏请求（HTTP 412），请在创作中心检查该账号能否正常投稿")
         if response.status_code != 200:
             raise RuntimeError(f"B 站专栏接口 HTTP {response.status_code}")
         payload = response.json()
     except (requests.RequestException, ValueError) as exc:
         raise RuntimeError("未能读到 B 站专栏接口的响应，请先在创作中心核对稿件状态") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError("B 站专栏接口返回了无法识别的响应")
     if payload.get("code") != 0:
         raise RuntimeError(f"B 站专栏接口返回 {payload.get('code')}：{payload.get('message', '')}")
     return payload.get("data") or {}
@@ -45,8 +48,8 @@ def upload_article_image(session, image, csrf):
     mime = guess_type(image.name)[0]
     if mime not in {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"}:
         raise ValueError(f"B 站不支持该图片格式：{image.name}")
-    encoded = base64.b64encode(image.read_bytes()).decode("ascii")
-    data = article_request(session, "article/upcover", cover=f"data:{mime};base64,{encoded}", csrf=csrf)
+    with image.open("rb") as stream:
+        data = article_request(session, "article/upcover", csrf=csrf, files={"binary": (image.name, stream, mime)})
     url = data.get("url") or data.get("image_url")
     if not isinstance(url, str) or not url.startswith(("https://", "http://", "//")):
         raise RuntimeError(f"B 站未返回图片地址：{image.name}")
@@ -72,7 +75,12 @@ def submit_article(account_file, *, title, content_file, category, cover=None, o
             session.cookies.set(name, value, domain=".bilibili.com")
         assets = {}
         for image in dict.fromkeys([*document.images, *([cover] if cover else [])]):
-            assets[image] = upload_article_image(session, image, csrf)
+            role = "正文配图和封面" if image == cover and image in document.images else "封面" if image == cover else "正文配图"
+            print(f"正在上传 B 站专栏{role}：{image.name}", flush=True)
+            try:
+                assets[image] = upload_article_image(session, image, csrf)
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise RuntimeError(f"B 站专栏{role}「{image.name}」上传失败，尚未创建草稿。{exc}") from exc
         parts = []
         image_attributes = iter(document.image_attributes)
         for part in document.parts:

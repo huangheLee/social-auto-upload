@@ -9,13 +9,30 @@ import unittest
 from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import sau_cli
-from uploader.bilibili_uploader.article import submit_article
+from uploader.bilibili_uploader.article import submit_article, upload_article_image
 
 
 class BilibiliCliTests(unittest.TestCase):
+    def test_article_image_uses_multipart_and_reports_412(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory) / "封面.webp"
+            image.write_bytes(b"image")
+
+            def post(url, *, files, data, **kwargs):
+                name, stream, mime = files["binary"]
+                self.assertTrue(url.endswith("/article/upcover"))
+                self.assertEqual((name, stream.read(), mime), (image.name, b"image", "image/webp"))
+                self.assertEqual(data, {"csrf": "csrf"})
+                return Mock(status_code=412)
+
+            session = Mock(post=Mock(side_effect=post))
+            with self.assertRaisesRegex(RuntimeError, "HTTP 412"):
+                upload_article_image(session, image, "csrf")
+            session.post.assert_called_once()
+
     def test_article_submission_keeps_inline_images_and_submits_saved_draft(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
