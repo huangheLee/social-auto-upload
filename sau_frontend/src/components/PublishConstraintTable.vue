@@ -6,7 +6,7 @@
         {{ group.label }}
         <el-button v-if="canManageSharedSettings && group.key === 'source'" size="small"
           @click="addValue(group.key)">添加平台取值</el-button>
-        <el-button v-if="canManageSharedSettings && group.key === 'author' && props.kind !== 'video'" size="small"
+        <el-button v-if="canManageSharedSettings && group.key === 'author' && props.kind === 'article'" size="small"
           @click="addUnifiedAuthorValue">添加平台取值</el-button>
         <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
           :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
@@ -139,6 +139,14 @@ const videoDeclarationOptions = {
   douyin: ['内容由AI生成', '内容为个人观点或见解', '内容为转载信息', '内容含营销推广信息', '虚构演绎，仅供娱乐', '无需添加自主声明'],
   xiaohongshu: ['虚构演绎，仅供娱乐', '笔记含AI合成内容', '内容包含营销广告'],
 }
+const noteDeclarationValues = ['是否原创', '是否使用AI']
+const noteDeclarationOptions = {
+  wechat: ['内容由AI生成', '素材来源官方媒体/网络新闻', '内容剧情演绎，仅供娱乐', '个人观点，仅供参考', '健康医疗分享，仅供参考', '投资观点，仅供参考', '无需声明'],
+  bilibili: ['是否原创', '是否使用AI'],
+  kuaishou: ['内容为AI生成', '演绎情节，仅供娱乐', '个人观点，仅供参考', '素材来源于网络'],
+  douyin: ['内容由AI生成', '内容为个人观点或见解', '内容为转载信息', '内容含营销推广信息', '虚构演绎，仅供娱乐', '无需添加自主声明'],
+  xiaohongshu: ['虚构演绎，仅供娱乐', '笔记含AI合成内容', '内容包含营销广告'],
+}
 
 function readCustomRows() {
   try {
@@ -163,7 +171,7 @@ const groups = [
   { key: 'author', label: props.kind === 'video' ? '创作声明*' : '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
-const visibleGroups = computed(() => groups.filter(group => !(props.kind === 'video' && group.key === 'source')))
+const visibleGroups = computed(() => groups.filter(group => !(['video', 'note'].includes(props.kind) && group.key === 'source')))
 
 function groupFor(key) {
   return groups.find(group => group.fields?.includes(key))?.key ?? 'base'
@@ -173,7 +181,7 @@ onActivated(async () => {
   loadError.value = ''
   try {
     const requests = [axios.get(endpoint), axios.get(endpoint + '/platform-options')]
-    if (props.kind === 'video' || props.kind === 'article') requests.push(axios.get(api + '/author-declaration-mappings'))
+    if (['video', 'note', 'article'].includes(props.kind)) requests.push(axios.get(api + '/author-declaration-mappings'))
     const [list, options, authorResult] = await Promise.all(requests)
     collections.value = list.data.filter(row => row.kind === props.kind)
     collectionOptions.value = options.data.filter(row => row.kind === props.kind)
@@ -206,6 +214,18 @@ function mappedRows(group) {
         platform.key, videoDeclarationOptions[platform.key] || [],
       ]))
       return videoDeclarationValues.map(value => ({
+        key: value,
+        sourceLabel: value,
+        values: authorMappings.value[value] || {},
+        options,
+        custom: false,
+      }))
+    }
+    if (props.kind === 'note') {
+      const options = Object.fromEntries(platforms.value.map(platform => [
+        platform.key, noteDeclarationOptions[platform.key] || [],
+      ]))
+      return noteDeclarationValues.map(value => ({
         key: value,
         sourceLabel: value,
         values: authorMappings.value[value] || {},
