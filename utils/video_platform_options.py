@@ -12,7 +12,22 @@ KUAISHOU_DECLARATIONS = (
     "个人观点，仅供参考",
     "素材来源于网络",
 )
-DOUYIN_DECLARATIONS = ("内容由AI生成", "内容为转载信息", "内容为个人观点或见解")
+TENCENT_DECLARATIONS = (
+    "无需标注", "含AI生成内容", "内容为虛构剧情，仅供娱乐", "个人观点，仅供参考",
+    "内容包含营销广告", "内容为自行拍摄", "内容为转载",
+)
+WECHAT_DECLARATIONS = (
+    "内容由AI生成", "素材来源官方媒体/网络新闻", "内容剧情演绎，仅供娱乐", "个人观点，仅供参考",
+    "健康医疗分享，仅供参考", "投资观点，仅供参考", "无需声明",
+)
+BILIBILI_DECLARATIONS = (
+    "内容无需标注", "含AI生成内容", "含虚构演绎内容", "内容含营销信息", "个人观点，仅供参考",
+    "内容为转载", "内容为自制：未经作者允许，禁止转载",
+)
+DOUYIN_DECLARATIONS = (
+    "内容由AI生成", "内容为个人观点或见解", "内容为转载信息", "内容含营销推广信息",
+    "虚构演绎，仅供娱乐", "无需添加自主声明",
+)
 AI_DECLARATIONS = {
     "kuaishou": KUAISHOU_DECLARATIONS[0],
     "douyin": DOUYIN_DECLARATIONS[0],
@@ -26,7 +41,7 @@ FIELDS = {
     "login_identity_verification": ("登录时认证", "no"),
     "allow_download": ("允许下载", "no"),
     "originality": ("原创标识", "yes"),
-    "author_declaration": ("作者声明", NONE),
+    "author_declaration": ("创作声明", NONE),
     "multi_device_online": ("允许多端在线", NONE),
     "cover_aspect_ratio": ("封面宽高比", "2.35:1"),
     "source_declaration": ("内容来源声明", WECHAT_DEFAULT_SOURCE_DECLARATION),
@@ -34,10 +49,12 @@ FIELDS = {
 }
 MULTI_DEVICE_DEFAULTS = {"tencent": "no", "wechat": "yes", "kuaishou": "yes"}
 ENUMS = {
-    "wechat": {"cover_aspect_ratio": ("2.35:1",), "source_declaration": WECHAT_SOURCE_DECLARATIONS},
+    "wechat": {"cover_aspect_ratio": ("2.35:1",), "source_declaration": WECHAT_SOURCE_DECLARATIONS,
+               "author_declaration": WECHAT_DECLARATIONS},
     "kuaishou": {"allow_download": DOWNLOAD, "author_declaration": KUAISHOU_DECLARATIONS},
     "douyin": {"allow_download": DOWNLOAD, "author_declaration": DOUYIN_DECLARATIONS},
-    "tencent": {"originality": ORIGINALITY, "author_declaration": (AI_DECLARATIONS["tencent"],)},
+    "tencent": {"originality": ORIGINALITY, "author_declaration": TENCENT_DECLARATIONS},
+    "bilibili": {"author_declaration": BILIBILI_DECLARATIONS},
     "zhihu": {"originality": ORIGINALITY, "author_declaration": ZHIHU_VIDEO_MARKS},
     "alipay": {"author_declaration": (AI_DECLARATIONS["alipay"],)},
 }
@@ -55,6 +72,8 @@ def field_options(platform, field):
         return WECHAT_SOURCE_DECLARATIONS
     if field == "multi_device_online":
         return (NONE, "yes", "no")
+    if field == "author_declaration" and platform in {"wechat", "tencent", "bilibili", "kuaishou", "douyin"}:
+        return ENUMS[platform][field]
     return (NONE, *ENUMS.get(platform, {}).get(field, ()))
 
 

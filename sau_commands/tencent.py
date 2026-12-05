@@ -21,6 +21,7 @@ from sau_commands.arguments import (
     resolve_account_file,
     schedule_value,
 )
+from utils.video_platform_options import TENCENT_DECLARATIONS
 
 from utils.login_qrcode import WEB_LOGIN_QR_ENV, web_login_qrcode_options
 
@@ -53,7 +54,9 @@ def register(platform_parsers):
     tencent_upload_video_parser.add_argument("--collection", default=None, help="Optional collection name to add the work into (must already exist)")
     tencent_upload_video_parser.add_argument("--claim-original", action="store_true", help="Explicitly claim original content")
     tencent_upload_video_parser.add_argument("--originality-state", choices=("yes", "no"))
-    tencent_upload_video_parser.add_argument("--author-declaration", choices=("none", "含AI生成内容"), default="含AI生成内容")
+    tencent_upload_video_parser.add_argument(
+        "--author-declaration", choices=("none", *TENCENT_DECLARATIONS), default="含AI生成内容",
+    )
     add_runtime_flags(tencent_upload_video_parser)
 
 

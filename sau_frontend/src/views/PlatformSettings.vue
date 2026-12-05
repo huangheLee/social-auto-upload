@@ -3,7 +3,6 @@
     <el-alert v-if="visibleError" :title="visibleError" type="error" :closable="false" show-icon />
     <el-tabs v-model="activeTab" @tab-change="loadConstraints">
       <el-tab-pane label="平台差异总览" name="base">
-        <p class="platform-settings-note">发布页的选择会映射为各平台支持的选项。选择 AI 生成时使用平台对应的作者声明。「确认后发布」设为「需要」时，发布队列会显示确认提醒。</p>
         <el-table :key="orderedColumns.map(field => field.key).join(',')" v-loading="loading"
           :data="orderedPlatforms" row-key="key" :row-class-name="platformRowClass"
           :cell-class-name="platformCellClass" border>
@@ -79,7 +78,11 @@ const highlightedSettingValues = {
 }
 const columnWidths = { platform: 140, login_identity_verification: 145, source_declaration: 145,
   multi_device_online: 150, cover_aspect_ratio: 145 }
-const columns = computed(() => [{ key: 'platform', label: '平台' }, ...fields.value])
+const columns = computed(() => [
+  { key: 'platform', label: '平台' },
+  ...fields.value.filter(field => field.key !== 'source_declaration' && field.key !== 'cover_aspect_ratio')
+    .map(field => field.key === 'author_declaration' ? { ...field, label: '创作声明' } : field),
+])
 const rowOrder = useListOrder('platform-settings:rows', platforms, row => row.key)
 const columnOrder = useListOrder('platform-settings:columns', columns, field => field.key)
 const orderedPlatforms = rowOrder.items

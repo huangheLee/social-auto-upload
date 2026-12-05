@@ -1,5 +1,5 @@
 <template>
-  <div class="setting-cell">
+  <div class="setting-cell" :class="{ 'setting-cell-muted': mutedValues.includes(value) }">
     <span :class="{ muted: mutedValues.includes(value), highlighted: highlightValues.includes(value) }">{{ displayLabel ?? options.find(option => option.value === value)?.label }}</span>
     <el-dropdown v-if="editable && options.length > 1" class="setting-editor" trigger="click" :disabled="disabled"
       @command="emit('change', $event)">
@@ -40,6 +40,7 @@ const emit = defineEmits(['change'])
 .muted { color: var(--el-text-color-secondary); }
 .highlighted { color: var(--el-color-primary); font-weight: 650; }
 .setting-editor { flex: none; opacity: 0; }
+.setting-cell-muted .setting-editor { opacity: 1; }
 .setting-cell:hover .setting-editor, .setting-editor:focus-within { opacity: 1; }
 .edit-setting { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--el-color-primary); cursor: pointer; }
 .edit-setting:disabled { cursor: default; color: var(--el-text-color-secondary); }
