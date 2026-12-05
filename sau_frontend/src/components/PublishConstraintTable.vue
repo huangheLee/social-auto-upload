@@ -4,8 +4,10 @@
     <div v-for="group in groups" :key="group.key" class="field-group">
       <h3 class="field-group-title">
         {{ group.label }}
-        <el-button v-if="canManageSharedSettings && ['source', 'author'].includes(group.key)" size="small"
+        <el-button v-if="canManageSharedSettings && group.key === 'source'" size="small"
           @click="addValue(group.key)">添加平台取值</el-button>
+        <el-button v-if="canManageSharedSettings && group.key === 'author'" size="small"
+          @click="addUnifiedAuthorValue">添加平台取值</el-button>
         <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
           :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
         <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
@@ -15,7 +17,7 @@
         <table class="constraint-table">
           <thead>
           <tr>
-            <th scope="col">发布字段</th>
+            <th scope="col">{{ group.key === 'author' || group.key === 'collection' ? '平台取值' : '发布字段' }}</th>
             <th v-for="platform in platforms" :key="platform.key" scope="col">{{ platform.label }}</th>
           </tr>
         </thead>
@@ -125,6 +127,7 @@ const storageKey = `sau.platform-field-rows:${props.kind}`
 const customRows = ref(readCustomRows())
 const mappingKey = `sau.platform-field-mappings:${props.kind}`
 const mappings = ref(readMappings())
+const authorMappings = ref({})
 
 function readCustomRows() {
   try {
@@ -157,9 +160,12 @@ function groupFor(key) {
 onActivated(async () => {
   loadError.value = ''
   try {
-    const [list, options] = await Promise.all([axios.get(endpoint), axios.get(endpoint + '/platform-options')])
+    const requests = [axios.get(endpoint), axios.get(endpoint + '/platform-options')]
+    if (props.kind === 'video') requests.push(axios.get((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings'))
+    const [list, options, authorResult] = await Promise.all(requests)
     collections.value = list.data.filter(row => row.kind === props.kind)
     collectionOptions.value = options.data.filter(row => row.kind === props.kind)
+    if (authorResult) authorMappings.value = authorResult.data
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '加载合集失败'
   }
@@ -182,7 +188,16 @@ function declarationFields(group) {
 
 function mappedRows(group) {
   if (group.key === 'collection') return []
-  if (!['source', 'author'].includes(group.key)) return []
+  if (group.key === 'author') {
+    const options = Object.fromEntries(platforms.value.map(platform => {
+      const field = platform.fields.find(item => ['author_declaration', 'declaration', 'video_mark'].includes(item.key))
+      return [platform.key, field?.choices || []]
+    }))
+    return Object.entries(authorMappings.value).map(([value, values]) => ({
+      key: value, sourceLabel: value, values, options, custom: true,
+    }))
+  }
+  if (group.key !== 'source') return []
   const fields = declarationFields(group)
   const options = Object.fromEntries(platforms.value.map(platform => {
     const field = platform.fields.find(item => fields.includes(item.key))
@@ -235,6 +250,15 @@ function setMapping(group, key, platform, value) {
       .catch(cause => { loadError.value = cause.response?.data?.error || '保存合集映射失败' })
     return
   }
+  if (group === 'author') {
+    const next = { ...authorMappings.value, [key]: { ...(authorMappings.value[key] || {}) } }
+    if (value) next[key][platform] = value
+    else delete next[key][platform]
+    axios.put((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings', next, config)
+      .then(({ data }) => { authorMappings.value = data })
+      .catch(cause => { loadError.value = cause.response?.data?.error || '保存作者声明映射失败' })
+    return
+  }
   persistMappings(group, key, platform, value)
 }
 
@@ -248,7 +272,30 @@ function addValue(group) {
   persistMappings(group, row.id, platform.key, row.value)
 }
 
+function addUnifiedAuthorValue() {
+  const value = window.prompt('输入统一发布平台的作者声明取值')
+  if (!value?.trim()) return
+  const label = value.trim()
+  if (authorMappings.value[label]) return
+  const next = { ...authorMappings.value, [label]: {} }
+  saving.value = true
+  axios.put((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings', next, config)
+    .then(({ data }) => { authorMappings.value = data })
+    .catch(cause => { loadError.value = cause.response?.data?.error || '保存统一作者声明失败' })
+    .finally(() => { saving.value = false })
+}
+
 function removeValue(group, key) {
+  if (group === 'author') {
+    const next = { ...authorMappings.value }
+    delete next[key]
+    saving.value = true
+    axios.put((import.meta.env.VITE_API_BASE_URL || '') + '/author-declaration-mappings', next, config)
+      .then(({ data }) => { authorMappings.value = data })
+      .catch(cause => { loadError.value = cause.response?.data?.error || '删除统一作者声明失败' })
+      .finally(() => { saving.value = false })
+    return
+  }
   saveCustomRows(customRows.value.filter(row => row.id !== key))
   const section = { ...(mappings.value[group] || {}) }
   delete section[key]

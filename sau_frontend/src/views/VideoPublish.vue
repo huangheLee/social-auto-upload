@@ -162,6 +162,13 @@
               <small v-if="collectionError" class="field-note missing">{{ collectionError }}</small>
               <small v-else-if="collectionId && platforms.length" class="field-note">{{ collectionSummary }}</small>
             </label>
+            <label v-if="authorDeclarationOptions.length" class="field" for="video-author-declaration">
+              <span>作者声明</span>
+              <el-select id="video-author-declaration" v-model="unifiedAuthorDeclaration" clearable
+                :disabled="submitting" placeholder="选择统一作者声明">
+                <el-option v-for="value in authorDeclarationOptions" :key="value" :label="value" :value="value" />
+              </el-select>
+            </label>
           </div>
           <div class="settings-grid publish-overrides">
             <div v-for="field in publishOverrideFields" :key="field.key" class="field">
@@ -249,6 +256,9 @@ const accounts = ref([])
 const groups = ref([])
 const platforms = ref([])
 const collectionId = ref()
+const unifiedAuthorDeclaration = ref('')
+const authorDeclarationMappings = ref({})
+const authorDeclarationOptions = computed(() => Object.keys(authorDeclarationMappings.value))
 const publishOverrideFields = [
   { key: 'allow_download', label: '允许下载' },
   { key: 'originality', label: '原创标识' },
@@ -594,6 +604,7 @@ async function submit() {
     groups: groupIds.value,
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
     collection_id: collectionId.value || null,
+    author_declaration: unifiedAuthorDeclaration.value,
     publish_overrides: publishOverrides,
     rows: rows.value.map(row => ({
       title: row.title.trim(), author: row.author.trim(), desc: row.description,
@@ -645,7 +656,11 @@ onActivated(async () => {
     collectionError.value = cause.response?.data?.error || '加载本地合集失败'
   })
   try {
-    const { data } = await axios.get(api + '/catalog')
+    const [catalogResult, mappingResult] = await Promise.all([
+      axios.get(api + '/catalog'), axios.get(api + '/author-declaration-mappings'),
+    ])
+    const data = catalogResult.data
+    authorDeclarationMappings.value = mappingResult.data
     options.value = data.filter(item => item.enabled !== false).flatMap(item => {
       const configuration = item.actions.find(action => action.key === 'upload-video')
       return configuration ? [{ key: item.key, label: item.label, video: configuration }] : []

@@ -315,6 +315,35 @@ def list_collection_platform_options():
         ])
 
 
+@web.get("/author-declaration-mappings")
+def list_author_declaration_mappings():
+    with collection_database(BASE_DIR) as connection:
+        return jsonify({
+            row["unified_value"]: json.loads(row["mappings"])
+            for row in connection.execute("SELECT unified_value, mappings FROM author_declaration_mappings")
+        })
+
+
+@web.put("/author-declaration-mappings")
+def save_author_declaration_mappings():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or any(
+        not isinstance(source, str) or not source.strip() or not isinstance(mapping, dict)
+        or any(not isinstance(platform, str) or not isinstance(value, str) for platform, value in mapping.items())
+        for source, mapping in body.items()
+    ):
+        return jsonify(error="作者声明映射格式无效"), 400
+    with collection_database(BASE_DIR) as connection:
+        connection.execute("DELETE FROM author_declaration_mappings")
+        connection.executemany(
+            "INSERT INTO author_declaration_mappings (unified_value, mappings) VALUES (?, ?)",
+            [(source.strip(), json.dumps(mapping, ensure_ascii=False)) for source, mapping in body.items()],
+        )
+    return jsonify(body)
+
+
 @web.put("/collections/platform-options/<kind>/<platform>")
 def save_collection_platform_options(kind, platform):
     if request.headers.get("X-SAU-Web") != "1":
@@ -2137,6 +2166,26 @@ def submit_video_batch():
             video_platform_preferences(key for key, command in commands.items() if "upload-video" in command.choices),
             config.get("publish_overrides", {}),
         )
+        unified_author_declaration = config.get("author_declaration", "")
+        if not isinstance(unified_author_declaration, str):
+            raise ValueError("统一作者声明无效")
+        if unified_author_declaration:
+            with collection_database(BASE_DIR) as connection:
+                declaration_row = connection.execute(
+                    "SELECT mappings FROM author_declaration_mappings WHERE unified_value = ?",
+                    (unified_author_declaration,),
+                ).fetchone()
+            if not declaration_row:
+                raise ValueError(f"统一作者声明「{unified_author_declaration}」不存在")
+            declaration_mappings = json.loads(declaration_row["mappings"])
+            for platform in config.get("platforms", []):
+                if platform in preferences and len(field_options(platform, "author_declaration")) > 1:
+                    mapped = declaration_mappings.get(platform)
+                    if not mapped:
+                        raise ValueError(f"统一作者声明「{unified_author_declaration}」未设置{PLATFORM_NAMES.get(platform, platform)}映射")
+                    if mapped not in field_options(platform, "author_declaration"):
+                        raise ValueError(f"统一作者声明「{unified_author_declaration}」的{PLATFORM_NAMES.get(platform, platform)}映射值无效")
+                    preferences[platform]["author_declaration"] = mapped
         publish_rules = stored_publish_rules()
         for index, row in enumerate(rows if rows is not None else [{}]):
             row_number = index + 1 if rows is not None else None

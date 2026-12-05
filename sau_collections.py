@@ -27,6 +27,12 @@ def collection_database(base):
                 PRIMARY KEY (kind, platform)
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS author_declaration_mappings (
+                unified_value TEXT PRIMARY KEY,
+                mappings TEXT NOT NULL
+            )
+        """)
         yield connection
 
 
