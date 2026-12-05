@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -5,6 +6,48 @@ from uploader.douyin_uploader import main as douyin
 
 
 class DouyinLoginTests(unittest.IsolatedAsyncioTestCase):
+    async def test_login_navigation_retries_and_preserves_browser_view(self):
+        for retry_succeeds in (True, False):
+            with self.subTest(retry_succeeds=retry_succeeds):
+                await self.check_login_navigation_retry(retry_succeeds)
+
+    async def check_login_navigation_retry(self, retry_succeeds):
+        page = Mock(url="https://creator.douyin.com/", is_closed=Mock(return_value=False))
+        page.goto = AsyncMock(side_effect=[asyncio.TimeoutError(), None if retry_succeeds else asyncio.TimeoutError()])
+        context = Mock(new_page=AsyncMock(return_value=page), add_init_script=AsyncMock(),
+                       close=AsyncMock(), storage_state=AsyncMock())
+        browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
+        manager = Mock()
+        manager.__aenter__ = AsyncMock(return_value=Mock(chromium=Mock(launch=AsyncMock(return_value=browser))))
+        manager.__aexit__ = AsyncMock(return_value=False)
+        with patch.dict(douyin.os.environ, {}, clear=True), patch.object(
+            douyin, "async_playwright", return_value=manager,
+        ), patch.object(douyin, "start_login_view") as view, patch.object(
+            douyin, "_save_douyin_qrcode", AsyncMock(return_value={"image_path": ""}),
+        ) as save_qr, patch.object(
+            douyin, "_wait_for_douyin_login", AsyncMock(return_value={"success": True, "qrcode": None}),
+        ):
+            async def navigate(*args, **kwargs):
+                view.assert_called_once_with(page, "douyin")
+                return await go_to(*args, **kwargs)
+
+            go_to = page.goto
+            page.goto = navigate
+            result = await douyin.douyin_cookie_gen("account.json")
+
+        self.assertEqual(go_to.await_count, 2)
+        go_to.assert_awaited_with("https://creator.douyin.com/", wait_until="commit", timeout=25000)
+        self.assertEqual(result["success"], retry_succeeds)
+        if retry_succeeds:
+            save_qr.assert_awaited_once()
+            context.storage_state.assert_awaited_once_with(path="account.json")
+        else:
+            save_qr.assert_not_awaited()
+            self.assertEqual(result["status"], "timeout")
+            self.assertIn("打开抖音创作者中心登录页", result["message"])
+        context.close.assert_awaited_once()
+        browser.close.assert_awaited_once()
+
     async def test_container_login_sets_fullscreen_before_capturing_scan_page(self):
         from utils.login_browser_view import LoginScreen
 

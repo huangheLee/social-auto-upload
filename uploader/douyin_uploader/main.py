@@ -230,45 +230,28 @@ async def douyin_setup(account_file, handle=False, return_detail=False, qrcode_c
 
 
 async def _extract_douyin_qrcode_src(page: Page) -> str:
-    # 等待登录控件由 SPA 挂载。
-    scan_login_tab = page.get_by_text("扫码登录", exact=True).first
-    # attached 状态：DOM 里出现即可，不要求 visible/渲染完整，避免 race
-    await scan_login_tab.wait_for(state="attached", timeout=60000)
-
-    # 新版抖音创作者中心 (single_tab + animate_qrcode_container) 不再用 aria-label="二维码"。
-    # 按优先级兜底多个 selector，至少一个能命中即可。
-    qrcode_selectors = [
-        'div#animate_qrcode_container img[src^="data:image"]',
-        'div[class*="animate_qrcode_container"] img[src^="data:image"]',
-        'div[class*="scan_qrcode_login_content"] img[src^="data:image"]',
-        'img[aria-label="二维码"]',
-    ]
-    last_err: Exception | None = None
-    for sel in qrcode_selectors:
-        qrcode_img = page.locator(sel).filter(visible=True).first
+    qrcode_img = page.locator(
+        'div#animate_qrcode_container img[src^="data:image/"], '
+        'div[class*="animate_qrcode_container"] img[src^="data:image/"], '
+        'div[class*="scan_qrcode_login_content"] img[src^="data:image/"], '
+        'img[aria-label="二维码"][src^="data:image/"]'
+    ).filter(visible=True).first
+    src = await qrcode_img.get_attribute("src", timeout=25000)
+    if not src:
+        raise RuntimeError("抖音登录二维码没有可读取的图片")
+    if os.environ.get(LOGIN_BROWSER_ENV):
         try:
-            await qrcode_img.wait_for(state="visible", timeout=10000)
-        except Exception as e:
-            last_err = e
-            continue
-        src = await qrcode_img.get_attribute("src")
-        if src:
-            if os.environ.get(LOGIN_BROWSER_ENV):
-                try:
-                    await qrcode_img.evaluate("""image => {
-                        const root = document.documentElement;
-                        if (!root.dataset.sauScanZoom && root.scrollWidth > root.clientWidth + 24) {
-                            root.dataset.sauScanZoom = '1';
-                            root.style.zoom = Math.max(0.6, root.clientWidth / root.scrollWidth);
-                        }
-                        image.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-                    }""", timeout=1500)
-                except (PlaywrightError, TimeoutError):
-                    pass
-            return src
-        last_err = RuntimeError(f"selector {sel} 命中但 src 为空")
-
-    raise RuntimeError(f"未获取到抖音登录二维码地址 (last_err={last_err})")
+            await qrcode_img.evaluate("""image => {
+                const root = document.documentElement;
+                if (!root.dataset.sauScanZoom && root.scrollWidth > root.clientWidth + 24) {
+                    root.dataset.sauScanZoom = '1';
+                    root.style.zoom = Math.max(0.6, root.clientWidth / root.scrollWidth);
+                }
+                image.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+            }""", timeout=1500)
+        except (PlaywrightError, TimeoutError, asyncio.TimeoutError):
+            pass
+    return src
 
 
 async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_path: Path | None = None,
@@ -276,8 +259,10 @@ async def _save_douyin_qrcode(page: Page, account_file: str, previous_qrcode_pat
     # 提取二维码 src 仅为了保存/终端显示；定位不到时不致命——有头浏览器里二维码可见，直接扫码即可
     try:
         qrcode_src = qrcode_src or await _extract_douyin_qrcode_src(page)
-    except Exception as exc:
-        douyin_logger.warning(_msg("😵", f"没定位到二维码元素（{str(exc)[:50]}）——请直接在弹出的浏览器里扫码，继续等登录跳转"))
+    except (PlaywrightError, RuntimeError, TimeoutError, asyncio.TimeoutError) as exc:
+        detail = str(exc).strip().partition("\n")[0] or type(exc).__name__
+        location = "工作台的登录浏览器画面" if os.environ.get(LOGIN_BROWSER_ENV) else "登录浏览器"
+        douyin_logger.warning(_msg("⚠️", f"读取抖音二维码失败（{detail}），可在{location}中扫码，任务继续等待登录"))
         return {"image_path": "", "image_data_url": ""}
     qrcode_path = save_data_url_image(qrcode_src, build_login_qrcode_path(account_file))
     if previous_qrcode_path and previous_qrcode_path != qrcode_path:
@@ -570,44 +555,61 @@ async def douyin_cookie_gen(
     cdp_url: str | None = None,
 ):
     async with async_playwright() as playwright:
+        browser = context = page = qrcode_path = None
         native_window = False
-        if cdp_url:
-            browser = await playwright.chromium.connect_over_cdp(cdp_url)
-            context = browser.contexts[0] if browser.contexts else await browser.new_context()
-            should_close_context = False
-        else:
-            options = web_login_launch_options(
-                use_container_display=True, headless=headless, channel="chromium",
-            )
-            native_window = bool(os.environ.get(LOGIN_BROWSER_ENV) and not options["headless"])
-            if native_window:
-                options["args"] = ["--kiosk", "--force-device-scale-factor=1", f"--class={DOUYIN_WINDOW_CLASS}"]
-            if os.environ.get(LOGIN_BROWSER_ENV):
-                mode = "无头" if options["headless"] else "有头"
-                douyin_logger.info(_msg("🌐", f"抖音登录正在使用{mode} Chromium"))
-            browser = await playwright.chromium.launch(**options)
-            context = await browser.new_context(no_viewport=True) if native_window else await browser.new_context()
-            should_close_context = True
-        context = await set_init_script(context)
-        if os.environ.get(LOGIN_BROWSER_ENV):
-            await context.add_init_script(f"({DOUYIN_INPUT_OBSERVER})();")
-        qrcode_path = None
+        should_close_context = not cdp_url
         result = _build_login_result(False, "failed", "抖音登录失败", account_file)
+        stage = "启动登录浏览器"
         try:
+            if cdp_url:
+                browser = await playwright.chromium.connect_over_cdp(cdp_url)
+            else:
+                options = web_login_launch_options(
+                    use_container_display=True, headless=headless, channel="chromium",
+                )
+                native_window = bool(os.environ.get(LOGIN_BROWSER_ENV) and not options["headless"])
+                if native_window:
+                    options["args"] = ["--kiosk", "--force-device-scale-factor=1", f"--class={DOUYIN_WINDOW_CLASS}"]
+                if os.environ.get(LOGIN_BROWSER_ENV):
+                    mode = "无头" if options["headless"] else "有头"
+                    douyin_logger.info(_msg("🌐", f"抖音登录正在使用{mode} Chromium"))
+                browser = await playwright.chromium.launch(**options)
+            stage = "创建登录页面"
+            if cdp_url and browser.contexts:
+                context = browser.contexts[0]
+            else:
+                context = await browser.new_context(no_viewport=True) if native_window else await browser.new_context()
+            context = await set_init_script(context)
+            if os.environ.get(LOGIN_BROWSER_ENV):
+                await context.add_init_script(f"({DOUYIN_INPUT_OBSERVER})();")
             page = await context.new_page()
-            await page.goto("https://creator.douyin.com/", wait_until="domcontentloaded", timeout=45000)
             if native_window:
                 fitted = False
                 try:
                     fitted = await asyncio.wait_for(_fit_douyin_login_window(page), timeout=5)
-                except (OSError, PlaywrightError, TimeoutError):
+                except (OSError, PlaywrightError, TimeoutError, asyncio.TimeoutError):
                     pass
                 if not fitted:
                     douyin_logger.warning(_msg("⚠️", "抖音登录窗口未能切换全屏，将继续捕获虚拟屏幕"))
             start_login_view(page, "douyin")
+
+            stage = "打开抖音创作者中心登录页"
+            douyin_logger.info(_msg("🌐", f"正在{stage}"))
+            try:
+                response = await page.goto("https://creator.douyin.com/", wait_until="commit", timeout=25000)
+            except (PlaywrightTimeoutError, TimeoutError, asyncio.TimeoutError):
+                if page.is_closed():
+                    raise
+                douyin_logger.warning(_msg("⚠️", "抖音登录页首次连接超时，正在重试一次"))
+                response = await page.goto("https://creator.douyin.com/", wait_until="commit", timeout=25000)
+            if response is not None and response.status >= 400:
+                raise RuntimeError(f"创作者中心返回 HTTP {response.status}")
+            stage = "读取登录二维码"
+            douyin_logger.info(_msg("🔍", "登录页已响应，正在等待二维码"))
             qrcode_info = await _save_douyin_qrcode(page, account_file, qrcode_callback=qrcode_callback)
             qrcode_path = Path(qrcode_info["image_path"]) if qrcode_info.get("image_path") else None
             douyin_logger.info(_msg("🧍", f"请扫码，正在等待登录完成（扫码等待时间 {poll_interval * max_checks} 秒）"))
+            stage = "等待扫码并验证登录"
             result = await _wait_for_douyin_login(
                 page,
                 account_file,
@@ -620,18 +622,26 @@ async def douyin_cookie_gen(
             if result["qrcode"] and result["qrcode"].get("image_path"):
                 qrcode_path = Path(result["qrcode"]["image_path"])
             if result["success"]:
+                stage = "保存登录会话"
                 await context.storage_state(path=account_file)
+        except (PlaywrightTimeoutError, TimeoutError, asyncio.TimeoutError):
+            result = _build_login_result(False, "timeout", f"抖音登录在「{stage}」阶段超时", account_file,
+                                         current_url=page.url if page is not None else "")
         except Exception as exc:
-            message = str(exc).strip() or f"抖音登录过程中发生 {type(exc).__name__}"
-            result = _build_login_result(False, "failed", message, account_file, current_url=page.url if "page" in locals() else "")
+            detail = str(exc).strip() or type(exc).__name__
+            result = _build_login_result(False, "failed", f"抖音登录在「{stage}」阶段失败：{detail}", account_file,
+                                         current_url=page.url if page is not None else "")
         finally:
             if remove_qrcode_file(qrcode_path):
                 douyin_logger.info(_msg("🧹", f"临时二维码文件已清理: {qrcode_path}"))
             if not result["success"]:
                 douyin_logger.error(_msg("😢", f"登录失败: {result['message']}"))
-            if should_close_context:
-                await context.close()
-            await browser.close()
+            for resource in (context if should_close_context else None, browser):
+                if resource is not None:
+                    try:
+                        await asyncio.wait_for(resource.close(), timeout=5)
+                    except (PlaywrightError, TimeoutError, asyncio.TimeoutError) as exc:
+                        douyin_logger.warning(_msg("⚠️", f"关闭抖音登录浏览器资源失败（{type(exc).__name__}）"))
         return result
 
 
