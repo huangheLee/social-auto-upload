@@ -70,8 +70,12 @@ class TaskBrowserDiagnostics:
 
     async def capture(self, page):
         frame_html = []
-        for frame in page.frames[:3]:
-            route = urlsplit(frame.url)
+        frames = [(frame, urlsplit(frame.url)) for frame in page.frames]
+        if not frames:
+            return
+        top_host = frames[0][1].hostname
+        frames.sort(key=lambda item: item[1].hostname != top_host)
+        for frame, route in frames[:3]:
             if route.scheme not in {"http", "https"} or not route.hostname:
                 continue
             try:

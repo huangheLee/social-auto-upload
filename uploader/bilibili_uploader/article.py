@@ -17,13 +17,14 @@ EDITOR_ORIGIN = "https://member.bilibili.com"
 CREATOR_HOME = EDITOR_ORIGIN + "/platform/home"
 TITLE_EDITOR = 'textarea.title-input__inner, textarea[placeholder^="请输入标题"]'
 BODY_EDITOR = '.editor-container .eva3-editor[contenteditable="true"]'
-ARTICLE_ENTRY = re.compile(r"^(?:专栏投稿|图文投稿|写文章|新建文章|新建专栏|专栏|图文)$")
+ARTICLE_TAB = re.compile(r"^(?:专栏投稿|图文投稿|专栏|图文)$")
+NEW_ARTICLE = re.compile(r"^(?:写文章|写专栏|新建(?:文章|专栏|图文|稿件)?|创建(?:新)?(?:文章|专栏|图文)|开始创作)$")
 
 
 async def wait_for_article_editor(page, timeout=35):
     clock = asyncio.get_running_loop().time
     deadline = clock() + timeout
-    visited = set()
+    completed_steps = set()
     tracked = {page}
     while clock() < deadline:
         for candidate in reversed(page.context.pages):
@@ -42,26 +43,34 @@ async def wait_for_article_editor(page, timeout=35):
                     if await frame.locator(TITLE_EDITOR).is_visible() and await frame.locator(BODY_EDITOR).is_visible():
                         print(f"B 站专栏编辑器已就绪 · {address.path}", flush=True)
                         return frame
-                    if address.path.rstrip("/") == "/platform/home":
+                    path = address.path.rstrip("/")
+                    if path == "/platform/home":
+                        step = "投稿入口"
                         entries = await frame.locator("#nav_upload_btn:visible").all()
-                    elif address.path.startswith("/platform/upload"):
-                        entries = await frame.get_by_text(ARTICLE_ENTRY).filter(visible=True).all()
+                    elif path in {"/platform/upload/text/new-article", "/york/read-draft"}:
+                        step = "新建稿件"
+                        entries = await frame.get_by_text(NEW_ARTICLE).filter(visible=True).all()
+                    elif path == "/platform/upload" or path.startswith("/platform/upload/video"):
+                        step = "专栏标签"
+                        entries = await frame.get_by_text(ARTICLE_TAB).filter(visible=True).all()
                     else:
                         continue
-                    for entry in entries:
+                    if entries and step not in completed_steps:
+                        entry = entries[0]
                         name = (await entry.inner_text(timeout=1000)).strip()
-                        key = (candidate, address.path, name)
-                        if key not in visited:
-                            visited.add(key)
-                            await entry.click(timeout=3000)
-                            print(f"已点击 B 站创作者中心「{name}」 · {address.path}", flush=True)
-                            break
+                        await entry.click(timeout=3000)
+                        completed_steps.add(step)
+                        print(f"已点击 B 站创作者中心「{name}」 · {address.path}", flush=True)
                 except BrowserError:
                     if candidate.is_closed():
                         continue
         await asyncio.sleep(0.25)
     urls = [urlsplit(frame.url) for candidate in page.context.pages for frame in candidate.frames]
     paths = ", ".join(f"{url.hostname}{url.path}" for url in urls if url.hostname and url.hostname.endswith(".bilibili.com"))
+    if "新建稿件" not in completed_steps and any(
+        url.path.rstrip("/") == "/york/read-draft" for url in urls if url.hostname == "member.bilibili.com"
+    ):
+        raise RuntimeError(f"B 站已打开专栏草稿页，但未找到可用的「新建文章」入口（页面及 iframe：{paths}）")
     raise RuntimeError(f"B 站专栏编辑器加载超时，未发现标题和正文控件（页面及 iframe：{paths or '未加载'}）")
 
 
