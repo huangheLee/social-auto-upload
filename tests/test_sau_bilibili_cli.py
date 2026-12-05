@@ -12,50 +12,42 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import sau_cli
-from uploader.bilibili_uploader.article import CREATIVE_API, UPLOAD_IMAGE_API, submit_article, upload_article_image
+from uploader.bilibili_uploader.article import choose_image, read_article_cookies
 
 
-class BilibiliCliTests(unittest.TestCase):
-    def test_article_image_uses_multipart_and_reports_412(self):
+class BilibiliArticleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_image_is_passed_to_file_chooser_from_editor(self):
+        from contextlib import asynccontextmanager
+
+        control = Mock(click=AsyncMock())
+        file_chooser = Mock(set_files=AsyncMock())
+
+        @asynccontextmanager
+        async def open_chooser(*, timeout):
+            self.assertEqual(timeout, 8000)
+            yield SimpleNamespace(value=asyncio.sleep(0, result=file_chooser))
+
+        page = Mock(expect_file_chooser=open_chooser)
+        local = page.get_by_text.return_value.filter.return_value.first
+        local.wait_for = AsyncMock()
+        local.click = AsyncMock()
+        await choose_image(page, control, Path("photo.png"), menu=True)
+        control.click.assert_awaited_once()
+        local.click.assert_awaited_once()
+        file_chooser.set_files.assert_awaited_once_with("photo.png")
+
+    def test_article_browser_uses_existing_biliup_session(self):
         with tempfile.TemporaryDirectory() as directory:
-            image = Path(directory) / "封面.webp"
-            image.write_bytes(b"image")
-
-            def post(url, *, files, data, **kwargs):
-                name, stream, mime = files["file_up"]
-                self.assertEqual(url, UPLOAD_IMAGE_API)
-                self.assertEqual((name, stream.read(), mime), (image.name, b"image", "image/webp"))
-                self.assertEqual(data, {"csrf": "csrf", "biz": "new_dyn", "category": "daily"})
-                return Mock(status_code=412)
-
-            session = Mock(post=Mock(side_effect=post))
-            with self.assertRaisesRegex(RuntimeError, "HTTP 412"):
-                upload_article_image(session, image, "csrf")
-            session.post.assert_called_once()
-
-    def test_article_submission_keeps_inline_images_and_submits_saved_draft(self):
-        with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
-            account = base / "account.json"
+            account = Path(directory) / "account.json"
             account.write_text(json.dumps({"cookie_info": {"cookies": [
                 {"name": "SESSDATA", "value": "session"}, {"name": "bili_jct", "value": "csrf"},
             ]}}), encoding="utf-8")
-            body = base / "article.html"
-            body.write_text('<p>正文开头</p><img src="photo.png" alt="配图"><p>正文结尾</p>', encoding="utf-8")
-            cover = base / "photo.png"
-            cover.write_bytes(b"image")
-            with patch("uploader.bilibili_uploader.article.article_request", side_effect=[
-                {"image_url": "http://i0.hdslb.com/photo.png"}, {"aid": 11}, {"view_url": "https://www.bilibili.com/read/cv12"},
-            ]) as send:
-                submit_article(account, title="测试标题", content_file=body, cover=cover, category=34)
-            image, draft, publication = send.call_args_list
-            self.assertEqual(image.args[1], UPLOAD_IMAGE_API)
-            self.assertEqual(draft.args[1], CREATIVE_API + "draft/addupdate")
-            self.assertEqual(draft.kwargs["content"], '<p>正文开头</p><img src="https://i0.hdslb.com/photo.png" alt="配图"><p>正文结尾</p>')
-            self.assertEqual(draft.kwargs["banner_url"], "https://i0.hdslb.com/photo.png")
-            self.assertEqual(publication.args[1], CREATIVE_API + "article/submit")
-            self.assertEqual(publication.kwargs["aid"], 11)
+            cookies = read_article_cookies(account)
+        self.assertEqual({item["name"] for item in cookies}, {"SESSDATA", "bili_jct"})
+        self.assertTrue(all(item["domain"] == ".bilibili.com" and item["secure"] for item in cookies))
 
+
+class BilibiliCliTests(unittest.TestCase):
     def test_build_parser_accepts_bilibili_login(self):
         parser = sau_cli.build_parser()
         args = parser.parse_args(["bilibili", "login", "--account", "creator"])

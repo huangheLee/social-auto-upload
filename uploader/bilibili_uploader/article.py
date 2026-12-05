@@ -1,116 +1,165 @@
-"""Submit a Bilibili column using the account's existing web session."""
-from html import escape
+"""Publish a column through Bilibili's creator editor."""
 import json
-from mimetypes import guess_type
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
+from uuid import uuid4
 
-import requests
+from patchright.async_api import TimeoutError as BrowserTimeoutError, async_playwright, expect
 
+from conf import LOCAL_CHROME_PATH
 from utils.article_render import load_article
+from utils.login_browser_view import start_task_browser_view
 
-CREATIVE_API = "https://api.bilibili.com/x/article/creative/"
-UPLOAD_IMAGE_API = "https://api.bilibili.com/x/dynamic/feed/draw/upload_bfs"
-ARTICLE_EDITOR = "https://member.bilibili.com/platform/upload/text"
-
-
-def article_categories():
-    try:
-        response = requests.get("https://api.bilibili.com/x/article/categories", timeout=8)
-        response.raise_for_status()
-        payload = response.json()
-        if payload["code"] != 0:
-            raise ValueError("分类接口返回错误")
-        return [
-            {"id": child["id"], "label": f"{group['name']} / {child['name']}"}
-            for group in payload["data"] for child in group.get("children") or []
-        ]
-    except (requests.RequestException, TypeError, KeyError, ValueError) as exc:
-        raise RuntimeError("暂时无法读取 B 站专栏分类") from exc
+ARTICLE_EDITOR = "https://member.bilibili.com/platform/article/text/new"
+EDITOR_ORIGIN = "https://member.bilibili.com"
+BODY_EDITOR = '.editor-container .eva3-editor[contenteditable="true"]'
 
 
-def article_request(session, url, *, files=None, **data):
-    try:
-        response = session.post(url, data=data, files=files, timeout=30, allow_redirects=False)
-        if response.status_code == 412:
-            raise RuntimeError("B 站拒绝了专栏请求（HTTP 412），请在创作中心检查该账号能否正常投稿")
-        if response.status_code != 200:
-            raise RuntimeError(f"B 站专栏接口 HTTP {response.status_code}")
-        payload = response.json()
-    except (requests.RequestException, ValueError) as exc:
-        raise RuntimeError("未能读到 B 站专栏接口的响应，请先在创作中心核对稿件状态") from exc
-    if not isinstance(payload, dict):
-        raise RuntimeError("B 站专栏接口返回了无法识别的响应")
-    if payload.get("code") != 0:
-        raise RuntimeError(f"B 站专栏接口返回 {payload.get('code')}：{payload.get('message', '')}")
-    return payload.get("data") or {}
-
-
-def upload_article_image(session, image, csrf):
-    mime = guess_type(image.name)[0]
-    if mime not in {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"}:
-        raise ValueError(f"B 站不支持该图片格式：{image.name}")
-    with image.open("rb") as stream:
-        data = article_request(session, UPLOAD_IMAGE_API, csrf=csrf, biz="new_dyn", category="daily",
-                               files={"file_up": (image.name, stream, mime)})
-    url = data.get("image_url")
-    parsed = urlsplit(url) if isinstance(url, str) else None
-    if not parsed or parsed.scheme not in {"http", "https", ""} or not parsed.netloc:
-        raise RuntimeError(f"B 站未返回图片地址：{image.name}")
-    return parsed._replace(scheme="https").geturl()
-
-
-def submit_article(account_file, *, title, content_file, category, cover=None, originality="none", prepare_only=False):
+def read_article_cookies(account_file):
     try:
         stored = json.loads(Path(account_file).read_text(encoding="utf-8"))
-        cookies = {cookie["name"]: cookie["value"] for cookie in stored["cookie_info"]["cookies"]}
-        csrf = cookies["bili_jct"]
-        if not csrf or not cookies["SESSDATA"]:
+        cookies = {item["name"]: item["value"] for item in stored["cookie_info"]["cookies"]}
+        if not cookies.get("bili_jct") or not cookies.get("SESSDATA"):
             raise ValueError("会话为空")
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise RuntimeError("B 站会话缺少网页投稿所需凭据，请重新扫码登录") from exc
-    if category <= 0:
-        raise ValueError("请输入有效的 B 站专栏分类 ID")
-    document = load_article(content_file)
-    cover = Path(cover).resolve() if cover else None
-    with requests.Session() as session:
-        session.headers.update({"Origin": "https://member.bilibili.com", "Referer": ARTICLE_EDITOR})
-        for name, value in cookies.items():
-            session.cookies.set(name, value, domain=".bilibili.com")
-        assets = {}
-        for image in dict.fromkeys([*document.images, *([cover] if cover else [])]):
-            role = "正文配图和封面" if image == cover and image in document.images else "封面" if image == cover else "正文配图"
-            print(f"正在上传 B 站专栏{role}：{image.name}", flush=True)
+    return [
+        {"name": name, "value": value, "domain": ".bilibili.com", "path": "/", "secure": True}
+        for name, value in cookies.items()
+    ]
+
+
+async def choose_image(page, control, image, *, menu=False):
+    async with page.expect_file_chooser(timeout=8000) as chooser:
+        await control.click(timeout=5000)
+        if menu:
+            local = page.get_by_text(re.compile(r"^(本地上传|上传本地图片|上传图片)$")).filter(visible=True)
             try:
-                assets[image] = upload_article_image(session, image, csrf)
-            except (OSError, RuntimeError, ValueError) as exc:
-                raise RuntimeError(f"B 站专栏{role}「{image.name}」上传失败，尚未创建草稿。{exc}") from exc
-        parts = []
-        image_attributes = iter(document.image_attributes)
-        for part in document.parts:
-            if isinstance(part, Path):
-                alt = escape(next(image_attributes).get("alt") or "", quote=True)
-                src = escape(assets[part], quote=True)
-                parts.append(f'<img src="{src}" alt="{alt}">')
+                await local.first.wait_for(state="visible", timeout=1200)
+            except BrowserTimeoutError:
+                pass
             else:
-                parts.append(part)
-        fields = {
-            "title": title.strip(), "content": "".join(parts), "category": category,
-            "original": int(originality == "original"), "reprint": int(originality == "repost"), "csrf": csrf,
+                await local.first.click(timeout=3000)
+    await (await chooser.value).set_files(str(image))
+
+
+async def select_marker(body, marker):
+    await body.evaluate("""(editor, marker) => {
+        editor.focus();
+        const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            const offset = node.textContent.indexOf(marker);
+            if (offset < 0) continue;
+            const range = document.createRange();
+            range.setStart(node, offset);
+            range.setEnd(node, offset + marker.length);
+            const selection = getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return;
         }
-        if cover:
-            fields["banner_url"] = assets[cover]
-        draft = article_request(session, CREATIVE_API + "draft/addupdate", **fields)
-        aid = draft.get("aid")
-        if not aid:
-            raise RuntimeError("B 站未返回专栏草稿 ID，请在创作中心核对")
-        draft_url = f"{ARTICLE_EDITOR}/edit?aid={aid}"
-        print(f"B 站专栏草稿已保存：{draft_url}", flush=True)
-        if prepare_only:
-            return
+        throw new Error('正文图片位置标记不存在');
+    }""", marker)
+
+
+async def fill_article(page, title, document, cover, originality):
+    heading = page.locator("textarea.title-input__inner")
+    body = page.locator(BODY_EDITOR)
+    await expect(heading).to_be_visible(timeout=25000)
+    await expect(body).to_be_visible(timeout=15000)
+    if (await heading.input_value()).strip() or (await body.inner_text()).strip() or await body.locator("img").count():
+        raise RuntimeError("B 站编辑器已载入非空稿件，请先在创作中心处理该稿件")
+
+    await heading.fill(title)
+    await expect(heading).to_have_value(title)
+    parts, images = [], []
+    for part in document.parts:
+        if isinstance(part, Path):
+            marker = f"SAU_BILI_IMAGE_{uuid4().hex}"
+            parts.append(marker)
+            images.append((marker, part))
+        else:
+            parts.append(part)
+    await page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=EDITOR_ORIGIN)
+    await body.click()
+    await page.evaluate("""async html => navigator.clipboard.write([
+        new ClipboardItem({'text/html': new Blob([html], {type: 'text/html'})})
+    ])""", "".join(parts))
+    await body.press("ControlOrMeta+V")
+    first_text = next(text.strip() for text in document.text if text.strip())
+    await expect(body).to_contain_text(first_text[:20], timeout=10000)
+
+    # Wait for a platform-hosted image before moving to the next marker.
+    uploaded = body.locator('img[src*=".hdslb.com/"], img[src*=".biliimg.com/"], img[src*=".bilibili.com/"]')
+    toolbar = page.locator("eva3-toolbar-image")
+    for index, (marker, source) in enumerate(images, 1):
+        print(f"正在通过 B 站编辑器上传正文配图 {index}/{len(images)}：{source.name}", flush=True)
         try:
-            result = article_request(session, CREATIVE_API + "article/submit", aid=aid, **fields)
-        except RuntimeError as exc:
-            raise RuntimeError(f"{exc}。稿件草稿：{draft_url}") from exc
-        link = result.get("view_url")
-        print(f"B 站专栏已提交平台审核{f' · {link}' if link else ''}。", flush=True)
+            await expect(body).to_contain_text(marker, timeout=10000)
+            count = await uploaded.count()
+            await select_marker(body, marker)
+            await body.press("Backspace")
+            await choose_image(page, toolbar, source, menu=True)
+            await expect(uploaded).to_have_count(count + 1, timeout=35000)
+            await expect(body).not_to_contain_text(marker)
+        except (AssertionError, BrowserTimeoutError) as exc:
+            raise RuntimeError(f"B 站正文配图「{source.name}」未在编辑器中上传完成") from exc
+
+    if cover:
+        print(f"正在通过 B 站编辑器上传封面：{cover.name}", flush=True)
+        await choose_image(page, page.locator(".select-cover .upload-button"), cover)
+        crop = page.locator(".vui_dialog--content:visible").filter(has_text="选择封面的截取位置")
+        await crop.get_by_role("button", name="确定", exact=True).click(timeout=10000)
+        await expect(crop).to_be_hidden(timeout=15000)
+        await expect(page.locator(".select-cover .upload-text").filter(has_text="添加封面")).to_be_hidden(timeout=20000)
+
+    if originality == "original":
+        declaration = page.get_by_role("checkbox", name=re.compile("声明此文章为原创"))
+        if not await declaration.locator('input[type="checkbox"]').is_checked():
+            await declaration.click(timeout=5000)
+        await expect(declaration.locator('input[type="checkbox"]')).to_be_checked()
+
+
+async def confirm_article(page, prepare_only):
+    footer = page.locator(".publish-footer")
+    label = "保存为草稿" if prepare_only else "发布"
+    result = re.compile(
+        r"^(?:草稿保存成功|保存草稿成功|保存为草稿成功|保存成功|已保存(?:为|到)?草稿)[！!。]?$"
+        if prepare_only else r"^(?:发布成功|投稿成功|提交成功|已提交审核|发布成功，?等待审核)[！!。]?$"
+    )
+    await footer.get_by_role("button", name=label, exact=True).click(timeout=10000)
+    status = page.get_by_text(result).filter(visible=True)
+    # Exclude article text itself from the result check.
+    outside_editor = status.and_(page.locator("body *:not(.eva3-editor, .eva3-editor *)"))
+    try:
+        await outside_editor.first.wait_for(state="visible", timeout=20000)
+    except BrowserTimeoutError as exc:
+        raise RuntimeError(f"已点击 B 站「{label}」，平台结果未确认，请先在创作中心核对稿件") from exc
+    print("B 站专栏草稿已保存。" if prepare_only else "B 站已确认接收专栏投稿。", flush=True)
+
+
+async def submit_article(account_file, *, title, content_file, cover=None, originality="none",
+                         prepare_only=False, headless=True):
+    document = load_article(content_file)
+    cookies = read_article_cookies(account_file)
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(
+            channel="chrome", executable_path=LOCAL_CHROME_PATH or None, headless=headless,
+        )
+        try:
+            context = await browser.new_context()
+            await context.add_cookies(cookies)
+            page = await context.new_page()
+            start_task_browser_view(page, "bilibili")
+            print("正在打开 B 站创作者中心专栏编辑器。", flush=True)
+            response = await page.goto(ARTICLE_EDITOR, wait_until="domcontentloaded", timeout=35000)
+            if urlsplit(page.url).netloc != "member.bilibili.com":
+                raise RuntimeError("B 站专栏编辑器跳转到了登录页，请在账号集成中重新扫码")
+            if response is not None and response.status >= 400:
+                raise RuntimeError(f"B 站专栏编辑器返回 HTTP {response.status}")
+            await fill_article(page, title.strip(), document, cover, originality)
+            await confirm_article(page, prepare_only)
+        finally:
+            await browser.close()

@@ -846,17 +846,16 @@ class WebWorkspaceTests(unittest.TestCase):
             (cookies / "bilibili_test.json").touch()
             catalog = self.client.get("/web/catalog").get_json()
             bilibili = next(platform for platform in catalog if platform["key"] == "bilibili")
-            self.assertIn("upload-article", {action["key"] for action in bilibili["actions"]})
+            action = next(action for action in bilibili["actions"] if action["key"] == "upload-article")
+            self.assertNotIn("category", {field["key"] for field in action["fields"]})
             config = {"mode": "article", "platforms": ["bilibili"], "groups": [0],
-                      "targets": [["bilibili", "test"]], "title": "测试专栏", "body": "正文",
-                      "advanced": {"bilibili": {"category": 34}}}
+                      "targets": [["bilibili", "test"]], "title": "测试专栏", "body": "正文"}
             response = self.client.post("/web/note-batches", headers=self.headers, data={
                 "confirmed": "1", "config": json.dumps(config),
             })
             self.assertEqual(response.status_code, 202, response.get_json())
             task, commands = thread.call_args.kwargs["args"][:2]
             self.assertEqual(commands[0][2][:2], ["bilibili", "upload-article"])
-            self.assertIn("--category=34", commands[0][2])
             task["temp"].cleanup()
 
     def test_multi_image_note_batch_checks_mode_body_and_images(self):

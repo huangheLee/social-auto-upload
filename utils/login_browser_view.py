@@ -331,7 +331,7 @@ async def serve_task_browser_view(page, directory, platform):
     frame = directory / TASK_BROWSER_FRAME
     temporary = directory / TASK_BROWSER_NEXT_FRAME
     heartbeat = directory / TASK_BROWSER_HEARTBEAT
-    domains = LOGIN_DOMAINS.get(platform, ())
+    domains = ("member.bilibili.com",) if platform == "bilibili" else LOGIN_DOMAINS.get(platform, ())
     clock = asyncio.get_running_loop().time
     try:
         while not page.is_closed():

@@ -1,5 +1,6 @@
 """bilibili 的命令参数与执行逻辑。"""
 from __future__ import annotations
+from argparse import SUPPRESS
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +10,7 @@ from uploader.bilibili_uploader.web_login import run_web_biliup_login
 from utils.login_qrcode import web_login_qrcode_options
 from sau_commands.arguments import (
     SCHEDULE_FORMAT,
+    add_runtime_flags,
     existing_file_path,
     has_interactive_terminal,
     parse_tags,
@@ -40,10 +42,11 @@ def register(platform_parsers):
     article.add_argument("--account", required=True)
     article.add_argument("--title", required=True)
     article.add_argument("--content-file", required=True, type=existing_file_path, help="HTML、Markdown 或 TXT 正文")
-    article.add_argument("--category", required=True, type=int, help="B 站专栏二级分类 ID")
+    article.add_argument("--category", type=int, help=SUPPRESS)
     article.add_argument("--cover", type=existing_file_path, help="专栏头图")
     article.add_argument("--originality", choices=("none", "original", "repost"), default="none")
     article.add_argument("--prepare-only", action="store_true", help="仅保存专栏草稿")
+    add_runtime_flags(article)
 
 
 @dataclass(slots=True)
@@ -139,9 +142,9 @@ async def run(args):
         return 0 if is_valid else 1
 
     if args.action == "upload-article":
-        submit_article(
+        await submit_article(
             resolve_account_file("bilibili", args.account), title=args.title, content_file=args.content_file,
-            category=args.category, cover=args.cover, originality=args.originality, prepare_only=args.prepare_only,
+            cover=args.cover, originality=args.originality, prepare_only=args.prepare_only, headless=args.headless,
         )
         return 0
 
