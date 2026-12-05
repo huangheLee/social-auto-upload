@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from patchright.async_api import TimeoutError as BrowserTimeoutError
+from patchright.async_api import Error as BrowserError, TimeoutError as BrowserTimeoutError
 
 from sau_cli import build_parser
 from uploader.wechat_uploader.article import (
@@ -68,7 +68,10 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
     async def test_turns_off_notification_before_confirming(self):
         await self.check_publication_confirmation(broadcast=False)
 
-    async def check_publication_confirmation(self, broadcast):
+    async def test_resumes_checking_success_after_scan_redirect(self):
+        await self.check_publication_confirmation(broadcast=True, scan_redirect=True)
+
+    async def check_publication_confirmation(self, broadcast, scan_redirect=False):
         page = Mock()
         dialogs, modal, footer, field_errors = (Mock() for _ in range(4))
         page.locator.side_effect = [dialogs, footer, modal, field_errors]
@@ -80,6 +83,12 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
         page.get_by_text.side_effect = [qr_hint, success]
         qr_hint.filter.return_value.count = AsyncMock(return_value=0)
         success.filter.return_value.count = AsyncMock(side_effect=[0, 1])
+        if scan_redirect:
+            qr_hint.filter.return_value.count.side_effect = [0, 1, 0]
+            success.filter.return_value.count.side_effect = [
+                0, 0, BrowserError("Locator.count: Execution context was destroyed, most likely because of a navigation."),
+                0, 1,
+            ]
 
         button = footer_in_dialog.get_by_role.return_value
         button.click = AsyncMock()
@@ -89,6 +98,7 @@ class WechatPublicationTests(unittest.IsolatedAsyncioTestCase):
         uploader = WechatArticle.__new__(WechatArticle)
         uploader.originality = "none"
         uploader.broadcast = broadcast
+        uploader.qr_timeout = 30
 
         with patch("uploader.wechat_uploader.article.expect") as expect:
             check_state = expect.return_value.to_be_checked = AsyncMock()

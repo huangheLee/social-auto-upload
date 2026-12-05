@@ -15,7 +15,7 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
-from patchright.async_api import Page, TimeoutError as BrowserTimeoutError, async_playwright, expect
+from patchright.async_api import Error as BrowserError, Page, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
 from utils.login_browser_view import start_task_browser_view
 from utils.task_diagnostics import redact_task_output, task_debug_line
@@ -793,10 +793,22 @@ class WechatArticle:
         declared = confirmed = continued = scan_seen = False
         deadline = monotonic() + 30
         while monotonic() < deadline:
-            if await success.count():
-                debug_step("已收到微信公众号发表成功提示。")
-                return
-            if await qr_hint.count():
+            try:
+                if await success.count():
+                    debug_step("已收到微信公众号发表成功提示。")
+                    return
+                qr_visible = bool(await qr_hint.count())
+            except BrowserError as exc:
+                if not (confirmed or continued or scan_seen) or "Execution context was destroyed" not in str(exc):
+                    raise
+                # A successful scan can replace the editor while a locator query is in flight.
+                await asyncio.sleep(0.25)
+                continue
+            if scan_seen and not qr_visible:
+                # The QR step has started. Keep checking for a result through the redirect.
+                await asyncio.sleep(0.25)
+                continue
+            if qr_visible:
                 if not scan_seen:
                     scan_seen = True
                     deadline = monotonic() + self.qr_timeout
