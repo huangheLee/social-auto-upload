@@ -9,8 +9,8 @@
         <div class="title-row">
           <input id="note-title" v-model="title" class="document-title" aria-label="标题" placeholder="输入标题">
           <div class="title-details">
-            <input v-if="!isMulti" id="note-author" v-model="author" class="document-author"
-              aria-label="作者" placeholder="作者（选填）">
+            <input v-if="!isMulti || wechatOriginalityAuthorRequired" id="note-author" v-model="author" class="document-author"
+              aria-label="作者" :placeholder="wechatOriginalityAuthorRequired ? '原创声明需填写作者' : '作者（选填）'">
             <small v-if="titleRuleHints.length" class="title-rule-hint">{{ titleRuleHints.join(' · ') }}</small>
           </div>
         </div>
@@ -289,6 +289,7 @@ const publicationPlatforms = computed(() => configuredPlatforms.value.map(item =
     && (publicationFields.includes(field.key) || field.required)),
 })).filter(item => item.fields.length))
 const wechatCoverRequired = computed(() => platforms.value.includes('wechat') && !settings.wechat?.prepare_only)
+const wechatOriginalityAuthorRequired = computed(() => platforms.value.includes('wechat') && declareOriginal.value)
 const imagesRequired = computed(() => selectedPlatforms.value.some(item =>
   item.action.fields.some(field => field.key === 'images' && field.required)))
 const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
@@ -573,6 +574,10 @@ async function submitDraft() {
     ? { html: '', text: shortBody.value.trim(), files: new Map() }
     : await documentContent()
   const noteImages = isMulti.value ? images.value : [cover.value, ...files.values()].filter(Boolean)
+  if (wechatOriginalityAuthorRequired.value && !author.value.trim()) {
+    error.value = '微信公众号声明原创时必须填写作者'
+    return
+  }
   if (imagesRequired.value && !noteImages.length) {
     error.value = isMulti.value ? '请至少上传一张作品图片' : '所选多图平台需要图片，请添加封面或在正文中插图'
     return
@@ -583,7 +588,8 @@ async function submitDraft() {
     for (const field of item.fields) {
       const value = disclosureFields.has(field.key)
         ? disclosureValue(field, settings[item.key][field.key])
-        : field.key === 'author' && !isMulti.value ? author.value.trim() : settings[item.key][field.key]
+        : field.key === 'author' && (!isMulti.value || item.key === 'wechat' && declareOriginal.value)
+          ? author.value.trim() : settings[item.key][field.key]
       if (field.required && (value === '' || value == null)) {
         error.value = `${item.label}需要填写${fieldLabels[field.key] || field.flag}`
         return

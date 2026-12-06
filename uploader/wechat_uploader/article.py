@@ -581,6 +581,65 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
     print(f"微信公众号内容来源声明已选择：{declaration}", flush=True)
 
 
+async def set_wechat_originality(page: Page, author: str | None = None) -> None:
+    """Set and verify the article originality declaration in the editor."""
+    declared = page.locator("#js_original_open").filter(visible=True)
+    trigger = page.locator(
+        ".setting-group__switch.js_original_apply.js_edit_ori, .js_original_apply.js_edit_ori, .js_edit_ori"
+    ).filter(visible=True)
+    step = "定位原创声明设置"
+    try:
+        if await declared.count() and re.search(r"已声明", await declared.first.inner_text()):
+            print("微信公众号原创声明已处于已声明状态。", flush=True)
+            return
+
+        step = "打开原创声明设置"
+        await expect(trigger).to_have_count(1, timeout=8000)
+        await trigger.click(timeout=5000)
+
+        step = "等待原创声明确认窗口"
+        dialog = page.locator(".weui-desktop-dialog:visible").filter(
+            has_text=re.compile(r"原创|协议|作者")
+        )
+        await expect(dialog).to_have_count(1, timeout=10000)
+
+        if author:
+            step = "填写原创作者"
+            author_input = dialog.locator(
+                'input.js_author, input[type="text"][placeholder*="作者"]'
+            ).filter(visible=True)
+            if await author_input.count() == 1:
+                await author_input.fill(author)
+                await expect(author_input).to_have_value(author, timeout=5000)
+            elif await author_input.count() > 1:
+                raise RuntimeError("微信公众号原创声明窗口出现多个作者输入框，无法安全确认")
+
+        step = "确认原创声明协议"
+        agreement = dialog.locator('input.js_ori_setting_checkbox, input[type="checkbox"]')
+        await expect(agreement).to_have_count(1, timeout=5000)
+        if not await agreement.is_checked():
+            label = agreement.locator("xpath=ancestor::label[1]")
+            if await label.count() == 1:
+                await label.click(timeout=5000)
+            else:
+                await agreement.press("Space", timeout=5000)
+        await expect(agreement).to_be_checked(timeout=5000)
+
+        step = "提交原创声明"
+        confirm = dialog.get_by_role("button", name="确定", exact=True).filter(visible=True)
+        if await confirm.count() != 1:
+            confirm = dialog.get_by_role("button", name="确认", exact=True).filter(visible=True)
+        await expect(confirm).to_have_count(1, timeout=5000)
+        await confirm.click(timeout=5000)
+        await dialog.wait_for(state="hidden", timeout=10000)
+
+        step = "核对原创声明状态"
+        await expect(page.locator("#js_original_open")).to_contain_text("已声明", timeout=8000)
+    except (AssertionError, BrowserTimeoutError, BrowserError) as exc:
+        raise RuntimeError(f"微信公众号原创声明设置失败（{step}），已停止发布") from exc
+    print("微信公众号原创声明已勾选并核对。", flush=True)
+
+
 def build_article_url(token: str) -> str:
     """用当前会话 token 构造新建图文地址。"""
     return (f"https://mp.weixin.qq.com{WECHAT_ARTICLE_PATH}"
@@ -616,6 +675,8 @@ class WechatArticle:
             raise ValueError(f"微信公众号摘要最多 {WECHAT_DIGEST_MAX} 字")
         if self.author is not None and len(self.author) > WECHAT_AUTHOR_MAX:
             raise ValueError(f"微信公众号作者最多 {WECHAT_AUTHOR_MAX} 字")
+        if self.originality == "original" and not (self.author or "").strip():
+            raise ValueError("微信公众号声明原创时必须填写作者")
         if self.originality not in WECHAT_ORIGINALITY:
             raise ValueError(f"原创声明必须为: {', '.join(WECHAT_ORIGINALITY)}")
         if self.source_declaration not in WECHAT_SOURCE_DECLARATIONS:
@@ -666,6 +727,9 @@ class WechatArticle:
             author = page.locator('#author')
             if await author.count():
                 await author.fill(self.author)
+                await expect(author).to_have_value(self.author, timeout=5000)
+            elif self.originality == "original":
+                raise RuntimeError("微信公众号原创声明需要作者字段，但编辑器未显示作者输入框")
 
         body = page.locator(BODY_EDITOR).first
         await expect(body).to_be_visible(timeout=30000)
@@ -851,16 +915,13 @@ class WechatArticle:
         publish_dialog = page.locator(".weui-desktop-dialog:visible").filter(has=footer)
         confirm = publish_dialog.locator(".mass-send__footer").get_by_role("button", name="发表", exact=True)
         continue_button = dialogs.get_by_role("button", name="继续发表", exact=True).filter(visible=True)
-        original_dialog = dialogs.filter(has_text=re.compile(r"原创声明|声明原创"))
-        original_label = r"^声明原创$" if self.originality == "original" else r"^(?:不声明原创|不声明|无需声明)$"
-        declare = original_dialog.get_by_role("button", name=re.compile(original_label)).filter(visible=True)
         qr_hint = page.get_by_text(re.compile(r"扫码.*验证|管理员.*验证|请使用微信扫码")).filter(visible=True)
         success = page.get_by_text(re.compile(
             r"^(?:发表成功|发布成功|已成功发表|(?:文章|内容)已发表|群发成功)[！!。]?$"
         )).filter(visible=True)
         field_errors = page.locator(".js_error_msg:visible, .frm_msg.fail:visible").filter(has_text=re.compile(r"\S"))
 
-        declared = confirmed = continued = scan_seen = False
+        confirmed = continued = scan_seen = False
         scan_dialog_closed = False
         submitted_at = int(time())
         deadline = monotonic() + 30
@@ -928,11 +989,6 @@ class WechatArticle:
                 confirmed = True
                 deadline = monotonic() + 30
                 debug_step("已点击微信公众号「发表」弹窗底部的「发表」，正在等待平台确认。")
-            elif not confirmed and not declared and await declare.count() == 1:
-                await declare.click(timeout=5000)
-                declared = True
-                deadline = monotonic() + 30
-                debug_step(f"已选择微信公众号原创声明：{'声明原创' if self.originality == 'original' else '不声明原创'}。")
             elif not continued and await continue_button.count() == 1:
                 await continue_button.click(timeout=5000)
                 continued = True
@@ -999,6 +1055,9 @@ class WechatArticle:
                 if self.cover or not self.prepare_only:
                     debug_step(f"正在设置内容来源声明 · {self.source_declaration}")
                     await set_wechat_source_declaration(page, self.source_declaration)
+                if self.originality == "original":
+                    debug_step("正在编辑器中设置微信公众号原创声明。")
+                    await set_wechat_originality(page, self.author)
                 result.update(images=self.uploaded_images, manifest=self.document.manifest,
                               editor_url=page.url)
                 result["status"] = "prepared"
@@ -1009,7 +1068,7 @@ class WechatArticle:
                 if self.prepare_only:
                     return result
 
-                # 发表后依次处理原创声明、发表方式与群发确认；每步只点一次。
+                # 发表后只处理发表方式与群发确认；原创声明已在编辑器中核验。
                 print("正在等待微信公众号编辑器的「发表」按钮可用。", flush=True)
                 publish, position, use_keyboard = await wait_for_wechat_publish_button(page)
                 if use_keyboard and not await page.evaluate("""() => {
