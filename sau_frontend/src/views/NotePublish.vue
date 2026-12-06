@@ -577,12 +577,16 @@ async function submit() {
 
 function showAuthorMappingNotification(message) {
   if (!message.includes('统一作者声明') || !message.includes('映射')) return false
+  showPublishSettingsNotification(message, '创作声明映射提醒')
+  return true
+}
+
+function showPublishSettingsNotification(message, title = '发布设置提醒') {
   error.value = ''
   ElNotification({
-    title: '创作声明映射提醒', message, type: 'warning', duration: 3000,
+    title, message, type: 'warning', duration: 3000,
     position: 'top-right', showClose: true,
   })
-  return true
 }
 
 async function submitDraft() {
@@ -607,7 +611,7 @@ async function submitDraft() {
         : field.key === 'author' && (!isMulti.value || item.key === 'wechat' && declareOriginal.value)
           ? author.value.trim() : settings[item.key][field.key]
       if (field.required && (value === '' || value == null)) {
-        error.value = `${item.label}需要填写${fieldLabels[field.key] || field.flag}`
+        showPublishSettingsNotification(`${item.label}需要填写${fieldLabels[field.key] || field.flag}`)
         return
       }
       advanced[item.key][field.key] = field.multiple && !Array.isArray(value)
