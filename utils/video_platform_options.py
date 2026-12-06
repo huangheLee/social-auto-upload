@@ -28,6 +28,10 @@ DOUYIN_DECLARATIONS = (
     "内容由AI生成", "内容为个人观点或见解", "内容为转载信息", "内容含营销推广信息",
     "虚构演绎，仅供娱乐", "无需添加自主声明",
 )
+XIAOHONGSHU_DECLARATIONS = (
+    "虚构演绎，仅供娱乐", "笔记含AI合成内容", "内容包含营销广告",
+)
+WEIBO_DECLARATIONS = ("含AI生成内容",)
 AI_DECLARATIONS = {
     "kuaishou": KUAISHOU_DECLARATIONS[0],
     "douyin": DOUYIN_DECLARATIONS[0],
@@ -49,12 +53,14 @@ FIELDS = {
 }
 MULTI_DEVICE_DEFAULTS = {"tencent": "no", "wechat": "yes", "kuaishou": "yes"}
 ENUMS = {
-    "wechat": {"cover_aspect_ratio": ("2.35:1",), "source_declaration": WECHAT_SOURCE_DECLARATIONS,
+    "wechat": {"originality": ORIGINALITY, "cover_aspect_ratio": ("2.35:1",), "source_declaration": WECHAT_SOURCE_DECLARATIONS,
                "author_declaration": WECHAT_DECLARATIONS},
     "kuaishou": {"allow_download": DOWNLOAD, "author_declaration": KUAISHOU_DECLARATIONS},
     "douyin": {"allow_download": DOWNLOAD, "author_declaration": DOUYIN_DECLARATIONS},
     "tencent": {"originality": ORIGINALITY, "author_declaration": TENCENT_DECLARATIONS},
-    "bilibili": {"author_declaration": BILIBILI_DECLARATIONS},
+    "bilibili": {"originality": ORIGINALITY, "author_declaration": BILIBILI_DECLARATIONS},
+    "xiaohongshu": {"originality": ORIGINALITY, "author_declaration": XIAOHONGSHU_DECLARATIONS},
+    "weibo": {"author_declaration": WEIBO_DECLARATIONS},
     "zhihu": {"originality": ORIGINALITY, "author_declaration": ZHIHU_VIDEO_MARKS},
     "alipay": {"author_declaration": (AI_DECLARATIONS["alipay"],)},
 }
@@ -72,7 +78,7 @@ def field_options(platform, field):
         return WECHAT_SOURCE_DECLARATIONS
     if field == "multi_device_online":
         return (NONE, "yes", "no")
-    if field == "author_declaration" and platform in {"wechat", "tencent", "bilibili", "kuaishou", "douyin"}:
+    if field == "author_declaration" and field in ENUMS.get(platform, {}):
         return ENUMS[platform][field]
     return (NONE, *ENUMS.get(platform, {}).get(field, ()))
 
