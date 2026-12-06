@@ -196,9 +196,11 @@
               <div class="settings-grid">
                 <label v-for="field in sharedAdvancedFields" :key="field.key" class="field" :for="`shared-${field.key}`">
                   <span>{{ fieldLabels[field.key] || field.flag }} <b v-if="field.required">*</b></span>
-                  <input v-if="field.kind === 'schedule'" :id="`shared-${field.key}`" type="datetime-local" class="datetime"
-                    v-model="sharedAdvancedValues[field.key]" :disabled="submitting"
-                    @input="setSharedAdvancedValue(field.key, $event.target.value)" />
+                  <el-date-picker v-if="field.kind === 'schedule'" :id="`shared-${field.key}`"
+                    v-model="sharedAdvancedValues[field.key]" class="datetime-picker" type="datetime"
+                    format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm"
+                    placeholder="选择日期和时间" :disabled="submitting" :clearable="true"
+                    @update:model-value="setSharedAdvancedValue(field.key, $event)" />
                   <el-input v-else :id="`shared-${field.key}`" v-model="sharedAdvancedValues[field.key]"
                     :disabled="submitting" @update:model-value="setSharedAdvancedValue(field.key, $event)" />
                   <template v-if="!['schedule', 'tags'].includes(field.key)">
@@ -214,6 +216,14 @@
                 <label v-for="field in item.fields" :key="field.key" class="field" :for="`${item.key}-${field.key}`">
                   <span>{{ fieldLabels[field.key] || field.flag }} <b v-if="field.required">*</b></span>
                   <el-checkbox v-if="field.kind === 'checkbox'" :id="`${item.key}-${field.key}`" v-model="settings[item.key][field.key]" />
+                  <el-select v-else-if="item.key === 'bilibili' && field.key === 'tid'"
+                    :id="`${item.key}-${field.key}`" v-model="settings[item.key][field.key]"
+                    filterable clearable placeholder="搜索或选择哔哩哔哩分区">
+                    <el-option-group v-for="group in bilibiliTidGroups" :key="group.label" :label="group.label">
+                      <el-option v-for="option in group.options" :key="option.value"
+                        :label="option.label" :value="option.value" />
+                    </el-option-group>
+                  </el-select>
                   <el-select automatic-dropdown v-else-if="field.kind === 'select' || field.kind === 'browser'" :id="`${item.key}-${field.key}`"
                     v-model="settings[item.key][field.key]" clearable>
                     <template v-if="field.kind === 'browser'">
@@ -232,8 +242,10 @@
                       {{ extraCoverErrors[`file.${item.key}.${field.key}`] }}
                     </small>
                   </template>
-                  <input v-else-if="field.kind === 'schedule'" type="datetime-local" class="datetime" :id="`${item.key}-${field.key}`"
-                    v-model="settings[item.key][field.key]" />
+                  <el-date-picker v-else-if="field.kind === 'schedule'" :id="`${item.key}-${field.key}`"
+                    v-model="settings[item.key][field.key]" class="datetime-picker" type="datetime"
+                    format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm"
+                    placeholder="选择日期和时间" :clearable="true" />
                   <el-input v-else :id="`${item.key}-${field.key}`" v-model="settings[item.key][field.key]"
                     :type="field.kind === 'number' ? 'number' : 'text'" :show-password="field.key === 'proxy'" />
                   <small v-if="field.rule || field.customRule?.description" class="field-note">{{ fieldRuleHint(field) }}</small>
@@ -289,6 +301,29 @@ const publishOverrideFields = [
 ]
 const defaultPublishOptions = { allow_download: 'no', originality: 'yes' }
 const publishOverrides = reactive({ ...defaultPublishOptions })
+const bilibiliTidGroups = [
+  { label: '动画', options: [['动画（主分区）', 1], ['MAD·AMV', 24], ['MMD·3D', 25], ['短片·手书', 47], ['配音', 257], ['手办·模玩', 210], ['特摄', 86], ['动漫杂谈', 253], ['综合', 27]] },
+  { label: '番剧', options: [['番剧（主分区）', 13], ['资讯', 51], ['官方延伸', 152], ['完结动画', 32], ['连载动画', 33]] },
+  { label: '国创', options: [['国创（主分区）', 167], ['国产动画', 153], ['国产原创相关', 168], ['布袋戏', 169], ['资讯', 170], ['动态漫·广播剧', 195]] },
+  { label: '电影', options: [['电影（主分区）', 23], ['华语电影', 147], ['欧美电影', 145], ['日本电影', 146], ['其他国家', 83]] },
+  { label: '电视剧', options: [['电视剧（主分区）', 11], ['国产剧', 185], ['海外剧', 187]] },
+  { label: '纪录片', options: [['纪录片（主分区）', 177], ['人文·历史', 37], ['科学·探索·自然', 178], ['军事', 179], ['社会·美食·旅行', 180]] },
+  { label: '游戏', options: [['游戏', 4], ['单机游戏', 17], ['电子竞技', 171], ['手机游戏', 172], ['网络游戏', 65], ['桌游棋牌', 173], ['GMV', 121], ['音游', 136], ['Mugen', 19]] },
+  { label: '鬼畜', options: [['鬼畜', 119], ['鬼畜调教', 22], ['音MAD', 26], ['人力VOCALOID', 126], ['鬼畜剧场', 216], ['教程演示', 127]] },
+  { label: '音乐', options: [['音乐', 3], ['原创音乐', 28], ['翻唱', 31], ['演奏', 59], ['VOCALOID·UTAU', 30], ['音乐现场', 29], ['MV', 193], ['乐评盘点', 243], ['音乐教学', 244], ['音乐综合', 130]] },
+  { label: '舞蹈', options: [['舞蹈（主分区）', 129], ['宅舞', 20], ['舞蹈综合', 154], ['舞蹈教程', 156], ['街舞', 198], ['明星舞蹈', 199], ['国风舞蹈', 200], ['手势·网红舞', 255]] },
+  { label: '影视', options: [['影视', 181], ['影视杂谈', 182], ['影视剪辑', 183], ['小剧场', 85], ['预告·资讯', 184]] },
+  { label: '娱乐', options: [['娱乐', 5], ['综艺', 71], ['娱乐杂谈', 241], ['粉丝创作', 242], ['明星综合', 137]] },
+  { label: '知识', options: [['知识（主分区）', 36], ['科学科普', 201], ['社科·法律·心理', 124], ['人文历史', 228], ['财经商业', 207], ['校园学习', 208], ['职业职场', 209], ['设计·创意', 229], ['野生技术协会', 122]] },
+  { label: '科技', options: [['科技（主分区）', 188], ['数码', 95], ['软件应用', 230], ['计算机技术', 231], ['科工机械', 232], ['极客DIY', 233]] },
+  { label: '资讯', options: [['资讯', 202], ['热点', 203], ['环球', 204], ['社会', 205], ['综合', 206]] },
+  { label: '美食', options: [['美食（主分区）', 211], ['美食制作', 76], ['美食侦探', 212], ['美食测评', 213], ['田园美食', 214], ['美食记录', 215]] },
+  { label: '生活', options: [['生活（主分区）', 160], ['搞笑', 138], ['出行', 250], ['三农', 251], ['家居房产', 239], ['手工', 161], ['绘画', 162], ['日常', 21], ['亲子', 254]] },
+  { label: '汽车', options: [['汽车（主分区）', 223], ['汽车知识科普', 258], ['赛车', 245], ['改装玩车', 246], ['新能源车', 247], ['房车', 248], ['摩托车', 240], ['购车攻略', 227], ['汽车生活', 176]] },
+  { label: '时尚', options: [['时尚', 155], ['美妆护肤', 157], ['仿妆cos', 252], ['穿搭', 158], ['时尚潮流', 159]] },
+  { label: '运动', options: [['运动', 234], ['篮球', 235], ['足球', 249], ['健身', 164], ['竞技体育', 236], ['运动文化', 237], ['运动综合', 238]] },
+  { label: '动物圈', options: [['动物圈（主分区）', 217], ['喵星人', 218], ['汪星人', 219], ['动物二创', 220], ['野生动物', 221], ['小宠异宠', 222], ['动物综合', 75]] },
+].map(group => ({ label: group.label, options: group.options.map(([label, value]) => ({ label, value })) }))
 const collections = ref([])
 const collectionError = ref('')
 const previewOrientation = ref('landscape')
@@ -319,7 +354,7 @@ let disposed = false
 
 const fieldLabels = {
   schedule: '定时发布', tags: '标签（逗号分隔）', thumbnail_landscape: '横版封面', thumbnail_portrait: '竖版封面',
-  category: '分类 / 领域', tid: '分区 ID', source: '来源', source_url: '原文链接',
+  category: '分类 / 领域', tid: '分区', source: '来源', source_url: '原文链接',
   product_link: '商品链接', product_title: '商品标题', short_title: '短标题', draft: '保存为草稿',
   page: '公共主页', visibility: '可见范围', playlist: '播放列表',
   prepare_only: '仅准备', show_options: '查看平台选项', upload_timeout: '上传等待时间（秒）',
@@ -843,7 +878,19 @@ h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .advanced > summary span { font-weight: 400; color: var(--muted); margin-left: 8px; font-size: 12px; }
 .platform-settings { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 11px; }
 h3 { font-size: 14px; margin: 0 0 10px; }
-.datetime, .setting-file { width: 100%; min-height: 30px; font: inherit; }
+.datetime-picker { width: 100%; min-height: 40px; }
+.datetime-picker :deep(.el-input__wrapper) {
+  min-height: 40px;
+  padding: 0 13px;
+  border-radius: 10px;
+  background: #f8fafc;
+  box-shadow: 0 0 0 1px #dbe4ea inset;
+  transition: box-shadow .18s ease, background .18s ease;
+}
+.datetime-picker :deep(.el-input__wrapper:hover) { background: #fff; box-shadow: 0 0 0 1px #9fb5c2 inset; }
+.datetime-picker :deep(.el-input__wrapper.is-focus) { background: #fff; box-shadow: 0 0 0 2px #4a8d9a inset; }
+.datetime-picker :deep(.el-input__inner) { font: inherit; font-size: 14px; }
+.setting-file { width: 100%; min-height: 30px; font: inherit; }
 .batch-submit { flex: none; --el-button-bg-color: #155965; --el-button-border-color: #155965; --el-button-hover-bg-color: #1a6c77; }
 .publish-feedback { display: grid; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; }
 </style>
