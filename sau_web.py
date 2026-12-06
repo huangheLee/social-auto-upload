@@ -1984,6 +1984,8 @@ def note_batch_commands(parser, catalog, config, directory):
     mode = config.get("mode")
     if mode not in (None, "multi", "article"):
         raise ValueError("请选择有效的图文发布模式")
+    if "declare_ai_generated" in config and type(config["declare_ai_generated"]) is not bool:
+        raise ValueError("AI生成声明状态无效")
     if (not isinstance(title, str) or not title.strip() or not isinstance(body, str)
             or not isinstance(html, str) or not isinstance(advanced, dict)):
         raise ValueError("请填写有效的图文标题和正文")
@@ -2048,6 +2050,20 @@ def note_batch_commands(parser, catalog, config, directory):
     rules = stored_publish_rules()
     wechat_source = (video_platform_preferences(["wechat"])["wechat"]["source_declaration"]
                      if "wechat" in keys else None)
+    wechat_ai_source = None
+    if mode == "article" and "wechat" in keys and config.get("declare_ai_generated") is True:
+        with collection_database(BASE_DIR) as connection:
+            declaration_row = connection.execute(
+                "SELECT mappings FROM author_declaration_mappings WHERE unified_value = ?",
+                ("内容由AI生成",),
+            ).fetchone()
+        if not declaration_row:
+            raise ValueError("请先在作者声明菜单中配置「内容由AI生成」的微信公众号映射")
+        wechat_ai_source = json.loads(declaration_row["mappings"]).get("wechat")
+        if not wechat_ai_source:
+            raise ValueError("作者声明「内容由AI生成」尚未配置微信公众号映射")
+        if wechat_ai_source not in field_options("wechat", "source_declaration"):
+            raise ValueError("作者声明「内容由AI生成」的微信公众号映射值无效")
     commands = []
     for index, (platform, alias) in enumerate(targets, start=1):
         operation = operations[platform]
@@ -2057,6 +2073,8 @@ def note_batch_commands(parser, catalog, config, directory):
             raise ValueError("平台设置无效")
         if platform == "wechat":
             settings = {"source_declaration": wechat_source, **settings}
+            if mode == "article":
+                settings["source_declaration"] = wechat_ai_source or "无需声明"
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
             if mode is not None:
                 raise ValueError("请至少上传一张作品图片")

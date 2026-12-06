@@ -277,6 +277,7 @@ const configuredPlatforms = computed(() => selectedPlatforms.value.map(item => (
 })).filter(item => item.fields.length))
 const publicationPlatforms = computed(() => configuredPlatforms.value.map(item => ({
   ...item, fields: item.fields.filter(field => !(field.key === 'author' && !isMulti.value)
+    && !(item.key === 'wechat' && ['source_declaration', 'originality', 'digest'].includes(field.key))
     && !disclosureFields.has(field.key)
     && (publicationFields.includes(field.key) || field.required)),
 })).filter(item => item.fields.length))
@@ -601,7 +602,7 @@ async function submitDraft() {
   const recipients = targets.value.map(row => [row.platform, row.alias])
   const data = new FormData()
   data.append('config', JSON.stringify({ mode: mode.value, platforms: platforms.value, groups: groupIds.value, targets: recipients,
-    title: title.value, body: text, html, advanced }))
+    title: title.value, body: text, html, advanced, declare_ai_generated: declareAiGenerated.value }))
   data.append('confirmed', '1')
   if (!isMulti.value && cover.value) data.append('cover', cover.value)
   if (isMulti.value) {
