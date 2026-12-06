@@ -14,6 +14,7 @@ USER_MENUS = {
     "/api-sync": "接口对接",
     "/accounts": "账号集成",
     "/collections": "内容合集",
+    "/author-declarations": "作者声明",
     "/platform-settings": "平台配置",
     "/groups": "分组管理",
     "/publish-rules": "命令行手册",

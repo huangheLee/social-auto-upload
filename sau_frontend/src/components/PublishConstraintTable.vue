@@ -6,7 +6,7 @@
         {{ group.label }}
         <el-button v-if="canManageSharedSettings && group.key === 'source'" size="small"
           @click="addValue(group.key)">添加平台取值</el-button>
-        <el-button v-if="canManageSharedSettings && group.key === 'author' && props.kind === 'article'" size="small"
+        <el-button v-if="canManageSharedSettings && group.key === 'author' && ['article', 'declarations'].includes(props.kind)" size="small"
           @click="addUnifiedAuthorValue">添加平台取值</el-button>
         <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
           :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
@@ -113,6 +113,7 @@ const props = defineProps({
   kind: { type: String, required: true },
   label: { type: String, required: true },
   hiddenPlatforms: { type: Array, default: () => [] },
+  hiddenGroups: { type: Array, default: () => [] },
 })
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -139,6 +140,7 @@ const videoDeclarationOptions = {
   tencent: ['无需标注', '含AI生成内容', '内容为虛构剧情，仅供娱乐', '个人观点，仅供参考', '内容包含营销广告', '内容为自行拍摄', '内容为转载'],
   douyin: ['内容由AI生成', '内容为个人观点或见解', '内容为转载信息', '内容含营销推广信息', '虚构演绎，仅供娱乐', '无需添加自主声明'],
   xiaohongshu: ['虚构演绎，仅供娱乐', '笔记含AI合成内容', '内容包含营销广告'],
+  weibo: ['含AI生成内容'],
 }
 const noteDeclarationValues = [
   '原创&AI生成', '原创&非AI生成', '非原创&非AI生成', '非原创&AI生成',
@@ -174,7 +176,8 @@ const groups = [
   { key: 'author', label: props.kind === 'video' ? '创作声明*' : '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
-const visibleGroups = computed(() => groups.filter(group => group.key !== 'product'
+const visibleGroups = computed(() => groups.filter(group => !props.hiddenGroups.includes(group.key)
+  && group.key !== 'product'
   && !(group.key === 'source' && ['video', 'note', 'article'].includes(props.kind))
   && !(group.key === 'author' && props.kind === 'article')))
 
@@ -185,12 +188,16 @@ function groupFor(key) {
 onActivated(async () => {
   loadError.value = ''
   try {
-    const requests = [axios.get(endpoint), axios.get(endpoint + '/platform-options')]
-    if (['video', 'note', 'article'].includes(props.kind)) requests.push(axios.get(api + '/author-declaration-mappings'))
-    const [list, options, authorResult] = await Promise.all(requests)
-    collections.value = list.data.filter(row => row.kind === props.kind)
-    collectionOptions.value = options.data.filter(row => row.kind === props.kind)
-    if (authorResult) authorMappings.value = authorResult.data
+    const requests = []
+    if (props.kind !== 'declarations') requests.push(axios.get(endpoint), axios.get(endpoint + '/platform-options'))
+    const hasAuthorMappings = ['video', 'note', 'article', 'declarations'].includes(props.kind)
+    if (hasAuthorMappings) requests.push(axios.get(api + '/author-declaration-mappings'))
+    const results = await Promise.all(requests)
+    if (props.kind !== 'declarations') {
+      collections.value = results[0].data.filter(row => row.kind === props.kind)
+      collectionOptions.value = results[1].data.filter(row => row.kind === props.kind)
+    }
+    if (hasAuthorMappings) authorMappings.value = results.at(-1).data
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '加载平台字段配置失败'
   }
@@ -214,6 +221,27 @@ function declarationFields(group) {
 function mappedRows(group) {
   if (group.key === 'collection') return []
   if (group.key === 'author') {
+    if (props.kind === 'declarations') {
+      const options = Object.fromEntries(platforms.value.map(platform => [
+        platform.key,
+        [...new Set([
+          ...(videoDeclarationOptions[platform.key] || []),
+          ...(noteDeclarationOptions[platform.key] || []),
+        ])],
+      ]))
+      const fixed = [...new Set([...videoDeclarationValues, ...noteDeclarationValues])]
+      const rows = fixed.map(value => ({
+        key: value,
+        sourceLabel: value,
+        values: authorMappings.value[value] || {},
+        options,
+        custom: false,
+      }))
+      for (const [value, values] of Object.entries(authorMappings.value)) {
+        if (!fixed.includes(value)) rows.push({ key: value, sourceLabel: value, values, options, custom: true })
+      }
+      return rows
+    }
     if (props.kind === 'video') {
       const options = Object.fromEntries(platforms.value.map(platform => [
         platform.key, videoDeclarationOptions[platform.key] || [],
@@ -449,6 +477,10 @@ const imageFields = new Set(['thumbnail', 'thumbnail_landscape', 'thumbnail_port
 const internalFields = new Set(['proxy', 'upload_timeout', 'prepare_only', 'result', 'output', 'overwrite', 'debug', 'draft', 'headless'])
 const platforms = computed(() => props.catalog.flatMap(platform => {
   if (props.hiddenPlatforms.includes(platform.key)) return []
+  if (props.kind === 'declarations') {
+    const action = platform.actions.find(action => ['upload-video', 'upload-note', 'upload-article'].includes(action.key))
+    return action ? [{ key: platform.key, label: platform.label, fields: action.fields }] : []
+  }
   const action = props.kind === 'video'
     ? platform.actions.find(action => action.key === 'upload-video')
     : props.kind === 'article'

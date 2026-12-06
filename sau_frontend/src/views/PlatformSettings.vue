@@ -42,15 +42,16 @@
         <PlatformFieldRules />
       </el-tab-pane>
       <el-tab-pane label="视频发布处理" name="video" lazy>
-        <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="video" label="视频发布字段约束" />
+        <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="video" label="视频发布字段约束"
+          :hidden-groups="['author']" />
       </el-tab-pane>
       <el-tab-pane label="长文发布处理" name="note" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="note" label="长文发布字段约束"
-          :hidden-platforms="['douyin', 'kuaishou', 'xiaohongshu']" />
+          :hidden-platforms="['douyin', 'kuaishou', 'xiaohongshu']" :hidden-groups="['author']" />
       </el-tab-pane>
       <el-tab-pane label="多图发布处理" name="article" lazy>
         <PublishConstraintTable v-loading="loadingConstraints" :catalog="enabledCatalog" kind="note" label="多图发布字段约束"
-          :hidden-platforms="['wechat', 'bilibili']" />
+          :hidden-platforms="['wechat', 'bilibili']" :hidden-groups="['author']" />
       </el-tab-pane>
     </el-tabs>
   </main>

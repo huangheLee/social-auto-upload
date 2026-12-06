@@ -16,6 +16,7 @@ const routes = [
   { path: '/operations', name: 'Operations', component: () => import('../views/OperationsManagement.vue'), meta: { title: '运维管理' } },
   { path: '/groups', name: 'Groups', component: () => import('../views/GroupManagement.vue'), meta: { title: '分组管理' } },
   { path: '/collections', name: 'Collections', component: () => import('../views/AccountCollections.vue'), meta: { title: '内容合集' } },
+  { path: '/author-declarations', name: 'AuthorDeclarations', component: () => import('../views/AuthorDeclarations.vue'), meta: { title: '作者声明' } },
   { path: '/platform-settings', name: 'PlatformSettings', component: () => import('../views/PlatformSettings.vue'), meta: { title: '字段处理' } },
   { path: '/publish-rules', name: 'PublishRules', component: () => import('../views/PublishRules.vue'), meta: { title: '命令行手册' } },
   { path: '/api-sync', name: 'ApiSync', component: () => import('../views/ApiSync.vue'), meta: { title: '接口对接' } },
