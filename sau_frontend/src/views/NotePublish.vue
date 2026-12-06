@@ -6,7 +6,11 @@
           <el-radio-button value="multi">多图模式</el-radio-button>
           <el-radio-button value="article">长文模式</el-radio-button>
         </el-radio-group>
-        <input id="note-title" v-model="title" class="document-title" aria-label="标题" placeholder="输入标题">
+        <div class="title-row">
+          <input id="note-title" v-model="title" class="document-title" aria-label="标题" placeholder="输入标题">
+          <input v-if="!isMulti" id="note-author" v-model="author" class="document-author"
+            aria-label="作者" placeholder="作者（选填）">
+        </div>
         <span id="note-body-label" class="visually-hidden">正文</span>
         <template v-if="isMulti">
           <textarea v-model="shortBody" class="short-body" aria-labelledby="note-body-label" aria-describedby="note-body-count"
@@ -165,6 +169,7 @@ const title = computed({
   set: value => { modeTitles[mode.value] = value },
 })
 const shortBody = ref('')
+const author = ref('')
 const shortBodyLimit = computed(() => {
   const limits = imageNotePlatforms.value.map(item => item.key === 'douyin' ? 1000 : 500)
   return limits.length ? Math.min(...limits) : 500
@@ -271,7 +276,8 @@ const configuredPlatforms = computed(() => selectedPlatforms.value.map(item => (
     && field.key !== 'notef' && field.key !== 'theme'),
 })).filter(item => item.fields.length))
 const publicationPlatforms = computed(() => configuredPlatforms.value.map(item => ({
-  ...item, fields: item.fields.filter(field => !disclosureFields.has(field.key)
+  ...item, fields: item.fields.filter(field => !(field.key === 'author' && !isMulti.value)
+    && !disclosureFields.has(field.key)
     && (publicationFields.includes(field.key) || field.required)),
 })).filter(item => item.fields.length))
 const sharedFieldHints = computed(() => selectedPlatforms.value.flatMap(item => item.action.fields
@@ -572,7 +578,7 @@ async function submitDraft() {
     for (const field of item.fields) {
       const value = disclosureFields.has(field.key)
         ? disclosureValue(field, settings[item.key][field.key])
-        : settings[item.key][field.key]
+        : field.key === 'author' && !isMulti.value ? author.value.trim() : settings[item.key][field.key]
       if (field.required && (value === '' || value == null)) {
         error.value = `${item.label}需要填写${fieldLabels[field.key] || field.flag}`
         return
@@ -663,6 +669,7 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .scope-status.scope-status-error { color: var(--el-color-danger-dark-2, #b42318); }
 .writing { min-width: 0; min-height: calc(100dvh - 110px); padding: clamp(22px, 5vw, 68px); background: #fff; border: 1px solid #edf0ed; border-radius: 10px; }
 .note-mode { margin-bottom: 24px; }
+.title-row { display: flex; align-items: baseline; gap: 18px; min-width: 0; margin-bottom: 20px; }
 .short-body { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid #dfe7e3; border-radius: 8px; color: inherit; font: inherit; line-height: 1.65; resize: vertical; }
 .body-count { text-align: right; }
 .gallery, .original-fields { display: grid; gap: 10px; }
@@ -672,9 +679,12 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .image-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
 .image-list li { display: grid; justify-items: center; border: 1px solid #edf0ed; border-radius: 8px; overflow: hidden; }
 .image-list img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #f3f7fb; }
-.document-title { width: 100%; margin-bottom: 20px; padding: 0; border: 0; background: none; outline: none; color: #202721; font-family: inherit; font-weight: 700; font-size: clamp(27px, 4vw, 40px); line-height: 1.3; }
+.document-title { flex: 1 1 auto; width: 100%; min-width: 0; padding: 0; border: 0; background: none; outline: none; color: #202721; font-family: inherit; font-weight: 700; font-size: clamp(27px, 4vw, 40px); line-height: 1.3; }
 .document-title::placeholder { color: #858e89; }
 .document-title:focus-visible { box-shadow: 0 1px #76aa95; }
+.document-author { flex: 0 0 min(180px, 25%); min-width: 110px; padding: 4px 0; border: 0; border-bottom: 1px solid #dfe7e3; background: none; outline: none; color: #58645d; font: inherit; font-size: 15px; }
+.document-author::placeholder { color: #858e89; }
+.document-author:focus-visible { border-bottom-color: #76aa95; }
 .editor-frame { min-width: 0; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 0; border-block: 1px solid #edf0ee; }
 .format-actions { display: flex; flex-wrap: wrap; gap: 4px; }
