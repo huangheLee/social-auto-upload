@@ -296,7 +296,6 @@ let refreshing = false
 let revision = 0
 let disposed = false
 
-const common = new Set(['account', 'file', 'thumbnail', 'title', 'desc', 'declaration', 'collection'])
 const fieldLabels = {
   schedule: '定时发布', tags: '标签（逗号分隔）', thumbnail_landscape: '横版封面', thumbnail_portrait: '竖版封面',
   category: '分类 / 领域', tid: '分区 ID', source: '来源', source_url: '原文链接',
@@ -337,11 +336,8 @@ const collectionSummary = computed(() => platforms.value.map(key => {
   const name = selectedCollection.value?.mappings[key]
   return `${platformLabel(key)}：${name || '未关联'}`
 }).join('；'))
-const platformPreferenceFields = new Set(['allow_download', 'claim_original', 'originality_state',
-  'originality', 'author_declaration', 'video_mark'])
 const advancedPlatformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
-  ...item, fields: item.video.fields.filter(field =>
-    !common.has(field.key) && !platformPreferenceFields.has(field.key) && field.kind !== 'output' && !(collectionId.value && field.key === 'playlist')),
+  ...item, fields: item.video.fields.filter(field => ['schedule', 'tid', 'tags'].includes(field.key)),
 })).filter(item => item.fields.length))
 const hasRequiredSettings = computed(() => advancedPlatformSettings.value.some(item => item.fields.some(field => field.required)))
 const sharedFieldHints = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key))
