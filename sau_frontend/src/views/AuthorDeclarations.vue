@@ -1,8 +1,14 @@
 <template>
   <main class="author-declarations">
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-    <PublishConstraintTable v-loading="loading" :catalog="enabledCatalog" kind="declarations"
-      label="作者声明" :hidden-groups="['base', 'source', 'product']" />
+    <section class="declaration-section" aria-label="视频创作声明">
+      <PublishConstraintTable v-loading="loading" :catalog="enabledCatalog" kind="declarations"
+        declaration-mode="video" label="视频创作声明" :hidden-groups="['base', 'source', 'product']" />
+    </section>
+    <section class="declaration-section" aria-label="图文创作声明">
+      <PublishConstraintTable v-loading="loading" :catalog="enabledCatalog" kind="declarations"
+        declaration-mode="note" label="图文创作声明" :hidden-groups="['base', 'source', 'product']" />
+    </section>
   </main>
 </template>
 
@@ -37,4 +43,5 @@ onActivated(loadCatalog)
 <style scoped>
 .author-declarations { width: 100%; padding: clamp(12px, 2vw, 24px); }
 .author-declarations > .el-alert { margin-bottom: 16px; }
+.declaration-section + .declaration-section { margin-top: 28px; }
 </style>

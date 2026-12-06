@@ -6,7 +6,8 @@
         {{ group.label }}
         <el-button v-if="canManageSharedSettings && group.key === 'source'" size="small"
           @click="addValue(group.key)">添加平台取值</el-button>
-        <el-button v-if="canManageSharedSettings && group.key === 'author' && ['article', 'declarations'].includes(props.kind)" size="small"
+        <el-button v-if="canManageSharedSettings && group.key === 'author'
+          && (props.kind === 'article' || props.kind === 'declarations' && props.declarationMode !== 'note')" size="small"
           @click="addUnifiedAuthorValue">添加平台取值</el-button>
         <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
           :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
@@ -111,6 +112,7 @@ import { canManageSharedSettings } from '../stores/workspaceAccess'
 const props = defineProps({
   catalog: { type: Array, required: true },
   kind: { type: String, required: true },
+  declarationMode: { type: String, default: '' },
   label: { type: String, required: true },
   hiddenPlatforms: { type: Array, default: () => [] },
   hiddenGroups: { type: Array, default: () => [] },
@@ -173,7 +175,9 @@ function readMappings() {
 const groups = [
   { key: 'base', label: '基础信息' },
   { key: 'source', label: props.kind === 'video' ? '视频来源声明*' : props.kind === 'article' ? '长文来源声明' : '图文来源声明', fields: ['source', 'source_url', 'source_declaration', 'originality', 'originality_state', 'claim_original'] },
-  { key: 'author', label: props.kind === 'video' ? '创作声明*' : '作者声明', fields: ['author_declaration', 'declaration', 'video_mark'] },
+  { key: 'author', label: props.kind === 'video' || props.kind === 'declarations' && props.declarationMode === 'video'
+    ? '视频创作声明' : props.kind === 'declarations' && props.declarationMode === 'note' ? '图文创作声明' : '作者声明',
+    fields: ['author_declaration', 'declaration', 'video_mark'] },
   { key: 'product', label: '商品信息', fields: ['product_link', 'product_title'] },
 ]
 const visibleGroups = computed(() => groups.filter(group => !props.hiddenGroups.includes(group.key)
@@ -222,23 +226,29 @@ function mappedRows(group) {
   if (group.key === 'collection') return []
   if (group.key === 'author') {
     if (props.kind === 'declarations') {
+      const mode = props.declarationMode
+      const values = mode === 'note' ? noteDeclarationValues
+        : mode === 'video' ? videoDeclarationValues
+          : [...new Set([...videoDeclarationValues, ...noteDeclarationValues])]
       const options = Object.fromEntries(platforms.value.map(platform => [
         platform.key,
-        [...new Set([
-          ...(videoDeclarationOptions[platform.key] || []),
-          ...(noteDeclarationOptions[platform.key] || []),
-        ])],
+        mode === 'note' ? noteDeclarationOptions[platform.key] || []
+          : mode === 'video' ? videoDeclarationOptions[platform.key] || []
+            : [...new Set([...(videoDeclarationOptions[platform.key] || []), ...(noteDeclarationOptions[platform.key] || [])])],
       ]))
-      const fixed = [...new Set([...videoDeclarationValues, ...noteDeclarationValues])]
-      const rows = fixed.map(value => ({
+      const rows = values.map(value => ({
         key: value,
         sourceLabel: value,
         values: authorMappings.value[value] || {},
         options,
         custom: false,
       }))
-      for (const [value, values] of Object.entries(authorMappings.value)) {
-        if (!fixed.includes(value)) rows.push({ key: value, sourceLabel: value, values, options, custom: true })
+      if (mode !== 'note') {
+        for (const [value, mappedValues] of Object.entries(authorMappings.value)) {
+          if (!values.includes(value) && !noteDeclarationValues.includes(value)) {
+            rows.push({ key: value, sourceLabel: value, values: mappedValues, options, custom: true })
+          }
+        }
       }
       return rows
     }
@@ -567,6 +577,7 @@ const rows = computed(() => {
     for (const field of platform.fields) {
       if (props.kind === 'note' && ['account', 'no_broadcast', 'notef', 'digest'].includes(field.key)) continue
       if (props.kind === 'video' && ['author_declaration', 'declaration', 'video_mark'].includes(field.key)) continue
+      if (props.kind === 'declarations' && ['author_declaration', 'declaration', 'video_mark'].includes(field.key)) continue
       if (props.kind === 'note' && field.key === 'content_file' && !['wechat', 'bilibili'].includes(platform.key)) continue
       if (['note', 'article'].includes(props.kind) && field.key === 'qr_timeout') continue
       if (props.kind === 'video' && field.key === 'short_title') continue
