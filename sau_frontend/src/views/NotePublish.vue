@@ -50,19 +50,22 @@
       <aside class="publish-sidebar" aria-label="发布设置">
         <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
         <section class="surface scope" aria-label="发布范围">
-          <div class="scope-field">
-            <label for="note-platforms">平台</label>
-            <el-select id="note-platforms" v-model="platforms" multiple filterable clearable :teleported="false"
-              placeholder="选择发布平台" :disabled="!availablePlatforms.length">
-              <el-option v-for="item in availablePlatforms" :key="item.key" :label="item.label" :value="item.key" />
-            </el-select>
-          </div>
-          <div class="scope-field">
-            <label for="note-groups">分组</label>
-            <el-select id="note-groups" v-model="groupIds" multiple filterable clearable :teleported="false" placeholder="选择账号分组"
-              :disabled="!groups.length">
-              <el-option v-for="group in groups" :key="group.id" :label="group.name" :value="group.id" />
-            </el-select>
+          <div class="account-picker">
+            <span class="account-picker-title">发布账号* <small>按分组选择，可多选</small></span>
+            <div v-if="accountGroups.length" class="account-group-list">
+              <section v-for="group in accountGroups" :key="group.id" class="account-group" :aria-label="group.name">
+                <h3>{{ group.name }}</h3>
+                <label v-for="account in group.accounts" :key="accountKey(account)" class="account-option">
+                  <input type="checkbox" :checked="selectedAccountKeys.includes(accountKey(account))"
+                    :disabled="submitting" @change="toggleAccount(account, $event.target.checked)" />
+                  <span>{{ account.alias }}</span>
+                  <small>{{ platformLabel(account.platform) }}</small>
+                  <small v-if="account.state === 'invalid'" class="scope-status-error">登录已失效</small>
+                </label>
+              </section>
+            </div>
+            <p v-else-if="!loading && !loadError" class="scope-status scope-status-error">暂无可发布图文的账号，请先在账号集成中添加。</p>
+            <p v-if="accountGroups.length && !targets.length" class="scope-status">请选择一个或多个发布账号。</p>
           </div>
           <div v-if="targets.length" class="scope-status" role="status">
             将发布到 {{ targets.length }} 个账号
@@ -72,12 +75,6 @@
               </li>
             </ul>
           </div>
-          <p v-if="!loading && !loadError && !availablePlatforms.length" class="scope-status scope-status-error" role="status">
-            暂无可发布图文的账号，请先在账号集成中添加。
-          </p>
-          <p v-else-if="missing.length" class="scope-status scope-status-error" role="status">
-            {{ groupIds.length ? `所选分组没有 ${missing.map(platformLabel).join('、')} 账号` : '请选择有发布账号的分组。' }}
-          </p>
           <small v-for="hint in sharedFieldHints" :key="hint.key" class="hint">{{ hint.text }}</small>
         </section>
 
@@ -128,7 +125,7 @@
         <div class="publish-bar">
           <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
           <span v-if="progress" role="status">{{ progress }}</span>
-          <el-button type="primary" native-type="submit" size="large" :loading="submitting" :disabled="!targets.length || !!missing.length">
+          <el-button type="primary" native-type="submit" size="large" :loading="submitting" :disabled="!targets.length">
             {{ busy ? '加入队列' : '提交图文' }}
           </el-button>
         </div>
@@ -148,7 +145,6 @@ import { openPublishQueue } from '../utils/publishQueueNotice'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
-import { usePageGroupIds } from '../stores/globalGroup'
 import { vFileDrop } from '../utils/fileDrop'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -158,12 +154,11 @@ const accounts = ref([])
 const groups = ref([])
 const mode = ref('article')
 const isMulti = computed(() => mode.value === 'multi')
-const modePlatforms = reactive({ article: [], multi: [] })
-const platforms = computed({
-  get: () => modePlatforms[mode.value],
-  set: value => { modePlatforms[mode.value] = value },
+const modeAccountKeys = reactive({ article: [], multi: [] })
+const selectedAccountKeys = computed({
+  get: () => modeAccountKeys[mode.value],
+  set: value => { modeAccountKeys[mode.value] = value },
 })
-const groupIds = usePageGroupIds(groups)
 const modeTitles = reactive({ article: '', multi: '' })
 const title = computed({
   get: () => modeTitles[mode.value],
@@ -249,6 +244,20 @@ const availablePlatforms = computed(() => catalog.value.flatMap(item => {
     || item.actions.find(entry => entry.key === 'upload-note')
   return action && accounts.value.some(row => row.platform === item.key) ? [{ ...item, action }] : []
 }))
+const eligibleAccounts = computed(() => accounts.value.filter(row => availablePlatforms.value.some(item => item.key === row.platform)))
+const accountGroups = computed(() => groups.value.map(group => ({
+  ...group, accounts: eligibleAccounts.value.filter(account => account.group_id === group.id),
+})).filter(group => group.accounts.length))
+function accountKey(account) { return JSON.stringify([account.platform, account.alias]) }
+function toggleAccount(account, checked) {
+  const key = accountKey(account)
+  selectedAccountKeys.value = checked
+    ? [...new Set([...selectedAccountKeys.value, key])]
+    : selectedAccountKeys.value.filter(item => item !== key)
+}
+const targets = computed(() => eligibleAccounts.value.filter(row => selectedAccountKeys.value.includes(accountKey(row))))
+const platforms = computed(() => [...new Set(targets.value.map(row => row.platform))])
+const groupIds = computed(() => [...new Set(targets.value.map(row => row.group_id))])
 const selectedPlatforms = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key)))
 const imageNotePlatforms = computed(() => selectedPlatforms.value.filter(item => item.action.key === 'upload-note'))
 const hasImageNotes = computed(() => imageNotePlatforms.value.length > 0)
@@ -266,14 +275,7 @@ const sharedFieldHints = computed(() => selectedPlatforms.value.flatMap(item => 
 const wechatCoverRequired = computed(() => platforms.value.includes('wechat') && !settings.wechat?.prepare_only)
 const imagesRequired = computed(() => selectedPlatforms.value.some(item =>
   item.action.fields.some(field => field.key === 'images' && field.required)))
-const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
-const missing = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
 const busy = computed(() => jobs.value.some(job => ['running', 'queued'].includes(job.state)))
-
-watch(availablePlatforms, available => {
-  const selected = platforms.value.filter(key => available.some(item => item.key === key))
-  if (selected.length !== platforms.value.length) platforms.value = selected
-})
 watch(selectedPlatforms, list => {
   for (const item of list) {
     settings[item.key] ??= Object.fromEntries(item.action.fields.map(field => [
@@ -360,8 +362,7 @@ function resetNoteDraft() {
     clearInlineImages()
   }
   for (const key of platforms.value) delete settings[key]
-  platforms.value = []
-  groupIds.value = null
+  selectedAccountKeys.value = []
   declareOriginal.value = false
   declareAiGenerated.value = false
 }
@@ -526,7 +527,7 @@ async function refresh() {
   }
 }
 async function submit() {
-  if (submitting.value || !targets.value.length || missing.value.length) return
+  if (submitting.value || !targets.value.length) return
   error.value = ''
   if (wechatCoverRequired.value && !cover.value) {
     error.value = '微信公众号发表必须选择封面'
@@ -639,6 +640,15 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .publish-sidebar { display: grid; gap: 12px; min-width: 0; }
 .surface { background: #fff; border: 1px solid #e2e8e6; border-radius: 9px; padding: 15px; min-width: 0; }
 .scope { display: grid; gap: 12px; }
+.account-picker { display: grid; gap: 10px; min-width: 0; }
+.account-picker-title { font-size: 14px; font-weight: 650; }
+.account-picker-title small { margin-inline-start: 6px; color: #526477; font-size: 12px; font-weight: 400; }
+.account-group-list { display: flex; gap: 10px; overflow-x: auto; align-items: stretch; padding-bottom: 4px; }
+.account-group { flex: 0 0 min(210px, 70vw); min-width: 0; margin: 0; padding: 10px; border: 1px solid #e2e8e6; border-radius: 8px; }
+.account-group h3 { margin: 0 0 8px; font-size: 13px; }
+.account-option { display: flex; align-items: center; gap: 6px; min-height: 30px; overflow-wrap: anywhere; font-size: 13px; }
+.account-option input { flex: none; margin: 0; accent-color: #236555; }
+.account-option small { color: #526477; font-size: 11px; }
 .publication-settings { display: grid; gap: 12px; }
 .publication-full-width { grid-column: 1 / -1; }
 .scope-field, .advanced-fields label { display: grid; gap: 8px; min-width: 0; }

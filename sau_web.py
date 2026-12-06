@@ -1718,6 +1718,19 @@ def batch_targets(platform_keys, group_ids):
     return targets
 
 
+def selected_batch_targets(platform_keys, group_ids, selected):
+    """Validate an explicit account selection against the chosen platforms and groups."""
+    eligible = set(batch_targets(platform_keys, group_ids))
+    if (not isinstance(selected, list) or not selected
+            or not all(isinstance(row, list) and len(row) == 2
+                       and all(isinstance(value, str) for value in row) for row in selected)):
+        raise ValueError("请选择一个或多个发布账号")
+    targets = [tuple(row) for row in selected]
+    if len(set(targets)) != len(targets) or not set(targets).issubset(eligible):
+        raise ValueError("所选账号已变化，请刷新页面并重新确认发布范围")
+    return targets
+
+
 def validate_group_publish(platform, group_id, aliases):
     current = {alias for _, alias in batch_targets([platform], [group_id])}
     if set(aliases) != current or len(aliases) != len(current):
@@ -1758,13 +1771,7 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
                 raise ValueError("替换后标题为空")
         except ValueError as exc:
             raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
-    targets = batch_targets(list(dict.fromkeys(keys)), groups)
-    shown_targets = config.get("targets")
-    if (not isinstance(shown_targets, list) or not all(
-            isinstance(row, list) and len(row) == 2 and all(isinstance(value, str) for value in row)
-            for row in shown_targets)
-            or set(map(tuple, shown_targets)) != set(targets)):
-        raise ValueError("账号分组已变化，请刷新页面并重新确认发布范围")
+    targets = selected_batch_targets(list(dict.fromkeys(keys)), groups, config.get("targets"))
     video = request.files.get(f"video{media_suffix}")
     uploaded = bool(video and video.filename)
     video_url = config.get("video_url", "")
@@ -1994,13 +2001,7 @@ def note_batch_commands(parser, catalog, config, directory):
             raise ValueError(f"多图模式正文最多 {KUAISHOU_NOTE_DESCRIPTION_MAX} 字")
         if any(f"file.{key}.notef" in request.files for key in image_note_keys):
             raise ValueError("请直接填写多图模式正文")
-    targets = batch_targets(list(dict.fromkeys(keys)), groups)
-    confirmed = config.get("targets")
-    if (not isinstance(confirmed, list) or len(confirmed) != len(targets)
-            or not all(isinstance(row, list) and len(row) == 2 and all(isinstance(value, str) for value in row)
-                       for row in confirmed)
-            or set(map(tuple, confirmed)) != set(targets)):
-        raise ValueError("分组账号已变更，请刷新后重新确认发布范围")
+    targets = selected_batch_targets(list(dict.fromkeys(keys)), groups, config.get("targets"))
 
     if mode == "article" and request.files.getlist("images"):
         raise ValueError("长文模式的图片请添加到正文或封面")

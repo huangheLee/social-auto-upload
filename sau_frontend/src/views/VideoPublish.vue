@@ -139,20 +139,23 @@
             <h2 id="video-settings-heading">发布设置</h2>
           </div>
           <div class="target-fields">
-            <label class="field" for="video-platforms">
-              <span>发布平台*</span>
-              <el-select automatic-dropdown id="video-platforms" v-model="platforms" multiple filterable clearable
-                :disabled="!availablePlatforms.length" placeholder="选择一个或多个平台">
-                <el-option v-for="item in availablePlatforms" :key="item.key" :label="item.label" :value="item.key" />
-              </el-select>
-            </label>
-            <label class="field" for="video-groups">
-              <span>账号分组*</span>
-              <el-select automatic-dropdown id="video-groups" v-model="groupIds" multiple filterable clearable
-                :disabled="!availableGroups.length" placeholder="选择一个或多个分组">
-                <el-option v-for="group in availableGroups" :key="group.id" :label="group.name" :value="group.id" />
-              </el-select>
-            </label>
+            <div class="account-picker" aria-label="选择发布账号">
+              <span class="account-picker-title">发布账号* <small>按分组选择，可多选</small></span>
+              <div v-if="accountGroups.length" class="account-group-list">
+                <section v-for="group in accountGroups" :key="group.id" class="account-group" :aria-label="group.name">
+                  <h3>{{ group.name }}</h3>
+                  <label v-for="account in group.accounts" :key="accountKey(account)" class="account-option">
+                    <input type="checkbox" :checked="selectedAccountKeys.includes(accountKey(account))"
+                      :disabled="submitting" @change="toggleAccount(account, $event.target.checked)" />
+                    <span>{{ account.alias }}</span>
+                    <small>{{ platformLabel(account.platform) }}</small>
+                    <small v-if="account.state === 'invalid'" class="missing">登录已失效</small>
+                  </label>
+                </section>
+              </div>
+              <p v-else-if="!loading && !loadError" class="account-note">暂无可发布视频的账号，请先在账号维护中添加。</p>
+              <p v-if="accountGroups.length && !targets.length" class="account-note">请选择一个或多个发布账号。</p>
+            </div>
             <label class="field" for="video-collection">
               <span>合集</span>
               <el-select automatic-dropdown id="video-collection" v-model="collectionId" filterable clearable
@@ -228,13 +231,6 @@
             <span v-if="progress" role="status">{{ progress }}</span>
             <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
           </div>
-          <p v-if="!loading && !loadError && !availablePlatforms.length" class="account-note">
-            暂无可发布视频的账号，请先在账号维护中添加。
-          </p>
-          <p v-else-if="!platforms.length || !groupIds.length" class="account-note">请选择发布平台和账号分组。</p>
-          <p v-else-if="missingPlatforms.length" class="account-note missing">
-            所选分组没有{{ missingPlatforms.map(platformLabel).join('、') }}账号。
-          </p>
         </section>
       </div>
     </form>
@@ -248,7 +244,6 @@ import axios from 'axios'
 import { useRouter } from 'vue-router'
 import { Plus, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { globalGroupId, usePageGroupIds } from '../stores/globalGroup'
 import OrderHandle from '../components/OrderHandle.vue'
 import { openPublishQueue } from '../utils/publishQueueNotice'
 import { fieldRuleHint, publishTextError } from '../utils/publishRules'
@@ -260,7 +255,7 @@ const router = useRouter()
 const options = ref([])
 const accounts = ref([])
 const groups = ref([])
-const platforms = ref([])
+const selectedAccountKeys = ref([])
 const collectionId = ref()
 const unifiedAuthorDeclaration = ref('')
 const authorDeclarationOptions = [
@@ -311,18 +306,20 @@ const fieldLabels = {
   proxy: '代理地址', headless: '浏览器模式', debug: '调试模式',
 }
 const availablePlatforms = computed(() => options.value.filter(item => accounts.value.some(row => row.platform === item.key)))
-const availableGroups = computed(() => {
-  const keys = platforms.value.length ? platforms.value : availablePlatforms.value.map(item => item.key)
-  const occupied = new Set(accounts.value.filter(row => keys.includes(row.platform)).map(row => row.group_id))
-  return groups.value.filter(group => occupied.has(group.id) || group.id === globalGroupId.value)
-})
-const groupIds = usePageGroupIds(availableGroups)
-watch(availablePlatforms, available => {
-  const selected = platforms.value.filter(key => available.some(item => item.key === key))
-  if (selected.length !== platforms.value.length) platforms.value = selected
-})
-const targets = computed(() => accounts.value.filter(row => platforms.value.includes(row.platform) && groupIds.value.includes(row.group_id)))
-const missingPlatforms = computed(() => platforms.value.filter(key => !targets.value.some(row => row.platform === key)))
+const eligibleAccounts = computed(() => accounts.value.filter(row => availablePlatforms.value.some(item => item.key === row.platform)))
+const accountGroups = computed(() => groups.value.map(group => ({
+  ...group, accounts: eligibleAccounts.value.filter(account => account.group_id === group.id),
+})).filter(group => group.accounts.length))
+const targets = computed(() => eligibleAccounts.value.filter(row => selectedAccountKeys.value.includes(accountKey(row))))
+const platforms = computed(() => [...new Set(targets.value.map(row => row.platform))])
+const groupIds = computed(() => [...new Set(targets.value.map(row => row.group_id))])
+function accountKey(account) { return JSON.stringify([account.platform, account.alias]) }
+function toggleAccount(account, checked) {
+  const key = accountKey(account)
+  selectedAccountKeys.value = checked
+    ? [...new Set([...selectedAccountKeys.value, key])]
+    : selectedAccountKeys.value.filter(item => item !== key)
+}
 const kuaishouCoverSelected = computed(() => platforms.value.includes('kuaishou'))
 function coverRule(kuaishou) {
   const platform = options.value.find(item => kuaishou ? item.key === 'kuaishou' : item.key !== 'kuaishou'
@@ -333,7 +330,7 @@ const coverSizeRequirement = computed(() => sizeRequirement(kuaishouCoverSelecte
 const platformCoverError = computed(() => Object.entries(extraCoverErrors)
   .find(([key]) => platforms.value.includes(key.split('.')[1]))?.[1] || '')
 const canSubmit = computed(() => !loading.value && !submitting.value && targets.value.length > 0
-  && !missingPlatforms.value.length && !platformCoverError.value && rows.value.length > 0 && rows.value.every(row => hasVideoSource(row) && !videoCoverError(row)))
+  && !platformCoverError.value && rows.value.length > 0 && rows.value.every(row => hasVideoSource(row) && !videoCoverError(row)))
 const selectedCollection = computed(() => collections.value.find(item => item.id === collectionId.value))
 const mappedPlatforms = computed(() => platforms.value.filter(key => selectedCollection.value?.mappings[key]))
 const collectionSummary = computed(() => platforms.value.map(key => {
@@ -553,8 +550,8 @@ async function submit() {
   if (submitting.value) return
   error.value = platformCoverError.value
   if (error.value) return
-  if (!platforms.value.length || !groupIds.value.length || missingPlatforms.value.length) {
-    error.value = '请选择发布平台，以及每个平台都有账号的分组'
+  if (!targets.value.length) {
+    error.value = '请选择一个或多个发布账号'
     return
   }
   if (collectionId.value && !mappedPlatforms.value.length) {
@@ -734,6 +731,16 @@ onUnmounted(() => {
 .field-note, .account-count, .account-note, .account-platform { color: var(--muted); font-size: 13px; }
 .targeting .advanced { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .account-note { margin: 8px 0 0; }
+.account-picker { display: grid; gap: 10px; min-width: 0; }
+.account-picker-title { font-size: 14px; font-weight: 650; }
+.account-picker-title small { margin-inline-start: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.account-group-list { display: flex; gap: 10px; overflow-x: auto; align-items: stretch; padding-bottom: 4px; }
+.account-group { flex: 0 0 min(220px, 70vw); min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
+.account-group h3 { margin: 0 0 8px; font-size: 13px; }
+.account-option { display: flex; align-items: center; gap: 7px; min-height: 30px; overflow-wrap: anywhere; font-size: 13px; }
+.account-option input { flex: none; margin: 0; accent-color: var(--accent); }
+.account-option small { color: var(--muted); font-size: 11px; }
+.account-option .missing { color: var(--el-color-danger); }
 .selected-accounts { display: flex; align-items: center; gap: 8px; min-width: 100px; padding-inline-end: 10px; border-inline-end: 1px solid var(--line); }
 .selected-accounts .account-count { white-space: nowrap; }
 .target-list { min-width: 0; list-style: none; margin: 0; padding: 2px; display: flex; gap: 6px; overflow-x: auto; }
