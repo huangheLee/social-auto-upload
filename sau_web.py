@@ -46,7 +46,7 @@ from utils.publish_rules import (
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
 from utils.video_platform_options import (
     FIELDS as VIDEO_PLATFORM_FIELDS, LABELS as VIDEO_OPTION_LABELS, MANAGED_ARGUMENTS,
-    apply_video_overrides, field_options, platform_defaults, publish_arguments,
+    apply_video_overrides, field_options, platform_defaults, preference_field_options, publish_arguments,
 )
 from utils.video_url import download_cover_url, download_video_url
 from utils.login_browser_view import (
@@ -237,7 +237,7 @@ def video_platform_preferences(platforms):
         }
     return {
         platform: {
-            field: value if (value := stored.get(platform, {}).get(field)) in field_options(platform, field) else default
+            field: value if (value := stored.get(platform, {}).get(field)) in preference_field_options(platform, field) else default
             for field, default in platform_defaults(platform).items()
         }
         for platform in platforms
@@ -263,8 +263,8 @@ def list_video_platform_preferences():
             "settings": preferences[platform],
             "choices": {
                 field: [{"value": value, "label": field_labels.get(field, {}).get(value, VIDEO_OPTION_LABELS.get(value, value))}
-                        for value in field_options(platform, field)
-                        if field != "originality" or value != "none" or "no" not in field_options(platform, field)]
+                for value in preference_field_options(platform, field)
+                        if field != "originality" or value != "none" or "no" not in preference_field_options(platform, field)]
                 for field in VIDEO_PLATFORM_FIELDS
             },
         } for platform in platforms],
@@ -296,7 +296,7 @@ def save_video_platform_preferences(platform):
         "admin_confirmation",
     }
     if (not isinstance(body, dict) or not previous_fields <= body.keys() <= VIDEO_PLATFORM_FIELDS.keys()
-            or any(value not in field_options(platform, field) for field, value in body.items())):
+            or any(value not in preference_field_options(platform, field) for field, value in body.items())):
         return jsonify(error="请选择有效的平台配置选项"), 400
     if VIDEO_PLATFORM_FIELDS.keys() - body.keys():
         body = {**video_platform_preferences([platform])[platform], **body}

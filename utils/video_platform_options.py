@@ -77,6 +77,15 @@ def field_options(platform, field):
     return (NONE, *ENUMS.get(platform, {}).get(field, ()))
 
 
+def preference_field_options(platform, field):
+    """Choices editable in the platform overview, including fields not used by every CLI."""
+    if field == "allow_download":
+        return (NONE, *DOWNLOAD)
+    if field == "originality":
+        return (NONE, *ORIGINALITY)
+    return field_options(platform, field)
+
+
 def platform_defaults(platform):
     defaults = {
         field: default if default in field_options(platform, field) else NONE
@@ -115,7 +124,7 @@ def publish_arguments(platform, values):
     download = values["allow_download"]
     original = values["originality"]
     declaration = values["author_declaration"]
-    if download != NONE:
+    if download != NONE and download in field_options(platform, "allow_download"):
         argv.append(f"--allow-download={download}")
     if platform == "tencent" and original != NONE:
         argv.append(f"--originality-state={original}")
