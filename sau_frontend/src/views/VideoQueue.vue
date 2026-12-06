@@ -62,8 +62,9 @@
                 {{ job.targets.length > 1 ? `取消 ${platformLabel(target.platform)} · ${target.alias}` : '取消排队' }}
               </el-button>
             </template>
-            <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
-              :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
+            <el-button v-if="['queued', 'running'].includes(job.state) && (kind === 'video' || kind === 'note')"
+              size="small" type="danger" plain :loading="stopping === job.id || job.stopping"
+              @click="stopPublishJob(job)">停止任务</el-button>
             <el-button size="small" plain @click="showPublishParameters(job)">查看参数</el-button>
             <el-button size="small" plain :loading="copyingCommands.has(job.id)"
               @click="copyPublishCommand(job)">复制发布命令</el-button>
@@ -323,10 +324,11 @@ async function cancelTarget(job, target) {
   }
 }
 
-async function stopNote(job) {
+async function stopPublishJob(job) {
   if (stopping.value || job.stopping) return
+  const isVideo = kind.value === 'video'
   try {
-    await ElMessageBox.confirm('停止后，尚未执行的发布将取消。已提交到平台的内容仍可能发表。', '强制停止图文任务', {
+    await ElMessageBox.confirm('停止后，尚未执行的账号任务将取消。已提交到平台的内容仍可能发表。', '停止发布任务', {
       confirmButtonText: '停止任务', cancelButtonText: '继续发布', type: 'warning',
     })
   } catch {
@@ -335,14 +337,15 @@ async function stopNote(job) {
   stopping.value = job.id
   queueError.value = ''
   try {
-    const { data } = await axios.post(`${api}/note-batches/${job.id}/stop`, null, {
+    const endpoint = isVideo ? 'video-batches' : 'note-batches'
+    const { data } = await axios.post(`${api}/${endpoint}/${job.id}/stop`, null, {
       headers: { 'X-SAU-Web': '1' },
     })
     revision++
     jobs.value = jobs.value.map(item => item.id === data.id ? data : item)
     jobDetails[data.id] = data
   } catch (cause) {
-    queueError.value = cause.response?.data?.error || '停止图文任务失败'
+    queueError.value = cause.response?.data?.error || '停止发布任务失败'
   } finally {
     stopping.value = ''
   }

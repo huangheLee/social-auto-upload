@@ -157,6 +157,7 @@ def enforce_member_endpoints():
         "submit_note_batch": ("/publish-note",),
         "import_note_image": ("/publish-note",),
         "stop_note_job": ("/publish-note",),
+        "stop_video_job": ("/publish-video",),
         "submit_video_batch": ("/publish-video",),
         "cancel_video_target": ("/publish-video",),
         "preview_batch_video": ("/publish-video",),
@@ -1302,7 +1303,7 @@ def debug_task_arguments(argv):
 
 def execute_cli(job, argv, environment=None):
     preview = job_has_browser_preview(job)
-    stoppable = job["action"] in {"login", "publish-note", "upload-note", "upload-article"}
+    stoppable = job["action"] in {"login", "publish-note", "upload-note", "upload-article", "upload-video"}
     if stoppable:
         with jobs_lock:
             if job.get("cancel_requested"):
@@ -1456,7 +1457,10 @@ def run_job(job, argv):
         job["code"] = code
         job["state"] = "cancelled" if cancelled else ("finished" if code == 0 else "failed")
         if cancelled:
-            job["log"].append("认证已结束。\n" if job["action"] == "login" else "图文任务已停止。\n")
+            message = "认证已结束。" if job["action"] == "login" else (
+                "视频任务已停止。" if job["action"] == "upload-video" else "图文任务已停止。"
+            )
+            job["log"].append(message + "\n")
         elif code != 0:
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
             if retryable:
@@ -2889,6 +2893,30 @@ def stop_note_job(job_id):
                     stop_job_process(process)
         else:
             return jsonify(error="图文任务已结束"), 409
+        return jsonify(snapshot(job_id, job))
+
+
+@web.post("/video-batches/<job_id>/stop")
+def stop_video_job(job_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if job is None or not job_visibility(job) or job["action"] != "upload-video" or "targets" not in job:
+            abort(404)
+        if job["state"] == "queued":
+            cancel_queued_batch(job)
+        elif job["state"] == "running":
+            if not job.get("cancel_requested"):
+                job["cancel_requested"] = True
+                for target in job["targets"]:
+                    if target["state"] == "queued":
+                        target["state"] = "cancelled"
+                job["log"].append("已请求停止视频任务，尚未开始的账号将取消发布。\n")
+                if (process := job.get("cli_process")) is not None and process.poll() is None:
+                    stop_job_process(process)
+        else:
+            return jsonify(error="视频任务已结束"), 409
         return jsonify(snapshot(job_id, job))
 
 
