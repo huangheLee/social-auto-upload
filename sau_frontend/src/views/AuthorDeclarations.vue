@@ -3,11 +3,13 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <section class="declaration-section" aria-label="视频创作声明">
       <PublishConstraintTable v-loading="loading" :catalog="enabledCatalog" kind="declarations"
-        declaration-mode="video" label="视频创作声明" :hidden-groups="['base', 'source', 'product']" />
+        declaration-mode="video" label="视频创作声明" :hidden-platforms="['wechat']"
+        :hidden-groups="['base', 'source', 'product']" />
     </section>
     <section class="declaration-section" aria-label="图文创作声明">
       <PublishConstraintTable v-loading="loading" :catalog="enabledCatalog" kind="declarations"
-        declaration-mode="note" label="图文创作声明" :hidden-groups="['base', 'source', 'product']" />
+        declaration-mode="note" label="图文创作声明" :hidden-platforms="['tencent']"
+        :hidden-groups="['base', 'source', 'product']" />
     </section>
   </main>
 </template>
