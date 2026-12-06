@@ -872,14 +872,19 @@ class WechatArticle:
                     return
                 qr_visible = bool(await qr_hint.count())
             except BrowserError as exc:
-                if not (confirmed or continued or scan_seen) or "Execution context was destroyed" not in str(exc):
+                if not (confirmed or continued or scan_seen):
                     raise
-                # A successful scan can replace the editor while a locator query is in flight.
-                await asyncio.sleep(0.25)
+                # The WeChat editor can navigate or replace its execution context
+                # after an administrator scan. Keep checking the publish record
+                # instead of treating a transient locator protocol error as failure.
+                debug_step(f"扫码后编辑器正在切换，暂时无法读取页面状态 · {type(exc).__name__}")
+                await asyncio.sleep(0.5)
                 continue
             if scan_seen and not qr_visible and not scan_dialog_closed:
                 scan_dialog_closed = True
                 next_record_check = monotonic()
+                result.update(status="submission_unknown", message="管理员验证已完成，正在核对发表结果")
+                result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
                 debug_step("扫码弹窗已关闭，正在核对微信公众号发表记录。")
             if token and (confirmed or continued or scan_seen) and monotonic() >= next_record_check:
                 public_url = await find_recent_wechat_publication(page, token, self.title, submitted_at)
