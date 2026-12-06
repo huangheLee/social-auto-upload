@@ -62,11 +62,12 @@
             <div v-if="accountGroups.length" class="account-group-list">
               <section v-for="group in accountGroups" :key="group.id" class="account-group" :aria-label="group.name">
                 <h3>{{ group.name }}</h3>
-                <label v-for="account in group.accounts" :key="accountKey(account)" class="account-option">
+                <label v-for="account in group.accounts" :key="accountKey(account)" class="account-option"
+                  :class="{ 'is-invalid': account.state === 'invalid' }">
                   <input type="checkbox" :checked="selectedAccountKeys.includes(accountKey(account))"
-                    :disabled="submitting" @change="toggleAccount(account, $event.target.checked)" />
+                    :disabled="submitting || account.state === 'invalid'"
+                    @change="toggleAccount(account, $event.target.checked)" />
                   <span>{{ account.alias }}</span>
-                  <small>{{ platformLabel(account.platform) }}</small>
                   <small v-if="account.state === 'invalid'" class="scope-status-error">登录已失效</small>
                 </label>
               </section>
@@ -124,7 +125,7 @@
             <el-button text native-type="button" @click="clearCover">移除</el-button>
           </div>
         </section>
-        <section v-show="!isMulti" class="surface disclosure-settings" aria-label="创作声明">
+        <section class="surface disclosure-settings" aria-label="创作声明">
           <el-checkbox v-model="declareOriginal" :disabled="submitting">声明为原创</el-checkbox>
           <el-checkbox v-model="declareAiGenerated" :disabled="submitting">内容由AI生成</el-checkbox>
         </section>
@@ -670,6 +671,7 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .account-group { flex: 0 0 min(210px, 70vw); min-width: 0; margin: 0; padding: 10px; border: 1px solid #e2e8e6; border-radius: 8px; }
 .account-group h3 { margin: 0 0 8px; font-size: 13px; }
 .account-option { display: flex; align-items: center; gap: 6px; min-height: 30px; overflow-wrap: anywhere; font-size: 13px; }
+.account-option.is-invalid { color: #8b95a1; cursor: not-allowed; }
 .account-option input { flex: none; margin: 0; accent-color: #236555; }
 .account-option small { color: #526477; font-size: 11px; }
 .publication-settings { display: grid; gap: 12px; }
