@@ -1147,7 +1147,14 @@ class TencentVideo(TencentBaseUploader):
                     await self._check_originality_control(page, *control)
                     return
             await asyncio.sleep(.4)
-        await self._raise_originality_error(page, "未找到可识别的「声明原创」复选框")
+        # Channels only exposes the originality declaration to eligible
+        # accounts/content. Treat an absent control as an unavailable optional
+        # feature instead of blocking an otherwise-ready video publication.
+        tencent_logger.warning(_msg(
+            "⚠️",
+            "当前视频号页面未提供「声明原创」选项，跳过该设置并继续发布；"
+            "平台不会因此添加原创声明",
+        ))
 
     @staticmethod
     async def _find_originality_control(frame):
