@@ -265,9 +265,8 @@ const workDeclaration = ref('无需标注')
 const workDeclarationOptions = ['无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考']
 const publishOverrideFields = [
   { key: 'originality', label: '原创标识*' },
-  { key: 'ai_generated', label: 'AI生成' },
 ]
-const defaultPublishOptions = { allow_download: 'no', originality: 'yes', ai_generated: 'no' }
+const defaultPublishOptions = { allow_download: 'no', originality: 'yes' }
 const publishOverrides = reactive({ ...defaultPublishOptions })
 const collections = ref([])
 const collectionError = ref('')
