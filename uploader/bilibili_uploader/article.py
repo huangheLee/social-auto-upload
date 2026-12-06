@@ -216,10 +216,13 @@ async def fill_article(page, frame, title, document, cover, originality):
         await upload_article_cover(page, frame, cover)
 
     if originality == "original":
-        declaration = frame.get_by_role("checkbox", name=re.compile("声明此文章为原创"))
-        if not await declaration.locator('input[type="checkbox"]').is_checked():
+        declaration = frame.locator(".creation-declaration .declaration-item").filter(
+            has_text=re.compile("声明此文章为原创")
+        ).locator("label.vui_checkbox").first
+        checkbox = declaration.locator('input[type="checkbox"]')
+        if not await checkbox.is_checked():
             await declaration.click(timeout=5000)
-        await expect(declaration.locator('input[type="checkbox"]')).to_be_checked()
+        await expect(checkbox).to_be_checked()
 
 
 async def confirm_article(page, frame, prepare_only):
