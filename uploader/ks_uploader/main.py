@@ -836,6 +836,7 @@ class KSNote(KSBaseUploader):
         publish_strategy: str | None = None,
         debug: bool = DEBUG_MODE,
         headless: bool = LOCAL_CHROME_HEADLESS,
+        author_declaration: str = "none",
     ):
         super().__init__(
             publish_date=publish_date,
@@ -848,6 +849,19 @@ class KSNote(KSBaseUploader):
         self.note = note or ""
         self.title = title or (self.note[:20] if self.note else "")
         self.tags = tags or []
+        self.author_declaration = author_declaration
+
+    async def apply_author_declaration(self, page: Page) -> None:
+        if self.author_declaration == "none":
+            return
+        trigger = page.locator('label:text-is("作者声明")').locator(
+            "xpath=following-sibling::div[contains(@class,'ant-select')]"
+        ).locator(".ant-select-selector")
+        await trigger.click(timeout=8000)
+        option = page.locator(".ant-select-dropdown:visible").get_by_text(self.author_declaration, exact=True)
+        await option.click(timeout=8000)
+        await expect(trigger).to_contain_text(self.author_declaration)
+        kuaishou_logger.success(f"图文作者声明：{self.author_declaration}")
 
     async def validate_upload_args(self):
         validate_kuaishou_note_description(self.note, self.tags)
@@ -971,6 +985,7 @@ class KSNote(KSBaseUploader):
         if self.publish_strategy == KUAISHOU_PUBLISH_STRATEGY_SCHEDULED and self.publish_date != 0:
             await self.set_schedule_time(page, self.publish_date)
 
+        await self.apply_author_declaration(page)
         await self.submit_note(page)
 
     async def submit_note(self, page: Page) -> None:

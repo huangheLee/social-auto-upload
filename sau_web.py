@@ -2053,6 +2053,7 @@ def note_batch_commands(parser, catalog, config, directory):
     wechat_source = (video_platform_preferences(["wechat"])["wechat"]["source_declaration"]
                      if "wechat" in keys else None)
     wechat_ai_source = None
+    kuaishou_ai_declaration = None
     if mode == "article" and "wechat" in keys and config.get("declare_ai_generated") is True:
         with collection_database(BASE_DIR) as connection:
             declaration_row = connection.execute(
@@ -2066,6 +2067,19 @@ def note_batch_commands(parser, catalog, config, directory):
             raise ValueError("作者声明「内容由AI生成」尚未配置微信公众号映射")
         if wechat_ai_source not in field_options("wechat", "source_declaration"):
             raise ValueError("作者声明「内容由AI生成」的微信公众号映射值无效")
+    if mode == "multi" and "kuaishou" in keys and config.get("declare_ai_generated") is True:
+        with collection_database(BASE_DIR) as connection:
+            declaration_row = connection.execute(
+                "SELECT mappings FROM author_declaration_mappings WHERE unified_value = ?",
+                ("内容由AI生成",),
+            ).fetchone()
+        if not declaration_row:
+            raise ValueError("请先在作者声明菜单中配置「内容由AI生成」的快手映射")
+        kuaishou_ai_declaration = json.loads(declaration_row["mappings"]).get("kuaishou")
+        if not kuaishou_ai_declaration:
+            raise ValueError("作者声明「内容由AI生成」尚未配置快手映射")
+        if kuaishou_ai_declaration not in field_options("kuaishou", "author_declaration"):
+            raise ValueError("作者声明「内容由AI生成」的快手映射值无效")
     commands = []
     for index, (platform, alias) in enumerate(targets, start=1):
         operation = operations[platform]
@@ -2078,6 +2092,8 @@ def note_batch_commands(parser, catalog, config, directory):
             if mode == "article":
                 settings["source_declaration"] = wechat_ai_source or "无需声明"
                 settings["originality"] = "original" if config.get("declare_original") is True else "none"
+        if platform == "kuaishou" and mode == "multi":
+            settings["author_declaration"] = kuaishou_ai_declaration or "none"
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
             if mode is not None:
                 raise ValueError("请至少上传一张作品图片")

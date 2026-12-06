@@ -57,6 +57,7 @@ def register(platform_parsers):
     kuaishou_upload_note_parser.add_argument("--note", default="", help="Optional note content")
     kuaishou_upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     kuaishou_upload_note_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+    kuaishou_upload_note_parser.add_argument("--author-declaration", choices=("none", *KUAISHOU_DECLARATIONS), default="none")
     add_runtime_flags(kuaishou_upload_note_parser)
 
 
@@ -88,6 +89,7 @@ class KuaishouNoteUploadRequest:
     publish_strategy: str = KUAISHOU_PUBLISH_STRATEGY_IMMEDIATE
     debug: bool = True
     headless: bool = True
+    author_declaration: str = "none"
 
 
 async def login_kuaishou_account(account_name: str, headless: bool = True) -> dict:
@@ -150,6 +152,7 @@ async def upload_kuaishou_note(request: KuaishouNoteUploadRequest) -> Path:
         publish_strategy=request.publish_strategy,
         debug=request.debug,
         headless=request.headless,
+        author_declaration=request.author_declaration,
     )
     await app.main()
     return account_file
@@ -202,6 +205,7 @@ async def run(args):
             publish_strategy=publish_strategy,
             debug=args.debug,
             headless=args.headless,
+            author_declaration=args.author_declaration,
         )
         await upload_kuaishou_note(request)
         print(f"Kuaishou note upload submitted: {len(request.image_files)} images")
