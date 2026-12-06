@@ -119,6 +119,9 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         )
 
     arguments = [
+        # biliup's global logger option must precede the upload subcommand.
+        "--rust-log",
+        "debug",
         "-u",
         str(account_file),
         "upload",
@@ -162,6 +165,7 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
     if isinstance(request.publish_date, datetime):
         arguments.extend(["--dtime", str(int(request.publish_date.timestamp()))])
 
+    print("Biliup 上传进程已启动，正在实时输出详细日志。", flush=True)
     result = run_biliup_command(arguments)
     if result.returncode != 0:
         raise RuntimeError((result.stderr or result.stdout or "").strip() or "Bilibili upload failed")

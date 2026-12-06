@@ -5,6 +5,7 @@ import platform
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -250,11 +251,20 @@ def run_biliup_command(arguments: list[str], interactive: bool = False) -> subpr
     command = [str(binary_path), *arguments]
     if interactive:
         return subprocess.run(command, check=False)
-    return subprocess.run(
+    output = []
+    with subprocess.Popen(
         command,
-        check=False,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace",
-    )
+        bufsize=1,
+    ) as process:
+        if process.stdout is not None:
+            for line in process.stdout:
+                output.append(line)
+                sys.stdout.write(line)
+                sys.stdout.flush()
+        returncode = process.wait()
+    return subprocess.CompletedProcess(command, returncode, stdout="".join(output), stderr=None)
