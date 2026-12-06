@@ -928,15 +928,16 @@ class WechatArticle:
                 confirmed = True
                 deadline = monotonic() + 30
                 debug_step("已点击微信公众号「发表」弹窗底部的「发表」，正在等待平台确认。")
+            elif not confirmed and not declared and await declare.count() == 1:
+                await declare.click(timeout=5000)
+                declared = True
+                deadline = monotonic() + 30
+                debug_step(f"已选择微信公众号原创声明：{'声明原创' if self.originality == 'original' else '不声明原创'}。")
             elif not continued and await continue_button.count() == 1:
                 await continue_button.click(timeout=5000)
                 continued = True
                 deadline = monotonic() + 30
                 debug_step("已点击微信公众号「继续发表」，正在等待平台确认。")
-            elif not confirmed and not declared and await declare.count() == 1:
-                await declare.click(timeout=5000)
-                declared = True
-                deadline = monotonic() + 30
             elif not (confirmed or continued or scan_seen) and await field_errors.count():
                 problem = "、".join(dict.fromkeys(
                     " ".join(text.split()) for text in await field_errors.all_text_contents() if text.strip()

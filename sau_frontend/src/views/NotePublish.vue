@@ -606,7 +606,8 @@ async function submitDraft() {
   const recipients = targets.value.map(row => [row.platform, row.alias])
   const data = new FormData()
   data.append('config', JSON.stringify({ mode: mode.value, platforms: platforms.value, groups: groupIds.value, targets: recipients,
-    title: title.value, body: text, html, advanced, declare_ai_generated: declareAiGenerated.value }))
+    title: title.value, body: text, html, advanced,
+    declare_original: declareOriginal.value, declare_ai_generated: declareAiGenerated.value }))
   data.append('confirmed', '1')
   if (!isMulti.value && cover.value) data.append('cover', cover.value)
   if (isMulti.value) {

@@ -1984,6 +1984,8 @@ def note_batch_commands(parser, catalog, config, directory):
     mode = config.get("mode")
     if mode not in (None, "multi", "article"):
         raise ValueError("请选择有效的图文发布模式")
+    if "declare_original" in config and type(config["declare_original"]) is not bool:
+        raise ValueError("原创声明状态无效")
     if "declare_ai_generated" in config and type(config["declare_ai_generated"]) is not bool:
         raise ValueError("AI生成声明状态无效")
     if (not isinstance(title, str) or not title.strip() or not isinstance(body, str)
@@ -2075,6 +2077,7 @@ def note_batch_commands(parser, catalog, config, directory):
             settings = {"source_declaration": wechat_source, **settings}
             if mode == "article":
                 settings["source_declaration"] = wechat_ai_source or "无需声明"
+                settings["originality"] = "original" if config.get("declare_original") is True else "none"
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
             if mode is not None:
                 raise ValueError("请至少上传一张作品图片")
