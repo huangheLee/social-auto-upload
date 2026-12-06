@@ -221,7 +221,9 @@ async def fill_article(page, frame, title, document, cover, originality):
         ).locator("label.vui_checkbox").first
         checkbox = declaration.locator('input[type="checkbox"]')
         if not await checkbox.is_checked():
-            await declaration.click(timeout=5000)
+            # Clicking the whole label can land on its nested 《原创声明》 link,
+            # which opens the policy dialog and leaves the checkbox untouched.
+            await declaration.locator(".vui_checkbox--input-box").click(timeout=5000)
         await expect(checkbox).to_be_checked()
 
 
