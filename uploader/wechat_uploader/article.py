@@ -515,7 +515,7 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
     dialog = page.locator(".weui-desktop-dialog:visible").filter(
         has=page.locator("form.claim-source_dialog_panel"),
     )
-    checkbox = page.locator('#js_claim_source_area label.claim_source_label_wrapper input.js_claim_source[name="claim_source"]')
+    checkbox = page.locator('label.claim_source_label_wrapper input.js_claim_source[name="claim_source"]')
     step = "定位声明设置"
     try:
         native = page.locator("select:visible").filter(has=page.locator("option").filter(has_text=option_name))
@@ -525,31 +525,18 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
             if not await dialog.count():
                 step = "打开创作来源弹窗"
                 if await checkbox.count() == 1:
-                    if not await checkbox.is_checked():
-                        await expect(checkbox).to_be_enabled(timeout=5000)
-                        source_label = page.locator("#js_claim_source_area label.claim_source_label_wrapper").filter(visible=True)
-                        await expect(source_label).to_have_count(1, timeout=5000)
-                        # Click the visible checkbox area. The description area beside it
-                        # has a separate handler that opens the source declaration dialog.
-                        await source_label.scroll_into_view_if_needed(timeout=5000)
-                        label_box = await source_label.bounding_box()
-                        if not label_box:
-                            raise AssertionError("创作来源复选框不可见")
-                        await source_label.click(position={
-                            "x": min(10, label_box["width"] / 2),
-                            "y": label_box["height"] / 2,
-                        }, timeout=5000)
-                        try:
-                            await dialog.wait_for(state="visible", timeout=2000)
-                        except BrowserTimeoutError:
+                    edit = page.locator("label.claim_source_label_wrapper .js_claim_source_desc").filter(visible=True)
+                    await expect(edit).to_have_count(1, timeout=5000)
+                    await edit.click(timeout=5000)
+                    try:
+                        await dialog.wait_for(state="visible", timeout=3000)
+                    except BrowserTimeoutError:
+                        if not await checkbox.is_checked():
+                            await expect(checkbox).to_be_enabled(timeout=5000)
+                            await checkbox.press("Space", timeout=5000)
                             await expect(checkbox).to_be_checked(timeout=5000)
-                            await expect(source_label).to_have_class(re.compile(r"\bselected\b"), timeout=5000)
-                            print("已启用微信公众号「创作来源」，准备打开右侧声明设置。", flush=True)
-                    if not await dialog.count():
-                        edit = page.locator("label.claim_source_label_wrapper .js_claim_source_desc").filter(visible=True)
-                        await expect(edit).to_have_count(1, timeout=5000)
                         await edit.click(timeout=5000)
-                        print("已点击微信公众号「创作来源」右侧设置入口。", flush=True)
+                        print("已启用微信公众号「创作来源」，正在打开右侧声明设置。", flush=True)
                 else:
                     trigger = page.locator("button, a, [role='button'], [role='combobox']").filter(
                         has_text=trigger_text, visible=True,
@@ -581,6 +568,8 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
             await expect(confirm).to_be_enabled(timeout=5000)
             await confirm.click(timeout=5000)
             await dialog.wait_for(state="hidden", timeout=8000)
+            selected = page.locator("label.claim_source_label_wrapper .js_claim_source_selected").filter(visible=True)
+            await expect(selected).to_contain_text(declaration, timeout=5000)
     except (AssertionError, BrowserTimeoutError) as exc:
         visible_controls = page.locator("label, button, a, [role='combobox'], .weui-desktop-dialog__title").filter(
             has_text=re.compile(r"声明|来源|标注"), visible=True,
