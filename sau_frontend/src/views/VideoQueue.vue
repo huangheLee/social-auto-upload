@@ -19,7 +19,7 @@
         <div class="queue-card-metadata">
           <ul class="queue-card-accounts" aria-label="发布账号">
             <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || target.account || ''}`">
-              <span>{{ platformLabel(target.platform) }}{{ target.alias || target.account ? ` · ${target.alias || target.account}` : '' }}</span>
+              <span>{{ target.alias || target.account || platformLabel(target.platform) }}</span>
               <small v-if="job.targets?.length > 1">{{ states[target.state] }}</small>
             </li>
           </ul>
@@ -48,11 +48,10 @@
           <div v-if="job.admin_confirmation || job.wechat_originality" class="admin-confirmation-marquee" role="status"
             :aria-label="[job.admin_confirmation ? '请勿走开，发布需要管理员确认' : '',
               job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : ''].filter(Boolean).join('；')">
-            <span>
-              <template v-if="job.admin_confirmation">请勿走开，发布需要管理员确认</template>
-              <template v-if="job.admin_confirmation && job.wechat_originality">　·　</template>
-              <template v-if="job.wechat_originality">原创校验失败时，将按非原创继续发布</template>
-            </span>
+            <div class="admin-confirmation-track">
+              <span v-if="job.admin_confirmation">请勿走开，发布需要管理员确认</span>
+              <span v-if="job.wechat_originality">原创校验失败时，将按非原创继续发布</span>
+            </div>
           </div>
           <div class="queue-card-actions">
             <template v-if="kind === 'video'">
@@ -535,11 +534,16 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-title-info { position: relative; min-width: 0; max-width: 100%; }
 .queue-card-title { display: inline; margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .queue-card-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
-.admin-confirmation-marquee { min-width: 0; overflow: hidden; container-type: inline-size; color: #b42318; font-size: 13px; font-weight: 700; }
-.admin-confirmation-marquee span { display: inline-block; min-width: max-content; white-space: nowrap; animation: admin-confirmation-scroll 12s linear infinite; }
-.admin-confirmation-marquee:hover span, .admin-confirmation-marquee:focus-within span { animation-play-state: paused; }
-@keyframes admin-confirmation-scroll { from { transform: translateX(100cqw); } to { transform: translateX(-100%); } }
-@media (prefers-reduced-motion: reduce) { .admin-confirmation-marquee span { min-width: 0; white-space: normal; animation: none; } }
+.admin-confirmation-marquee { min-width: 0; height: 1.5em; overflow: hidden; color: #b42318; font-size: 13px; font-weight: 700; }
+.admin-confirmation-track { display: flex; flex-direction: column; animation: admin-confirmation-scroll 12s linear infinite; }
+.admin-confirmation-track span { display: block; line-height: 1.5; white-space: nowrap; }
+.admin-confirmation-marquee:hover .admin-confirmation-track, .admin-confirmation-marquee:focus-within .admin-confirmation-track { animation-play-state: paused; }
+@keyframes admin-confirmation-scroll { from { transform: translateY(1.5em); } to { transform: translateY(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .admin-confirmation-marquee { height: auto; }
+  .admin-confirmation-track { animation: none; }
+  .admin-confirmation-track span { white-space: normal; }
+}
 .queue-title-info-panel { display: none; position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; width: max-content; max-width: min(420px, calc(100vw - 40px)); max-height: 300px; overflow: auto; padding: 10px 12px; border: 1px solid #d8e2ea; border-radius: 8px; background: #fff; box-shadow: 0 8px 24px #15294226; color: #263746; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .queue-title-info:hover .queue-title-info-panel, .queue-title-info:focus-within .queue-title-info-panel { display: block; }
 .queue-title-info-panel p { margin: 3px 0; }
