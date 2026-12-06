@@ -39,6 +39,8 @@ def register(platform_parsers):
     bilibili_upload_video_parser.add_argument("--tid", required=True, type=int, help="Bilibili category id")
     bilibili_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     bilibili_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional Bilibili cover image path")
+    bilibili_upload_video_parser.add_argument("--allow-download", choices=("yes", "no"),
+                                               help="Map download permission to Bilibili's remix permission")
     bilibili_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     article = bilibili_actions.add_parser("upload-article", help="提交哔哩哔哩专栏长文")
     article.add_argument("--account", required=True)
@@ -61,6 +63,7 @@ class BilibiliVideoUploadRequest:
     tags: list[str]
     publish_date: datetime | int
     thumbnail_file: Path | None = None
+    allow_download: str | None = None
 
 
 async def login_bilibili_account(account_name: str) -> dict:
@@ -123,6 +126,9 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         arguments.extend(["--tag", ",".join(request.tags)])
     if request.thumbnail_file:
         arguments.extend(["--cover", str(request.thumbnail_file)])
+    if request.allow_download is not None:
+        # biliup's --no-reprint uses 0 to allow remix and 1 to forbid it.
+        arguments.extend(["--no-reprint", "0" if request.allow_download == "yes" else "1"])
     if isinstance(request.publish_date, datetime):
         arguments.extend(["--dtime", str(int(request.publish_date.timestamp()))])
 
@@ -163,6 +169,7 @@ async def run(args):
             tags=parse_tags(args.tags),
             publish_date=args.schedule or 0,
             thumbnail_file=args.thumbnail,
+            allow_download=args.allow_download,
         )
         await upload_bilibili_video(request)
         print(f"Bilibili video upload submitted: {request.video_file}")

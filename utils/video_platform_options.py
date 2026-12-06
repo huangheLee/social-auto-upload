@@ -58,7 +58,8 @@ ENUMS = {
     "kuaishou": {"allow_download": DOWNLOAD, "author_declaration": KUAISHOU_DECLARATIONS},
     "douyin": {"allow_download": DOWNLOAD, "author_declaration": DOUYIN_DECLARATIONS},
     "tencent": {"originality": ORIGINALITY, "author_declaration": TENCENT_DECLARATIONS},
-    "bilibili": {"originality": ORIGINALITY, "author_declaration": BILIBILI_DECLARATIONS},
+    "bilibili": {"allow_download": DOWNLOAD, "originality": ORIGINALITY,
+                 "author_declaration": BILIBILI_DECLARATIONS},
     "xiaohongshu": {"originality": ORIGINALITY, "author_declaration": XIAOHONGSHU_DECLARATIONS},
     "weibo": {"author_declaration": WEIBO_DECLARATIONS},
     "zhihu": {"originality": ORIGINALITY, "author_declaration": ZHIHU_VIDEO_MARKS},
@@ -114,8 +115,10 @@ def apply_video_overrides(platform_preferences, overrides):
     for platform, defaults in platform_preferences.items():
         values = defaults.copy()
         for field in ("allow_download", "originality"):
-            selected = overrides.get(field)
-            if defaults[field] != NONE and selected in field_options(platform, field):
+            selected = overrides.get(field, "no" if field == "allow_download" else None)
+            if field == "allow_download" and selected == "default":
+                selected = "no"
+            if (field == "allow_download" or defaults[field] != NONE) and selected in field_options(platform, field):
                 values[field] = selected
         ai_label = AI_DECLARATIONS.get(platform)
         ai_setting = overrides.get("ai_generated")
