@@ -950,19 +950,25 @@ class WechatArticle:
                 has_text=re.compile(r"原创校验")
             )
             if await originality_review.count():
-                cancel_originality = originality_review.locator(
-                    ".weui-desktop-dialog__ft"
-                ).get_by_role("button", name="取消", exact=True).filter(visible=True)
-                await expect(cancel_originality).to_have_count(1, timeout=5000)
-                await cancel_originality.click(timeout=5000)
-                result["originality"] = "none"
-                result["originality_review"] = "not_passed"
-                result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-                # Cancelling the originality review returns to the publish
-                # confirmation dialog; that dialog needs a fresh confirmation.
-                confirmed = continued = False
-                deadline = monotonic() + 30
-                debug_step("微信公众号原创校验未通过，已取消原创校验，按非原创方式继续发表。")
+                review_footer = originality_review.locator(".weui-desktop-dialog__ft")
+                review_next = review_footer.get_by_role("button", name="下一步", exact=True).filter(visible=True)
+                review_continue = review_footer.get_by_role("button", name="继续发表", exact=True).filter(visible=True)
+                if await review_next.count() == 1:
+                    await review_next.click(timeout=5000)
+                    result["originality"] = "none"
+                    result["originality_review"] = "not_passed"
+                    result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+                    deadline = monotonic() + 30
+                    debug_step("微信公众号原创校验未通过，已选择按非原创方式发表，正在进入下一步。")
+                    await asyncio.sleep(0.25)
+                    continue
+                if await review_continue.count() == 1:
+                    await review_continue.click(timeout=5000)
+                    continued = True
+                    deadline = monotonic() + 30
+                    debug_step("已在原创校验弹窗点击「继续发表」，正在等待管理员验证。")
+                    await asyncio.sleep(0.25)
+                    continue
                 await asyncio.sleep(0.25)
                 continue
             if scan_seen and not qr_visible and not scan_dialog_closed:
