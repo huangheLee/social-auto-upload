@@ -244,7 +244,7 @@ function queueReminderText(job) {
   return [
     job.admin_confirmation ? '请勿走开，发布需要管理员确认' : '',
     job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : '',
-    isDouyinRunning(job) ? '本地登录抖音的创作者平台，可能导致批量发布失败。' : '',
+    isDouyinRunning(job) ? '发布过程中，如果在外部浏览器登录抖音创作者中心，可能导致发布失败' : '',
   ].filter(Boolean).join('　·　')
 }
 
