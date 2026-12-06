@@ -8,8 +8,11 @@
         </el-radio-group>
         <div class="title-row">
           <input id="note-title" v-model="title" class="document-title" aria-label="标题" placeholder="输入标题">
-          <input v-if="!isMulti" id="note-author" v-model="author" class="document-author"
-            aria-label="作者" placeholder="作者（选填）">
+          <div class="title-details">
+            <input v-if="!isMulti" id="note-author" v-model="author" class="document-author"
+              aria-label="作者" placeholder="作者（选填）">
+            <small v-if="titleRuleHints.length" class="title-rule-hint">{{ titleRuleHints.join(' · ') }}</small>
+          </div>
         </div>
         <span id="note-body-label" class="visually-hidden">正文</span>
         <template v-if="isMulti">
@@ -32,8 +35,8 @@
           </div>
           <EditorContent :editor="editor" class="document-body" :class="{ 'is-empty': editor?.isEmpty }" />
         </div>
-        <p v-if="!isMulti && hasImageNotes" class="hint body-count">
-          {{ imageNoteLimitHints.join(' · ') }} · {{ articleBodyLength }} / {{ shortBodyLimit }}
+        <p v-if="bodyRuleHints.length" class="hint body-count">
+          {{ bodyRuleHints.join(' · ') }}<template v-if="!isMulti"> · {{ articleBodyLength }} 字</template>
         </p>
         <section v-if="isMulti" class="gallery" aria-labelledby="note-images-label" v-file-drop="submitting ? null : addImages">
           <h2 id="note-images-label">作品图片 <span v-if="imagesRequired" class="required">必填</span></h2>
@@ -79,7 +82,6 @@
               </li>
             </ul>
           </div>
-          <small v-for="hint in sharedFieldHints" :key="hint.key" class="hint">{{ hint.text }}</small>
         </section>
 
         <section v-if="publicationPlatforms.length" class="surface publication-settings" aria-labelledby="note-settings-label">
@@ -269,8 +271,13 @@ const groupIds = computed(() => [...new Set(targets.value.map(row => row.group_i
 const selectedPlatforms = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key)))
 const imageNotePlatforms = computed(() => selectedPlatforms.value.filter(item => item.action.key === 'upload-note'))
 const hasImageNotes = computed(() => imageNotePlatforms.value.length > 0)
-const imageNoteLimitHints = computed(() => imageNotePlatforms.value.map(item =>
-  `${item.label}正文最多 ${item.key === 'douyin' ? 1000 : 500} 字`))
+function textRuleHints(fieldKeys, fieldLabel) {
+  return selectedPlatforms.value.flatMap(item => item.action.fields
+    .filter(field => fieldKeys.includes(field.key) && (field.constraints || field.customRule?.description))
+    .map(field => `${item.label} · ${fieldLabel}，${fieldRuleHint(field)}`))
+}
+const titleRuleHints = computed(() => textRuleHints(['title'], '标题'))
+const bodyRuleHints = computed(() => textRuleHints(['note', 'body'], '正文'))
 const configuredPlatforms = computed(() => selectedPlatforms.value.map(item => ({
   ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
     && field.key !== 'notef' && field.key !== 'theme'),
@@ -281,9 +288,6 @@ const publicationPlatforms = computed(() => configuredPlatforms.value.map(item =
     && !disclosureFields.has(field.key)
     && (publicationFields.includes(field.key) || field.required)),
 })).filter(item => item.fields.length))
-const sharedFieldHints = computed(() => selectedPlatforms.value.flatMap(item => item.action.fields
-  .filter(field => ['title', 'note'].includes(field.key) && (field.constraints || field.customRule?.description))
-  .map(field => ({ key: `${item.key}/${field.key}`, text: `${item.label} · ${field.label}，${fieldRuleHint(field)}` }))))
 const wechatCoverRequired = computed(() => platforms.value.includes('wechat') && !settings.wechat?.prepare_only)
 const imagesRequired = computed(() => selectedPlatforms.value.some(item =>
   item.action.fields.some(field => field.key === 'images' && field.required)))
@@ -551,7 +555,7 @@ async function submit() {
     return
   }
   if (hasImageNotes.value && (isMulti.value ? shortBody.value.length : body.length) > shortBodyLimit.value) {
-    error.value = `${imageNoteLimitHints.value.join('、')}，所选平台正文最多 ${shortBodyLimit.value} 字`
+    error.value = `${imageNotePlatforms.value.map(item => item.label).join('、')}正文最多 ${shortBodyLimit.value} 字`
     return
   }
   submitting.value = true
@@ -671,6 +675,8 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .writing { min-width: 0; min-height: calc(100dvh - 110px); padding: clamp(22px, 5vw, 68px); background: #fff; border: 1px solid #edf0ed; border-radius: 10px; }
 .note-mode { margin-bottom: 24px; }
 .title-row { display: flex; align-items: baseline; gap: 18px; min-width: 0; margin-bottom: 20px; }
+.title-details { display: grid; flex: 0 1 260px; gap: 6px; min-width: 0; }
+.title-rule-hint { line-height: 1.35; overflow-wrap: anywhere; }
 .short-body { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid #dfe7e3; border-radius: 8px; color: inherit; font: inherit; line-height: 1.65; resize: vertical; }
 .body-count { text-align: right; }
 .gallery, .original-fields { display: grid; gap: 10px; }
