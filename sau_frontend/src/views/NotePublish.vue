@@ -29,7 +29,7 @@
           <EditorContent :editor="editor" class="document-body" :class="{ 'is-empty': editor?.isEmpty }" />
         </div>
         <p v-if="!isMulti && hasImageNotes" class="hint body-count">
-          {{ imageNotePlatforms.map(item => item.label).join('、') }}正文最多 {{ shortBodyLimit }} 字 · {{ articleBodyLength }} / {{ shortBodyLimit }}
+          {{ imageNoteLimitHints.join(' · ') }} · {{ articleBodyLength }} / {{ shortBodyLimit }}
         </p>
         <section v-if="isMulti" class="gallery" aria-labelledby="note-images-label" v-file-drop="submitting ? null : addImages">
           <h2 id="note-images-label">作品图片 <span v-if="imagesRequired" class="required">必填</span></h2>
@@ -165,7 +165,10 @@ const title = computed({
   set: value => { modeTitles[mode.value] = value },
 })
 const shortBody = ref('')
-const shortBodyLimit = 500
+const shortBodyLimit = computed(() => {
+  const limits = imageNotePlatforms.value.map(item => item.key === 'douyin' ? 1000 : 500)
+  return limits.length ? Math.min(...limits) : 500
+})
 const articleBodyLength = ref(0)
 let clipboardImages = []
 let pastedHtml = false
@@ -261,6 +264,8 @@ const groupIds = computed(() => [...new Set(targets.value.map(row => row.group_i
 const selectedPlatforms = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key)))
 const imageNotePlatforms = computed(() => selectedPlatforms.value.filter(item => item.action.key === 'upload-note'))
 const hasImageNotes = computed(() => imageNotePlatforms.value.length > 0)
+const imageNoteLimitHints = computed(() => imageNotePlatforms.value.map(item =>
+  `${item.label}正文最多 ${item.key === 'douyin' ? 1000 : 500} 字`))
 const configuredPlatforms = computed(() => selectedPlatforms.value.map(item => ({
   ...item, fields: item.action.fields.filter(field => !sharedFields.has(field.key) && field.kind !== 'output'
     && field.key !== 'notef' && field.key !== 'theme'),
@@ -538,8 +543,8 @@ async function submit() {
     error.value = hasImageNotes.value ? '请填写标题和正文，多图平台使用编辑器中填写的正文' : '请填写标题和正文'
     return
   }
-  if (hasImageNotes.value && (isMulti.value ? shortBody.value.length : body.length) > shortBodyLimit) {
-    error.value = `${imageNotePlatforms.value.map(item => item.label).join('、')}正文最多 ${shortBodyLimit} 字`
+  if (hasImageNotes.value && (isMulti.value ? shortBody.value.length : body.length) > shortBodyLimit.value) {
+    error.value = `${imageNoteLimitHints.value.join('、')}，所选平台正文最多 ${shortBodyLimit.value} 字`
     return
   }
   submitting.value = true

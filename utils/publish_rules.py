@@ -17,6 +17,7 @@ TENCENT_SHORT_TITLE_RULE = (
     "中英文逗号统一替换为空格；留空时从作品标题生成。"
 )
 DOUYIN_NOTE_IMAGE_MAX = 35
+DOUYIN_NOTE_DESCRIPTION_MAX = 1000
 KUAISHOU_NOTE_DESCRIPTION_MAX = 500
 SHORT_TITLE_REPLACEMENTS = [[",", " "], ["，", " "], ["°C", "℃"], ["°c", "℃"]]
 
@@ -24,7 +25,7 @@ SHORT_TITLE_REPLACEMENTS = [[",", " "], ["，", " "], ["°C", "℃"], ["°c", "�
 # intentionally left to the platform instead of being guessed here.
 TEXT_BOUNDS = {
     ("douyin", "upload-video"): {"title": (1, 30)},
-    ("douyin", "upload-note"): {"title": (1, 20)},
+    ("douyin", "upload-note"): {"title": (1, 20), "note": (0, DOUYIN_NOTE_DESCRIPTION_MAX)},
     ("hupu", "upload-video"): {"title": (4, 40)},
     ("weibo", "upload-video"): {"title": (1, 30)},
     ("zhihu", "upload-video"): {"title": (ZHIHU_VIDEO_TITLE_MIN, ZHIHU_VIDEO_TITLE_MAX), "desc": (0, ZHIHU_VIDEO_DESCRIPTION_MAX)},

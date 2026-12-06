@@ -40,7 +40,7 @@ from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 from utils.task_diagnostics import TASK_DEBUG_ENV, TASK_LOG_LINES, redact_task_output, task_debug_line
 from utils.publish_rules import (
-    FIELD_LABELS, KUAISHOU_NOTE_DESCRIPTION_MAX, effective_field_constraints, field_rule, format_tencent_short_title,
+    FIELD_LABELS, DOUYIN_NOTE_DESCRIPTION_MAX, KUAISHOU_NOTE_DESCRIPTION_MAX, effective_field_constraints, field_rule, format_tencent_short_title,
     prepare_publish_fields, validate_publish_fields,
 )
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
@@ -1997,8 +1997,12 @@ def note_batch_commands(parser, catalog, config, directory):
     if mode is not None and image_note_keys:
         if not body.strip():
             raise ValueError("请填写多图模式正文")
-        if len(body.encode("utf-16-le", errors="surrogatepass")) // 2 > KUAISHOU_NOTE_DESCRIPTION_MAX:
-            raise ValueError(f"多图模式正文最多 {KUAISHOU_NOTE_DESCRIPTION_MAX} 字")
+        body_limit = min(
+            DOUYIN_NOTE_DESCRIPTION_MAX if platform == "douyin" else KUAISHOU_NOTE_DESCRIPTION_MAX
+            for platform in image_note_keys
+        )
+        if len(body.encode("utf-16-le", errors="surrogatepass")) // 2 > body_limit:
+            raise ValueError(f"多图模式正文最多 {body_limit} 字")
         if any(f"file.{key}.notef" in request.files for key in image_note_keys):
             raise ValueError("请直接填写多图模式正文")
     targets = selected_batch_targets(list(dict.fromkeys(keys)), groups, config.get("targets"))
