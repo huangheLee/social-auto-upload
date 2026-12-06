@@ -149,6 +149,7 @@ def enforce_member_endpoints():
         "save_author_declaration_mappings": ("/platform-settings",),
         "update_author_declaration_mapping": ("/platform-settings",),
         "list_video_platform_preferences": ("/platform-settings",),
+        "save_video_platform_preferences": ("/platform-settings",),
         "accounts": ("/accounts",),
         "edit_account_remark": ("/accounts",),
         "upload_account_session": ("/accounts",),
@@ -264,6 +265,7 @@ def list_video_platform_preferences():
             "choices": {
                 field: [{"value": value, "label": field_labels.get(field, {}).get(value, VIDEO_OPTION_LABELS.get(value, value))}
                 for value in preference_field_options(platform, field)
+                        if field != "author_declaration" or value != "none"
                         if field != "originality" or value != "none" or "no" not in preference_field_options(platform, field)]
                 for field in VIDEO_PLATFORM_FIELDS
             },

@@ -83,6 +83,8 @@ def preference_field_options(platform, field):
         return (NONE, *DOWNLOAD)
     if field == "originality":
         return (NONE, *ORIGINALITY)
+    if field == "author_declaration":
+        return tuple(dict.fromkeys((NONE, *field_options(platform, field))))
     return field_options(platform, field)
 
 
