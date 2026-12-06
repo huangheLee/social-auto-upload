@@ -201,8 +201,10 @@
                     @input="setSharedAdvancedValue(field.key, $event.target.value)" />
                   <el-input v-else :id="`shared-${field.key}`" v-model="sharedAdvancedValues[field.key]"
                     :disabled="submitting" @update:model-value="setSharedAdvancedValue(field.key, $event)" />
-                  <small v-for="entry in field.entries" :key="`${entry.platform}/${entry.field.key}`"
-                    class="field-note">{{ entry.platform }}：{{ fieldRuleHint(entry.field) }}</small>
+                  <template v-if="!['schedule', 'tags'].includes(field.key)">
+                    <small v-for="entry in field.entries" :key="`${entry.platform}/${entry.field.key}`"
+                      class="field-note">{{ entry.platform }}：{{ fieldRuleHint(entry.field) }}</small>
+                  </template>
                 </label>
               </div>
             </section>

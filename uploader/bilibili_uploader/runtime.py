@@ -73,7 +73,29 @@ def _select_release_asset(assets: list[dict]) -> dict:
                 "asset_url": asset.get("browser_download_url", ""),
             }
 
-    raise RuntimeError(f"No matching biliup release asset found for platform: {platform_key}")
+    # Release asset naming can gain a libc suffix (for example, `-musl`) or
+    # change the ordering of OS and architecture tokens. Prefer the normal
+    # platform build, using musl only when it is the sole Linux x86_64 option.
+    system_name, machine_name = platform_key.split("-", 1)
+    compatible = [
+        asset for asset in assets
+        if asset.get("name", "").lower().endswith((".tar.xz", ".zip"))
+        and system_name in asset.get("name", "").lower()
+        and machine_name in asset.get("name", "").lower()
+    ]
+    if compatible:
+        compatible.sort(key=lambda asset: ("musl" in asset.get("name", "").lower(), asset.get("name", "")))
+        asset = compatible[0]
+        return {
+            "asset_name": asset.get("name", ""),
+            "asset_url": asset.get("browser_download_url", ""),
+        }
+
+    available_assets = ", ".join(asset.get("name", "<unnamed>") for asset in assets) or "none"
+    raise RuntimeError(
+        f"No matching biliup release asset found for platform: {platform_key}. "
+        f"Release assets received: {available_assets}"
+    )
 
 
 def fetch_latest_release() -> dict:
