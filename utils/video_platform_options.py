@@ -43,7 +43,7 @@ AI_DECLARATIONS = {
 FIELDS = {
     "enabled": ("启用", "yes"),
     "login_identity_verification": ("登录时认证", "no"),
-    "allow_download": ("允许下载", "no"),
+    "allow_download": ("允许下载选项", "no"),
     "originality": ("原创标识", "yes"),
     "author_declaration": ("创作声明", NONE),
     "multi_device_online": ("允许多端在线", NONE),

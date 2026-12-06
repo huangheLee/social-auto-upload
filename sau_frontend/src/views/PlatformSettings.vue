@@ -31,7 +31,7 @@
                 :disabled="!settingTooltip(field.key, row.settings[field.key])">
                 <PlatformSettingCell :value="displayedSetting(row, field.key)" :label="`${row.label} ${field.label}`"
                   :display-label="declarationLabel(row, field.key)"
-                  :options="row.choices[field.key]" :editable="workspaceRole !== 'member'" :disabled="saving.has(row.key)"
+                  :options="row.choices[field.key]" :editable="field.key === 'enabled' && workspaceRole !== 'member'" :disabled="saving.has(row.key)"
                   :muted-values="mutedSettingValues[field.key]"
                   :highlight-values="highlightedSettingValues[field.key]"
                   @change="saveSetting(row, field.key, $event)" />
@@ -76,7 +76,7 @@ const platforms = ref([])
 const fields = ref([])
 const declarationFields = new Set(['source_declaration', 'author_declaration'])
 const multiDeviceTooltip = '在外部浏览器登录账号，将导致账号认证失效'
-const confirmationTooltip = '最后的发布确认，需要人工扫码确认'
+const confirmationTooltip = '发布最后一步需要人工确认'
 const loginVerificationTooltip = '登录操作需要多次验证，请保持耐心'
 const mutedSettingValues = {
   allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],

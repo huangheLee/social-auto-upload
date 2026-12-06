@@ -269,7 +269,7 @@ const authorDeclarationOptions = [
 const workDeclaration = ref('无需标注')
 const workDeclarationOptions = ['无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考']
 const publishOverrideFields = [
-  { key: 'allow_download', label: '允许下载' },
+  { key: 'allow_download', label: '允许下载选项' },
   { key: 'originality', label: '原创标识*' },
   { key: 'ai_generated', label: 'AI生成' },
 ]
