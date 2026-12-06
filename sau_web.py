@@ -1953,6 +1953,8 @@ def run_publish_batch(job, commands):
             target["state"] = "running"
             executed += 1
             job["log"].append(f"开始处理 {PLATFORM_NAMES[platform]} · {alias}\n")
+            if platform in job.get("skipped_author_declaration_platforms", set()):
+                job["log"].append(f"提醒：{PLATFORM_NAMES[platform]} 未设置作者声明，跳过。\n")
             if argv is not None:
                 materials = sum(arg in {"--file", "--thumbnail", "--cover", "--images", "--content-file"} for arg in argv)
                 job["log"].append(task_debug_line(f"已确认发布账号和平台参数 · 素材字段 {materials} 项"))
@@ -2312,6 +2314,7 @@ def submit_video_batch():
             config.get("publish_overrides", {}),
         )
         unified_author_declaration = config.get("author_declaration", "")
+        skipped_author_declaration_platforms = set()
         if not isinstance(unified_author_declaration, str):
             raise ValueError("统一作者声明无效")
         if unified_author_declaration:
@@ -2333,6 +2336,7 @@ def submit_video_batch():
                 if platform in preferences and len(field_options(platform, "author_declaration")) > 1:
                     mapped = declaration_mappings.get(platform)
                     if not mapped:
+                        skipped_author_declaration_platforms.add(platform)
                         continue
                     if mapped not in field_options(platform, "author_declaration"):
                         raise ValueError(f"统一作者声明「{unified_author_declaration}」的{PLATFORM_NAMES.get(platform, platform)}映射值无效")
@@ -2374,6 +2378,7 @@ def submit_video_batch():
                 "title": video_config["shared"]["title"], "author": author.strip(),
                 "description": video_config["shared"].get("desc", ""),
                 "duration": duration, "video_path": video_path,
+                "skipped_author_declaration_platforms": skipped_author_declaration_platforms,
                 "attachments": [], "temp": temp,
                 "log": deque(["服务器已接收批量视频发布任务。\n"], maxlen=TASK_LOG_LINES),
             }, selected, directories, config["groups"]))
