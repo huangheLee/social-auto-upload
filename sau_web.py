@@ -2110,6 +2110,8 @@ def note_batch_commands(parser, catalog, config, directory):
             settings["author_declaration"] = kuaishou_ai_declaration or "none"
         if platform == "douyin" and operation == "upload-note":
             settings["declaration"] = douyin_ai_declaration or ""
+        if platform == "bilibili" and operation == "upload-article":
+            settings["ai_generated"] = config.get("declare_ai_generated") is True
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
             if mode is not None:
                 raise ValueError("请至少上传一张作品图片")

@@ -169,7 +169,7 @@ async def select_marker(body, marker):
     }""", marker)
 
 
-async def fill_article(page, frame, title, document, cover, originality):
+async def fill_article(page, frame, title, document, cover, originality, ai_generated=False):
     heading = frame.locator(TITLE_EDITOR)
     body = frame.locator(BODY_EDITOR)
     await expect(heading).to_be_visible(timeout=25000)
@@ -226,6 +226,16 @@ async def fill_article(page, frame, title, document, cover, originality):
             await declaration.locator(".vui_checkbox--input-box").click(timeout=5000)
         await expect(checkbox).to_be_checked()
 
+    if ai_generated:
+        declaration = frame.locator(".creation-declaration .declaration-item").filter(
+            has_text=re.compile("AI辅助创作声明")
+        ).locator("label.vui_checkbox").first
+        checkbox = declaration.locator('input[type="checkbox"]')
+        if not await checkbox.is_checked():
+            await declaration.locator(".vui_checkbox--input-box").click(timeout=5000)
+        await expect(checkbox).to_be_checked()
+        print("已勾选 B 站专栏「AI辅助创作声明」。", flush=True)
+
 
 async def confirm_article(page, frame, prepare_only):
     footer = frame.locator(".publish-footer")
@@ -277,8 +287,8 @@ async def open_article_editor(account_file, *, headless=True, preview=False):
 
 
 async def submit_article(account_file, *, title, content_file, cover=None, originality="none",
-                         prepare_only=False, headless=True):
+                         ai_generated=False, prepare_only=False, headless=True):
     document = load_article(content_file)
     async with open_article_editor(account_file, headless=headless, preview=True) as (page, frame):
-        await fill_article(page, frame, title.strip(), document, cover, originality)
+        await fill_article(page, frame, title.strip(), document, cover, originality, ai_generated)
         await confirm_article(page, frame, prepare_only)

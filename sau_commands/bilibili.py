@@ -49,6 +49,7 @@ def register(platform_parsers):
     article.add_argument("--category", type=int, help=SUPPRESS)
     article.add_argument("--cover", type=existing_file_path, help="专栏头图")
     article.add_argument("--originality", choices=("none", "original", "repost"), default="none")
+    article.add_argument("--ai-generated", action="store_true", help="勾选 AI 辅助创作声明")
     article.add_argument("--prepare-only", action="store_true", help="仅保存专栏草稿")
     add_runtime_flags(article)
 
@@ -155,7 +156,8 @@ async def run(args):
     if args.action == "upload-article":
         await submit_article(
             resolve_account_file("bilibili", args.account), title=args.title, content_file=args.content_file,
-            cover=args.cover, originality=args.originality, prepare_only=args.prepare_only, headless=args.headless,
+            cover=args.cover, originality=args.originality, ai_generated=args.ai_generated,
+            prepare_only=args.prepare_only, headless=args.headless,
         )
         return 0
 
