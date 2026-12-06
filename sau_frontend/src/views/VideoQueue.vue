@@ -26,7 +26,23 @@
           <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
             aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
           <span v-else class="queue-card-time">时间未知</span>
-          <h3 class="queue-card-title">{{ job.title || '未填写标题' }}</h3>
+          <div class="queue-title-info">
+            <h3 class="queue-card-title" tabindex="0"
+              :aria-describedby="job.video_name || job.duration || job.has_video || job.author || job.description || job.artifacts?.length ? `queue-title-info-${job.id}` : undefined">
+              {{ job.title || '未填写标题' }}
+            </h3>
+            <div v-if="job.video_name || job.duration || job.has_video || job.author || job.description || job.artifacts?.length"
+              :id="`queue-title-info-${job.id}`" class="queue-title-info-panel" role="group" aria-label="作品信息与文件">
+              <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
+              <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
+              <p v-if="job.video_name"><strong>文件：</strong>{{ job.video_name }}</p>
+              <p v-if="job.duration"><strong>时长：</strong>{{ formatDuration(job.duration) }}</p>
+              <p v-if="job.has_video"><a :href="`${api}/video-batches/${job.id}/video`" target="_blank" rel="noopener noreferrer">打开视频</a></p>
+              <p v-for="name in job.artifacts || []" :key="name">
+                <a :href="`${api}/jobs/${job.id}/files/${name}`" download>下载任务结果</a>
+              </p>
+            </div>
+          </div>
         </div>
         <div class="queue-card-actions">
           <template v-if="kind === 'video'">
@@ -56,18 +72,6 @@
       <div class="queue-card-content" :class="{ 'with-browser': ['queued', 'running'].includes(job.state) }">
         <section class="video-job-log" aria-label="发布日志">
           <pre class="job-log">{{ jobDetails[job.id]?.log || '正在读取任务日志…' }}</pre>
-          <details v-if="job.author || job.description || job.video_name || job.duration || job.has_video || job.artifacts?.length"
-            class="job-materials">
-            <summary>作品信息与文件</summary>
-            <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
-            <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
-            <p v-if="job.video_name"><strong>文件：</strong>{{ job.video_name }}</p>
-            <p v-if="job.duration"><strong>时长：</strong>{{ formatDuration(job.duration) }}</p>
-            <p v-if="job.has_video"><a :href="`${api}/video-batches/${job.id}/video`" target="_blank" rel="noopener noreferrer">打开视频</a></p>
-            <p v-for="name in job.artifacts || []" :key="name">
-              <a :href="`${api}/jobs/${job.id}/files/${name}`" download>下载任务结果</a>
-            </p>
-          </details>
         </section>
         <TaskBrowser v-if="['queued', 'running'].includes(job.state)"
           :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
@@ -506,7 +510,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .queue-warning span { white-space: normal; animation: none; } }
 .video-queue { container-type: inline-size; }
 .queue-empty { margin: 0; color: var(--muted); font-size: 13px; }
-.queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; overflow: hidden; }
+.queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; }
 .queue-card-header {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -518,7 +522,13 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 }
 .queue-card-metadata { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px 12px; text-align: left; }
 .queue-card-metadata > * { min-width: 0; max-width: 100%; }
-.queue-card-title { margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; }
+.queue-title-info { position: relative; min-width: 0; max-width: 100%; }
+.queue-card-title { display: inline; margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.queue-card-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+.queue-title-info-panel { display: none; position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; width: max-content; max-width: min(420px, calc(100vw - 40px)); max-height: 300px; overflow: auto; padding: 10px 12px; border: 1px solid #d8e2ea; border-radius: 8px; background: #fff; box-shadow: 0 8px 24px #15294226; color: #263746; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.queue-title-info:hover .queue-title-info-panel, .queue-title-info:focus-within .queue-title-info-panel { display: block; }
+.queue-title-info-panel p { margin: 3px 0; }
+.queue-title-info-panel a { color: var(--accent); }
 .queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .queue-card-accounts { display: grid; gap: 3px; list-style: none; padding: 0; margin: 0; font-size: 13px; }
 .queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -554,10 +564,6 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .retry-help { color: var(--el-text-color-secondary); }
 .queue-card-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
 .queue-card-content.with-browser { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
-.job-materials { margin-top: 10px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.job-materials summary { cursor: pointer; }
-.job-materials p { margin: 5px 0 0; }
-.job-materials a { color: var(--accent); }
 .published-video-description { white-space: pre-wrap; }
 .job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 700px) {
