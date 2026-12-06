@@ -13,43 +13,33 @@
     <article v-for="job in orderedHistory" :key="job.id" class="queue-card"
       :aria-label="job.title || '发布任务'">
       <header class="queue-card-header">
-        <div class="queue-card-metadata">
-          <ul class="queue-card-accounts" aria-label="发布账号">
-            <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || target.account || ''}`">
-              <span>{{ target.alias || target.account || platformLabel(target.platform) }}</span>
-              <small v-if="job.targets?.length > 1">{{ states[target.state] }}</small>
-            </li>
-          </ul>
-          <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
-            aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
-          <span v-else class="queue-card-time">时间未知</span>
-        </div>
         <div class="queue-card-title-row">
-          <div class="queue-title-info">
-            <h3 class="queue-card-title" tabindex="0"
-              :aria-describedby="job.video_name || job.duration || job.has_video || job.author || job.description || job.artifacts?.length ? `queue-title-info-${job.id}` : undefined">
-              {{ job.title || '未填写标题' }}
-            </h3>
-            <div v-if="job.video_name || job.duration || job.has_video || job.author || job.description || job.artifacts?.length"
-              :id="`queue-title-info-${job.id}`" class="queue-title-info-panel" role="group" aria-label="作品信息与文件">
-              <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
-              <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
-              <p v-if="job.video_name"><strong>文件：</strong>{{ job.video_name }}</p>
-              <p v-if="job.duration"><strong>时长：</strong>{{ formatDuration(job.duration) }}</p>
-              <p v-if="job.has_video"><a :href="`${api}/video-batches/${job.id}/video`" target="_blank" rel="noopener noreferrer">打开视频</a></p>
-              <p v-for="name in job.artifacts || []" :key="name">
-                <a :href="`${api}/jobs/${job.id}/files/${name}`" download>下载任务结果</a>
-              </p>
-            </div>
-          </div>
-          <div v-if="job.admin_confirmation || job.wechat_originality || isDouyinRunning(job)" class="admin-confirmation-marquee" role="status"
-            :aria-label="[job.admin_confirmation ? '请勿走开，发布需要管理员确认' : '',
-              job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : '',
-              isDouyinRunning(job) ? '本地登录抖音的创作者平台，可能导致批量发布失败。' : ''].filter(Boolean).join('；')">
-            <div class="admin-confirmation-track">
-              <span v-if="job.admin_confirmation">请勿走开，发布需要管理员确认</span>
-              <span v-if="job.wechat_originality">原创校验失败时，将按非原创继续发布</span>
-              <span v-if="isDouyinRunning(job)">本地登录抖音的创作者平台，可能导致批量发布失败。</span>
+          <div class="queue-card-summary">
+            <ul class="queue-card-accounts" aria-label="发布账号">
+              <li v-for="target in job.targets?.length ? job.targets : [job]" :key="`${target.platform}/${target.alias || target.account || ''}`">
+                <span>{{ target.alias || target.account || platformLabel(target.platform) }}</span>
+                <small v-if="job.targets?.length > 1">{{ states[target.state] }}</small>
+              </li>
+            </ul>
+            <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
+              aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
+            <span v-else class="queue-card-time">时间未知</span>
+            <div class="queue-title-info">
+              <h3 class="queue-card-title" tabindex="0"
+                :aria-describedby="job.video_name || job.duration || job.has_video || job.author || job.description || job.artifacts?.length ? `queue-title-info-${job.id}` : undefined">
+                {{ job.title || '未填写标题' }}
+              </h3>
+              <div v-if="job.video_name || job.duration || job.has_video || job.author || job.description || job.artifacts?.length"
+                :id="`queue-title-info-${job.id}`" class="queue-title-info-panel" role="group" aria-label="作品信息与文件">
+                <p v-if="job.author"><strong>作者：</strong>{{ job.author }}</p>
+                <p v-if="job.description" class="published-video-description"><strong>介绍：</strong>{{ job.description }}</p>
+                <p v-if="job.video_name"><strong>文件：</strong>{{ job.video_name }}</p>
+                <p v-if="job.duration"><strong>时长：</strong>{{ formatDuration(job.duration) }}</p>
+                <p v-if="job.has_video"><a :href="`${api}/video-batches/${job.id}/video`" target="_blank" rel="noopener noreferrer">打开视频</a></p>
+                <p v-for="name in job.artifacts || []" :key="name">
+                  <a :href="`${api}/jobs/${job.id}/files/${name}`" download>下载任务结果</a>
+                </p>
+              </div>
             </div>
           </div>
           <div class="queue-card-actions">
@@ -77,6 +67,11 @@
               {{ job.stopping ? '正在停止' : states[job.state] }}
             </el-tag>
           </div>
+        </div>
+        <div v-if="queueReminderText(job)" :ref="el => setReminderElement(job.id, el)"
+          class="queue-reminder" :class="{ 'is-overflowing': overflowingReminders[job.id] }"
+          role="status" :aria-label="queueReminderText(job)">
+          <div class="queue-reminder-track"><span>{{ queueReminderText(job) }}</span></div>
         </div>
       </header>
       <div class="queue-card-content" :class="{ 'with-browser': ['queued', 'running'].includes(job.state) }">
@@ -166,7 +161,7 @@
 </template>
 
 <script setup>
-import { computed, onActivated, onDeactivated, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRoute, useRouter } from 'vue-router'
 import { canOpenWorkspaceMenu } from '../stores/workspaceAccess'
@@ -184,6 +179,9 @@ const loadError = ref('')
 const queueError = ref('')
 const cancelling = ref('')
 const stopping = ref('')
+const overflowingReminders = reactive({})
+const reminderElements = new Map()
+let reminderResizeObserver
 const parametersOpen = ref(false)
 const parametersLoading = ref(false)
 const parametersError = ref('')
@@ -222,7 +220,7 @@ const states = { queued: '排队中', running: '运行中', finished: '命令完
 const stateColors = { queued: 'info', running: 'warning', finished: 'success', failed: 'danger', cancelled: 'info' }
 const startedAtFormatter = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })
 function formatStartedAt(timestamp) {
   return startedAtFormatter.format(timestamp * 1000)
@@ -241,6 +239,48 @@ const orderedHistory = computed(() => [
   ...history.value.filter(job => job.state === 'queued').reverse(),
   ...history.value.filter(job => !['running', 'queued'].includes(job.state)),
 ])
+
+function queueReminderText(job) {
+  return [
+    job.admin_confirmation ? '请勿走开，发布需要管理员确认' : '',
+    job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : '',
+    isDouyinRunning(job) ? '本地登录抖音的创作者平台，可能导致批量发布失败。' : '',
+  ].filter(Boolean).join('　·　')
+}
+
+function updateReminderOverflow(id, element) {
+  if (!element) return
+  const overflowing = element.scrollWidth > element.clientWidth + 1
+  if (overflowingReminders[id] !== overflowing) overflowingReminders[id] = overflowing
+}
+
+function setReminderElement(id, element) {
+  const previous = reminderElements.get(id)
+  if (previous && previous !== element) reminderResizeObserver?.unobserve(previous)
+  if (!element) {
+    reminderElements.delete(id)
+    delete overflowingReminders[id]
+    return
+  }
+  reminderElements.set(id, element)
+  if (!reminderResizeObserver && typeof ResizeObserver !== 'undefined') {
+    reminderResizeObserver = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const match = [...reminderElements.entries()].find(([, node]) => node === entry.target)
+        if (match) updateReminderOverflow(match[0], entry.target)
+      }
+    })
+  }
+  reminderResizeObserver?.observe(element)
+  nextTick(() => updateReminderOverflow(id, element))
+}
+
+watch(orderedHistory, async () => {
+  await nextTick()
+  for (const [id, element] of reminderElements) updateReminderOverflow(id, element)
+}, { flush: 'post' })
+
+onBeforeUnmount(() => reminderResizeObserver?.disconnect())
 
 function platformLabel(key) { return labels.value[key] || key }
 function isDouyinRunning(job) {
@@ -524,30 +564,31 @@ h3 { margin: 0 0 10px; font-size: 14px; }
   background: #f7f9fc;
   border-bottom: 1px solid var(--line);
 }
-.queue-card-metadata { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px 12px; text-align: left; }
-.queue-card-metadata > * { min-width: 0; max-width: 100%; }
-.queue-card-title-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 1.2fr) auto; gap: 12px; align-items: center; min-width: 0; }
+.queue-card-title-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; min-width: 0; }
+.queue-card-summary { display: flex; align-items: center; gap: 8px 14px; min-width: 0; }
 .queue-title-info { position: relative; min-width: 0; max-width: 100%; }
-.queue-card-title { display: inline; margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
+.queue-card-title { display: block; overflow: hidden; margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .queue-card-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
-.admin-confirmation-marquee { min-width: 0; height: 1.5em; overflow: hidden; color: #b42318; font-size: 13px; font-weight: 700; }
-.admin-confirmation-track { display: flex; flex-direction: column; animation: admin-confirmation-scroll 12s linear infinite; }
-.admin-confirmation-track span { display: block; line-height: 1.5; white-space: nowrap; }
-.admin-confirmation-marquee:hover .admin-confirmation-track, .admin-confirmation-marquee:focus-within .admin-confirmation-track { animation-play-state: paused; }
-@keyframes admin-confirmation-scroll { from { transform: translateY(1.5em); } to { transform: translateY(-100%); } }
+.queue-reminder { min-width: 0; width: 100%; overflow: hidden; color: #b42318; font-size: 13px; font-weight: 700; container-type: inline-size; }
+.queue-reminder-track { width: max-content; }
+.queue-reminder-track span { display: block; line-height: 1.5; white-space: nowrap; }
+.queue-reminder.is-overflowing .queue-reminder-track { animation: queue-reminder-scroll 18s linear infinite alternate; }
+.queue-reminder:hover .queue-reminder-track, .queue-reminder:focus-within .queue-reminder-track { animation-play-state: paused; }
+@keyframes queue-reminder-scroll { to { transform: translateX(calc(-100% + 100cqw)); } }
 @media (prefers-reduced-motion: reduce) {
-  .admin-confirmation-marquee { height: auto; }
-  .admin-confirmation-track { animation: none; }
-  .admin-confirmation-track span { white-space: normal; }
+  .queue-reminder { overflow: visible; }
+  .queue-reminder-track { width: auto; }
+  .queue-reminder.is-overflowing .queue-reminder-track { animation: none; }
+  .queue-reminder-track span { white-space: normal; }
 }
 .queue-title-info-panel { display: none; position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; width: max-content; max-width: min(420px, calc(100vw - 40px)); max-height: 300px; overflow: auto; padding: 10px 12px; border: 1px solid #d8e2ea; border-radius: 8px; background: #fff; box-shadow: 0 8px 24px #15294226; color: #263746; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .queue-title-info:hover .queue-title-info-panel, .queue-title-info:focus-within .queue-title-info-panel { display: block; }
 .queue-title-info-panel p { margin: 3px 0; }
 .queue-title-info-panel a { color: var(--accent); }
-.queue-card-time { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.queue-card-accounts { display: grid; gap: 3px; list-style: none; padding: 0; margin: 0; font-size: 13px; }
-.queue-card-accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.queue-card-accounts span { overflow-wrap: anywhere; }
+.queue-card-time { flex: 0 0 auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.queue-card-accounts { display: flex; flex: 0 1 auto; gap: 3px 10px; min-width: 0; max-width: 42%; overflow: hidden; list-style: none; padding: 0; margin: 0; font-size: 13px; white-space: nowrap; }
+.queue-card-accounts li { display: flex; flex: 0 1 auto; min-width: 0; align-items: center; gap: 4px 8px; }
+.queue-card-accounts span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-card-accounts small { color: var(--muted); }
 .queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .queue-card-actions :deep(.el-button),
@@ -582,7 +623,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .published-video-description { white-space: pre-wrap; }
 .job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 700px) {
-  .queue-card-title-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .queue-card-title-row { grid-template-columns: minmax(0, 1fr); }
   .queue-card-actions { grid-column: 1 / -1; justify-content: flex-start; }
   .queue-card-content.with-browser { grid-template-columns: minmax(0, 1fr); }
 }
