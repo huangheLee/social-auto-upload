@@ -958,6 +958,9 @@ class WechatArticle:
                 result["originality"] = "none"
                 result["originality_review"] = "not_passed"
                 result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+                # Cancelling the originality review returns to the publish
+                # confirmation dialog; that dialog needs a fresh confirmation.
+                confirmed = continued = False
                 deadline = monotonic() + 30
                 debug_step("微信公众号原创校验未通过，已取消原创校验，按非原创方式继续发表。")
                 await asyncio.sleep(0.25)
