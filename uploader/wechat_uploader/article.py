@@ -515,7 +515,7 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
     dialog = page.locator(".weui-desktop-dialog:visible").filter(
         has=page.locator("form.claim-source_dialog_panel"),
     )
-    checkbox = page.locator('label.claim_source_label_wrapper input.js_claim_source[name="claim_source"]')
+    checkbox = page.locator('#js_claim_source_area label.claim_source_label_wrapper input.js_claim_source[name="claim_source"]')
     step = "定位声明设置"
     try:
         native = page.locator("select:visible").filter(has=page.locator("option").filter(has_text=option_name))
@@ -527,22 +527,23 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
                 if await checkbox.count() == 1:
                     if not await checkbox.is_checked():
                         await expect(checkbox).to_be_enabled(timeout=5000)
-                        source_label = page.locator("label.claim_source_label_wrapper").filter(visible=True)
+                        source_label = page.locator("#js_claim_source_area label.claim_source_label_wrapper").filter(visible=True)
                         await expect(source_label).to_have_count(1, timeout=5000)
-                        await checkbox.evaluate("""input => {
-                            if (!input.checked) input.click();
-                            if (!input.checked) {
-                                input.checked = true;
-                                input.dispatchEvent(new Event('input', { bubbles: true }));
-                                input.dispatchEvent(new Event('change', { bubbles: true }));
-                            }
-                        }""")
-                        await expect(checkbox).to_be_checked(timeout=5000)
-                        await expect(source_label).to_have_class(re.compile(r"\bselected\b"), timeout=5000)
+                        # Click the visible checkbox area. The description area beside it
+                        # has a separate handler that opens the source declaration dialog.
+                        await source_label.scroll_into_view_if_needed(timeout=5000)
+                        label_box = await source_label.bounding_box()
+                        if not label_box:
+                            raise AssertionError("创作来源复选框不可见")
+                        await source_label.click(position={
+                            "x": min(10, label_box["width"] / 2),
+                            "y": label_box["height"] / 2,
+                        }, timeout=5000)
                         try:
                             await dialog.wait_for(state="visible", timeout=2000)
                         except BrowserTimeoutError:
                             await expect(checkbox).to_be_checked(timeout=5000)
+                            await expect(source_label).to_have_class(re.compile(r"\bselected\b"), timeout=5000)
                             print("已启用微信公众号「创作来源」，准备打开右侧声明设置。", flush=True)
                     if not await dialog.count():
                         edit = page.locator("label.claim_source_label_wrapper .js_claim_source_desc").filter(visible=True)
