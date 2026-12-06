@@ -33,6 +33,12 @@ def collection_database(base):
                 mappings TEXT NOT NULL
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS video_author_declaration_status (
+                unified_value TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+            )
+        """)
         yield connection
 
 

@@ -276,9 +276,12 @@ const groups = ref([])
 const selectedAccountKeys = ref([])
 const collectionId = ref()
 const unifiedAuthorDeclaration = ref('')
-const authorDeclarationOptions = [
+const allAuthorDeclarationOptions = [
   '无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考',
 ]
+const disabledAuthorDeclarations = ref([])
+const authorDeclarationOptions = computed(() => allAuthorDeclarationOptions
+  .filter(value => !disabledAuthorDeclarations.value.includes(value)))
 const workDeclaration = ref('无需标注')
 const workDeclarationOptions = ['无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考']
 const publishOverrideFields = [
@@ -730,6 +733,13 @@ onActivated(async () => {
     collections.value = data.filter(item => item.kind === 'video')
   }).catch(cause => {
     collectionError.value = cause.response?.data?.error || '加载本地合集失败'
+  })
+  axios.get(api + '/video-author-declaration-status').then(({ data }) => {
+    disabledAuthorDeclarations.value = Object.entries(data)
+      .filter(([, enabled]) => enabled === false).map(([value]) => value)
+    if (!authorDeclarationOptions.value.includes(unifiedAuthorDeclaration.value)) unifiedAuthorDeclaration.value = ''
+  }).catch(cause => {
+    loadError.value = cause.response?.data?.error || '加载视频创作声明状态失败'
   })
   try {
     const catalogResult = await axios.get(api + '/catalog')

@@ -146,6 +146,8 @@ def enforce_member_endpoints():
         "list_collections": ("/collections", "/publish-video", "/platform-settings"),
         "list_collection_platform_options": ("/collections", "/platform-settings", "/publish-video"),
         "list_author_declaration_mappings": ("/platform-settings", "/author-declarations", "/publish-video", "/publish-note"),
+        "list_video_author_declaration_status": ("/author-declarations", "/publish-video"),
+        "update_video_author_declaration_status": ("/author-declarations",),
         "save_author_declaration_mappings": ("/platform-settings", "/author-declarations"),
         "update_author_declaration_mapping": ("/platform-settings", "/author-declarations"),
         "list_video_platform_preferences": ("/platform-settings",),
@@ -336,6 +338,33 @@ def list_author_declaration_mappings():
             row["unified_value"]: json.loads(row["mappings"])
             for row in connection.execute("SELECT unified_value, mappings FROM author_declaration_mappings")
         })
+
+
+@web.get("/video-author-declaration-status")
+def list_video_author_declaration_status():
+    with collection_database(BASE_DIR) as connection:
+        return jsonify({
+            row["unified_value"]: bool(row["enabled"])
+            for row in connection.execute("SELECT unified_value, enabled FROM video_author_declaration_status")
+        })
+
+
+@web.put("/video-author-declaration-status")
+def update_video_author_declaration_status():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    value = body.get("unified_value") if isinstance(body, dict) else None
+    enabled = body.get("enabled") if isinstance(body, dict) else None
+    if not isinstance(value, str) or not value.strip() or not isinstance(enabled, bool):
+        return jsonify(error="视频创作声明启用状态无效"), 400
+    with collection_database(BASE_DIR) as connection:
+        connection.execute(
+            "INSERT INTO video_author_declaration_status (unified_value, enabled) VALUES (?, ?) "
+            "ON CONFLICT (unified_value) DO UPDATE SET enabled = excluded.enabled",
+            (value.strip(), int(enabled)),
+        )
+    return jsonify(unified_value=value.strip(), enabled=enabled)
 
 
 @web.put("/author-declaration-mappings")
@@ -2291,14 +2320,20 @@ def submit_video_batch():
                     "SELECT mappings FROM author_declaration_mappings WHERE unified_value = ?",
                     (unified_author_declaration,),
                 ).fetchone()
+                declaration_status = connection.execute(
+                    "SELECT enabled FROM video_author_declaration_status WHERE unified_value = ?",
+                    (unified_author_declaration,),
+                ).fetchone()
             if not declaration_row:
                 raise ValueError(f"统一作者声明「{unified_author_declaration}」不存在")
+            if declaration_status and not declaration_status["enabled"]:
+                raise ValueError(f"视频创作声明「{unified_author_declaration}」已停用")
             declaration_mappings = json.loads(declaration_row["mappings"])
             for platform in config.get("platforms", []):
                 if platform in preferences and len(field_options(platform, "author_declaration")) > 1:
                     mapped = declaration_mappings.get(platform)
                     if not mapped:
-                        raise ValueError(f"统一作者声明「{unified_author_declaration}」未设置{PLATFORM_NAMES.get(platform, platform)}映射")
+                        continue
                     if mapped not in field_options(platform, "author_declaration"):
                         raise ValueError(f"统一作者声明「{unified_author_declaration}」的{PLATFORM_NAMES.get(platform, platform)}映射值无效")
                     preferences[platform]["author_declaration"] = mapped

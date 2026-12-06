@@ -18,6 +18,7 @@
           <thead>
           <tr>
             <th scope="col">{{ group.key === 'author' || group.key === 'collection' ? '平台取值' : '发布字段' }}</th>
+            <th v-if="isVideoDeclarationTable && group.key === 'author'" scope="col">启用</th>
             <th v-for="platform in platforms" :key="platform.key" scope="col">{{ platform.label }}</th>
           </tr>
         </thead>
@@ -38,7 +39,8 @@
               <span v-else>不支持</span>
             </td>
           </tr>
-          <tr v-for="entry in mappedRows(group)" :key="entry.id || entry.key">
+          <tr v-for="entry in mappedRows(group)" :key="entry.id || entry.key"
+            :class="{ 'declaration-disabled': isVideoDeclarationTable && !entry.enabled }">
             <th scope="row">
               {{ entry.sourceLabel }}
               <el-button v-if="canManageSharedSettings && entry.custom
@@ -47,6 +49,11 @@
               <el-button v-if="group.key === 'collection' && canManageSharedSettings" link type="primary"
                 @click="editRow(group.key, entry.collection, true)">编辑合集</el-button>
             </th>
+            <td v-if="isVideoDeclarationTable && group.key === 'author'" class="declaration-enabled-cell">
+              <el-switch :model-value="entry.enabled" :disabled="!canManageSharedSettings || saving"
+                :aria-label="`${entry.sourceLabel}启用`"
+                @change="setVideoDeclarationEnabled(entry.key, $event)" />
+            </td>
             <td v-for="platform in platforms" :key="platform.key">
               <el-select v-if="group.key !== 'author' && canManageSharedSettings && entry.options[platform.key]?.length"
                 :model-value="entry.values[platform.key] || ''" clearable
@@ -156,6 +163,8 @@ const customRows = ref(readCustomRows())
 const mappingKey = `sau.platform-field-mappings:${props.kind}`
 const mappings = ref(readMappings())
 const authorMappings = ref({})
+const videoDeclarationStatus = ref({})
+const isVideoDeclarationTable = computed(() => props.kind === 'declarations' && props.declarationMode === 'video')
 const videoDeclarationValues = [
   '无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考',
 ]
@@ -219,12 +228,17 @@ onActivated(async () => {
     if (props.kind !== 'declarations') requests.push(axios.get(endpoint), axios.get(endpoint + '/platform-options'))
     const hasAuthorMappings = ['video', 'note', 'article', 'declarations'].includes(props.kind)
     if (hasAuthorMappings) requests.push(axios.get(api + '/author-declaration-mappings'))
+    if (isVideoDeclarationTable.value) requests.push(axios.get(api + '/video-author-declaration-status'))
     const results = await Promise.all(requests)
     if (props.kind !== 'declarations') {
       collections.value = results[0].data.filter(row => row.kind === props.kind)
       collectionOptions.value = results[1].data.filter(row => row.kind === props.kind)
     }
-    if (hasAuthorMappings) authorMappings.value = results.at(-1).data
+    if (hasAuthorMappings) {
+      const resultIndex = props.kind === 'declarations' ? 0 : results.length - 1
+      authorMappings.value = results[resultIndex].data
+    }
+    if (isVideoDeclarationTable.value) videoDeclarationStatus.value = results.at(-1).data
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '加载平台字段配置失败'
   }
@@ -263,13 +277,15 @@ function mappedRows(group) {
         key: value,
         sourceLabel: value,
         values: authorMappings.value[value] || {},
+        enabled: videoDeclarationStatus.value[value] !== false,
         options,
         custom: false,
       }))
       if (mode !== 'note') {
         for (const [value, mappedValues] of Object.entries(authorMappings.value)) {
           if (!values.includes(value) && !noteDeclarationValues.includes(value)) {
-            rows.push({ key: value, sourceLabel: value, values: mappedValues, options, custom: true })
+            rows.push({ key: value, sourceLabel: value, values: mappedValues,
+              enabled: videoDeclarationStatus.value[value] !== false, options, custom: true })
           }
         }
       }
@@ -378,6 +394,18 @@ function setMapping(group, key, platform, value) {
     return
   }
   persistMappings(group, key, platform, value)
+}
+
+function setVideoDeclarationEnabled(value, enabled) {
+  const previous = videoDeclarationStatus.value[value]
+  videoDeclarationStatus.value = { ...videoDeclarationStatus.value, [value]: enabled }
+  saving.value = true
+  axios.put(api + '/video-author-declaration-status', { unified_value: value, enabled }, config)
+    .catch(cause => {
+      videoDeclarationStatus.value = { ...videoDeclarationStatus.value, [value]: previous }
+      loadError.value = cause.response?.data?.error || '保存视频创作声明启用状态失败'
+    })
+    .finally(() => { saving.value = false })
 }
 
 function addValue(group) {
@@ -646,6 +674,8 @@ const rows = computed(() => {
 .constraint-table th, .constraint-table td { min-width: 225px; padding: 8px 12px; border: 1px solid var(--el-border-color-lighter); vertical-align: top; overflow-wrap: anywhere; text-align: left; }
 .constraint-table th:first-child { min-width: 160px; }
 .constraint-table thead th, .section-heading { background: var(--el-fill-color-light); }
+.declaration-disabled { color: var(--el-text-color-placeholder); background: var(--el-fill-color-lighter); }
+.declaration-enabled-cell { width: 72px; min-width: 72px !important; vertical-align: middle !important; }
 .section-heading > div { display: flex; align-items: center; gap: 12px; }
 .constraint-text { background: #eff6ff; }
 .author-mapping-cell { display: flex; align-items: center; gap: 4px; min-height: 24px; }
