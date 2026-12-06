@@ -48,12 +48,34 @@
                 @click="editRow(group.key, entry.collection, true)">编辑合集</el-button>
             </th>
             <td v-for="platform in platforms" :key="platform.key">
-              <el-select v-if="canManageSharedSettings && entry.options[platform.key]?.length"
+              <el-select v-if="group.key !== 'author' && canManageSharedSettings && entry.options[platform.key]?.length"
                 :model-value="entry.values[platform.key] || ''" clearable
                 :aria-label="`${entry.sourceLabel} 映射到 ${platform.label}`"
                 @change="setMapping(group.key, entry.key, platform.key, $event)">
                 <el-option v-for="option in entry.options[platform.key]" :key="option" :label="option" :value="option" />
               </el-select>
+              <div v-else-if="group.key === 'author'" class="author-mapping-cell">
+                <span :class="{ unavailable: !entry.options[platform.key]?.length && !entry.values[platform.key] }">
+                  {{ entry.values[platform.key] || (entry.options[platform.key]?.length ? '未设置' : '不支持') }}
+                </span>
+                <el-dropdown v-if="canManageSharedSettings && entry.options[platform.key]?.length"
+                  class="author-mapping-editor" trigger="click"
+                  :aria-label="`编辑 ${entry.sourceLabel} 映射到 ${platform.label}`"
+                  @command="setMapping(group.key, entry.key, platform.key, $event)">
+                  <button type="button" class="edit-author-mapping"
+                    :aria-label="`编辑 ${entry.sourceLabel} 映射到 ${platform.label}`"
+                    :title="`编辑 ${entry.sourceLabel} 映射到 ${platform.label}`">
+                    <el-icon><EditPen /></el-icon>
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-if="entry.values[platform.key]" command="">清除映射</el-dropdown-item>
+                      <el-dropdown-item v-for="option in entry.options[platform.key]" :key="option"
+                        :command="option" :disabled="option === entry.values[platform.key]">{{ option }}</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
               <span v-else-if="entry.values[platform.key]">{{ entry.values[platform.key] }}</span>
               <span v-else class="unavailable">不支持</span>
             </td>
@@ -107,6 +129,7 @@
 import { computed, onActivated, ref } from 'vue'
 import axios from 'axios'
 import { ElMessageBox } from 'element-plus'
+import { EditPen } from '@element-plus/icons-vue'
 import { canManageSharedSettings } from '../stores/workspaceAccess'
 
 const props = defineProps({
@@ -227,7 +250,7 @@ function mappedRows(group) {
   if (group.key === 'author') {
     if (props.kind === 'declarations') {
       const mode = props.declarationMode
-      const values = mode === 'note' ? noteDeclarationValues
+      const values = mode === 'note' ? ['内容由AI生成']
         : mode === 'video' ? videoDeclarationValues
           : [...new Set([...videoDeclarationValues, ...noteDeclarationValues])]
       const options = Object.fromEntries(platforms.value.map(platform => [
@@ -618,6 +641,12 @@ const rows = computed(() => {
 .constraint-table thead th, .section-heading { background: var(--el-fill-color-light); }
 .section-heading > div { display: flex; align-items: center; gap: 12px; }
 .constraint-text { background: #eff6ff; }
+.author-mapping-cell { display: flex; align-items: center; gap: 4px; min-height: 24px; }
+.author-mapping-editor { flex: none; opacity: 0; }
+.author-mapping-cell:hover .author-mapping-editor, .author-mapping-editor:focus-within { opacity: 1; }
+.edit-author-mapping { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--el-color-primary); cursor: pointer; }
+.unavailable { color: var(--el-text-color-placeholder); }
+@media (hover: none) { .author-mapping-editor { opacity: 1; } }
 .constraint-image { background: #edf8f1; }
 .constraint-video { background: #fff5e4; }
 .constraint-line, .category-options { line-height: 1.6; overflow-wrap: anywhere; }
