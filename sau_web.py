@@ -2342,6 +2342,12 @@ def submit_video_batch():
                     if mapped not in field_options(platform, "author_declaration"):
                         raise ValueError(f"统一作者声明「{unified_author_declaration}」的{PLATFORM_NAMES.get(platform, platform)}映射值无效")
                     preferences[platform]["author_declaration"] = mapped
+        else:
+            # The video form's unified declaration is opt-in. Do not fall back
+            # to a previously saved per-platform declaration when it is blank.
+            for platform in config.get("platforms", []):
+                if platform in preferences and len(field_options(platform, "author_declaration")) > 1:
+                    preferences[platform]["author_declaration"] = NONE
         work_declaration = config.get("work_declaration", "无需标注")
         if work_declaration not in WORK_DECLARATION_ZHIHU_VALUES:
             raise ValueError("作品声明无效")
