@@ -144,12 +144,13 @@
               <div v-if="accountGroups.length" class="account-group-list">
                 <section v-for="group in accountGroups" :key="group.id" class="account-group" :aria-label="group.name">
                   <h3>{{ group.name }}</h3>
-                  <label v-for="account in group.accounts" :key="accountKey(account)" class="account-option">
+                  <label v-for="account in group.accounts" :key="accountKey(account)" class="account-option"
+                    :class="{ 'account-option-invalid': account.state === 'invalid' }">
                     <input type="checkbox" :checked="selectedAccountKeys.includes(accountKey(account))"
-                      :disabled="submitting" @change="toggleAccount(account, $event.target.checked)" />
+                      :disabled="submitting || account.state === 'invalid'"
+                      @change="toggleAccount(account, $event.target.checked)" />
                     <span>{{ account.alias }}</span>
-                    <small>{{ platformLabel(account.platform) }}</small>
-                    <small v-if="account.state === 'invalid'" class="missing">登录已失效</small>
+                    <small v-if="account.state === 'invalid'" class="missing">失效</small>
                   </label>
                 </section>
               </div>
@@ -308,7 +309,13 @@ const eligibleAccounts = computed(() => accounts.value.filter(row => availablePl
 const accountGroups = computed(() => groups.value.map(group => ({
   ...group, accounts: eligibleAccounts.value.filter(account => account.group_id === group.id),
 })).filter(group => group.accounts.length))
-const targets = computed(() => eligibleAccounts.value.filter(row => selectedAccountKeys.value.includes(accountKey(row))))
+watch(eligibleAccounts, list => {
+  const selectable = new Set(list.filter(row => row.state !== 'invalid').map(accountKey))
+  const retained = selectedAccountKeys.value.filter(key => selectable.has(key))
+  if (retained.length !== selectedAccountKeys.value.length) selectedAccountKeys.value = retained
+})
+const targets = computed(() => eligibleAccounts.value.filter(row => row.state !== 'invalid'
+  && selectedAccountKeys.value.includes(accountKey(row))))
 const platforms = computed(() => [...new Set(targets.value.map(row => row.platform))])
 const groupIds = computed(() => [...new Set(targets.value.map(row => row.group_id))])
 function accountKey(account) { return JSON.stringify([account.platform, account.alias]) }
@@ -735,7 +742,9 @@ onUnmounted(() => {
 .account-option { display: flex; align-items: center; gap: 7px; min-height: 30px; overflow-wrap: anywhere; font-size: 13px; }
 .account-option input { flex: none; margin: 0; accent-color: var(--accent); }
 .account-option small { color: var(--muted); font-size: 11px; }
-.account-option .missing { color: var(--el-color-danger); }
+.account-option-invalid { color: var(--el-text-color-placeholder); cursor: not-allowed; }
+.account-option-invalid input { cursor: not-allowed; }
+.account-option .missing { color: var(--el-text-color-placeholder); }
 .selected-accounts { display: flex; align-items: center; gap: 8px; min-width: 100px; padding-inline-end: 10px; border-inline-end: 1px solid var(--line); }
 .selected-accounts .account-count { white-space: nowrap; }
 .target-list { min-width: 0; list-style: none; margin: 0; padding: 2px; display: flex; gap: 6px; overflow-x: auto; }

@@ -1288,9 +1288,19 @@ class DouYinVideo(DouYinBaseUploader):
         while clock() < deadline:
             try:
                 failed = await asyncio.wait_for(failure.is_visible(), timeout=5)
-                finished = not failed and await asyncio.wait_for(complete.is_visible(), timeout=5)
-            except asyncio.TimeoutError as exc:
-                raise RuntimeError("浏览器 5 秒内未返回视频上传状态，未点击发布") from exc
+            except asyncio.TimeoutError:
+                # 页面仍可能在上传大文件或浏览器暂时繁忙；一次状态查询超时
+                # 不代表上传失败，继续使用总上传期限轮询。
+                failed = False
+                finished = False
+            else:
+                if failed:
+                    finished = False
+                else:
+                    try:
+                        finished = await asyncio.wait_for(complete.is_visible(), timeout=5)
+                    except asyncio.TimeoutError:
+                        finished = False
             if failed:
                 reason = " ".join((await failure.inner_text(timeout=3000)).split())[:240] or "上传失败"
                 if retries >= DOUYIN_VIDEO_UPLOAD_RETRIES:

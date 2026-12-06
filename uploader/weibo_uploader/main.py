@@ -309,14 +309,13 @@ class WeiBoVideo(BaseVideoUploader):
             raise RuntimeError(f"cookie文件已失效，请先完成微博登录: {self.account_file}")
         if not self.title or not str(self.title).strip():
             raise ValueError("视频标题不能为空")
-        if not self.thumbnail_path:
-            raise ValueError("微博视频发布必须提供封面图（--thumbnail）")
         self.file_path = str(self.validate_video_file(self.file_path))
-        self.thumbnail_path = str(self.validate_image_file(self.thumbnail_path))
-        # 封面文件 < 5MB
-        thumb_size = Path(self.thumbnail_path).stat().st_size
-        if thumb_size > 5 * 1024 * 1024:
-            raise ValueError(f"封面文件过大（{thumb_size / 1024 / 1024:.1f}MB），微博要求 < 5MB")
+        if self.thumbnail_path:
+            self.thumbnail_path = str(self.validate_image_file(self.thumbnail_path))
+            # 封面文件 < 5MB
+            thumb_size = Path(self.thumbnail_path).stat().st_size
+            if thumb_size > 5 * 1024 * 1024:
+                raise ValueError(f"封面文件过大（{thumb_size / 1024 / 1024:.1f}MB），微博要求 < 5MB")
 
     async def upload(self, playwright: Playwright) -> None:
         weibo_logger.info(_msg("🧍", "先检查 cookie 和视频文件"))
@@ -354,8 +353,9 @@ class WeiBoVideo(BaseVideoUploader):
             # 6) 填写标题（必填）
             await self._fill_title(publish_page)
 
-            # 7) 上传封面（必填）
-            await self._upload_thumbnail(publish_page)
+            # 7) 封面为可选项；未提供时使用微博视频默认封面。
+            if self.thumbnail_path:
+                await self._upload_thumbnail(publish_page)
 
             # 8) 合集：选已有，没有则新建（配置了 collection_name 时）
             if self.collection_name:
