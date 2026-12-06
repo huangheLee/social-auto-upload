@@ -138,9 +138,6 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         arguments.extend(["--tag", ",".join(request.tags)])
     if request.thumbnail_file:
         arguments.extend(["--cover", str(request.thumbnail_file)])
-    if request.allow_download is not None:
-        # biliup's --no-reprint uses 0 to allow remix and 1 to forbid it.
-        arguments.extend(["--no-reprint", "0" if request.allow_download == "yes" else "1"])
     declaration_ids = {
         "内容无需标注": -1,
         "含AI生成内容": 1,

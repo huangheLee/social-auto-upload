@@ -58,7 +58,7 @@ ENUMS = {
     "kuaishou": {"allow_download": DOWNLOAD, "author_declaration": KUAISHOU_DECLARATIONS},
     "douyin": {"allow_download": DOWNLOAD, "author_declaration": DOUYIN_DECLARATIONS},
     "tencent": {"originality": ORIGINALITY, "author_declaration": TENCENT_DECLARATIONS},
-    "bilibili": {"allow_download": DOWNLOAD, "originality": ORIGINALITY,
+    "bilibili": {"originality": ORIGINALITY,
                  "author_declaration": BILIBILI_DECLARATIONS},
     "xiaohongshu": {"originality": ORIGINALITY, "author_declaration": XIAOHONGSHU_DECLARATIONS},
     "weibo": {"author_declaration": WEIBO_DECLARATIONS},
