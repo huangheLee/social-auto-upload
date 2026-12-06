@@ -7,9 +7,6 @@
       </el-tabs>
       <el-button :loading="loading" @click="refresh">刷新</el-button>
     </div>
-    <div v-if="publishingPlatforms.length" class="queue-warning" role="status" tabindex="0">
-      <span>本地登录{{ publishingPlatforms.join('、') }}的创作者平台，可能导致批量发布失败。</span>
-    </div>
     <p v-if="!history.length && !loading && !loadError" class="queue-empty">暂无发布任务</p>
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
@@ -45,12 +42,14 @@
               </p>
             </div>
           </div>
-          <div v-if="job.admin_confirmation || job.wechat_originality" class="admin-confirmation-marquee" role="status"
+          <div v-if="job.admin_confirmation || job.wechat_originality || isDouyinRunning(job)" class="admin-confirmation-marquee" role="status"
             :aria-label="[job.admin_confirmation ? '请勿走开，发布需要管理员确认' : '',
-              job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : ''].filter(Boolean).join('；')">
+              job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : '',
+              isDouyinRunning(job) ? '本地登录抖音的创作者平台，可能导致批量发布失败。' : ''].filter(Boolean).join('；')">
             <div class="admin-confirmation-track">
               <span v-if="job.admin_confirmation">请勿走开，发布需要管理员确认</span>
               <span v-if="job.wechat_originality">原创校验失败时，将按非原创继续发布</span>
+              <span v-if="isDouyinRunning(job)">本地登录抖音的创作者平台，可能导致批量发布失败。</span>
             </div>
           </div>
           <div class="queue-card-actions">
@@ -242,13 +241,12 @@ const orderedHistory = computed(() => [
   ...history.value.filter(job => !['running', 'queued'].includes(job.state)),
 ])
 
-const publishingPlatforms = computed(() => kind.value === 'note' ? [] : [...new Set(history.value
-  .filter(job => job.state === 'running')
-  .flatMap(job => job.targets?.length ? job.targets.filter(target => target.state === 'running') : [job])
-  .map(target => target.platform)
-  .filter(platform => platform && platform !== 'batch'))].map(platformLabel))
-
 function platformLabel(key) { return labels.value[key] || key }
+function isDouyinRunning(job) {
+  if (kind.value !== 'video' || job.state !== 'running') return false
+  const targets = job.targets?.length ? job.targets.filter(target => target.state === 'running') : [job]
+  return targets.some(target => target.platform === 'douyin')
+}
 
 function formatDuration(seconds) {
   if (!seconds) return '时长未知'
@@ -512,12 +510,7 @@ onDeactivated(() => {
 .queue-toolbar :deep(.el-tabs__item.is-active) { color: var(--accent); }
 .queue-toolbar :deep(.el-tabs__active-bar) { height: 3px; background: var(--accent); }
 h3 { margin: 0 0 10px; font-size: 14px; }
-.queue-warning { overflow: hidden; padding: 8px 12px; border-radius: 8px; background: #fff5df; color: #785007; font-size: 14px; }
-.queue-warning span { display: inline-block; white-space: nowrap; animation: queue-warning-scroll 16s linear infinite; }
-.queue-warning:hover span, .queue-warning:focus span { animation-play-state: paused; }
-@keyframes queue-warning-scroll { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(calc(100cqw - 100% - 24px)); } }
-@media (prefers-reduced-motion: reduce) { .queue-warning span { white-space: normal; animation: none; } }
-.video-queue { container-type: inline-size; }
+.video-queue { min-width: 0; }
 .queue-empty { margin: 0; color: var(--muted); font-size: 13px; }
 .queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; }
 .queue-card-header {
