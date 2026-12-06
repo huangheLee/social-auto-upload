@@ -147,6 +147,7 @@ def enforce_member_endpoints():
         "list_collection_platform_options": ("/collections", "/platform-settings", "/publish-video"),
         "list_author_declaration_mappings": ("/platform-settings", "/publish-video", "/publish-note"),
         "save_author_declaration_mappings": ("/platform-settings",),
+        "update_author_declaration_mapping": ("/platform-settings",),
         "list_video_platform_preferences": ("/platform-settings",),
         "accounts": ("/accounts",),
         "edit_account_remark": ("/accounts",),
@@ -352,6 +353,38 @@ def save_author_declaration_mappings():
             [(source.strip(), json.dumps(mapping, ensure_ascii=False)) for source, mapping in body.items()],
         )
     return jsonify(body)
+
+
+@web.put("/author-declaration-mapping")
+def update_author_declaration_mapping():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    unified_value = body.get("unified_value") if isinstance(body, dict) else None
+    platform = body.get("platform") if isinstance(body, dict) else None
+    value = body.get("value") if isinstance(body, dict) else None
+    if (not isinstance(unified_value, str) or not unified_value.strip()
+            or not isinstance(platform, str) or not platform.strip()
+            or not isinstance(value, str)):
+        return jsonify(error="作者声明映射格式无效"), 400
+    unified_value = unified_value.strip()
+    with collection_database(BASE_DIR) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT mappings FROM author_declaration_mappings WHERE unified_value = ?",
+            (unified_value,),
+        ).fetchone()
+        mappings = json.loads(row["mappings"]) if row else {}
+        if value:
+            mappings[platform] = value
+        else:
+            mappings.pop(platform, None)
+        connection.execute(
+            "INSERT INTO author_declaration_mappings (unified_value, mappings) VALUES (?, ?) "
+            "ON CONFLICT (unified_value) DO UPDATE SET mappings = excluded.mappings",
+            (unified_value, json.dumps(mappings, ensure_ascii=False)),
+        )
+    return jsonify(unified_value=unified_value, mappings=mappings)
 
 
 @web.put("/collections/platform-options/<kind>/<platform>")

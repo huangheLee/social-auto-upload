@@ -300,12 +300,20 @@ function setMapping(group, key, platform, value) {
     return
   }
   if (group === 'author') {
-    const next = { ...authorMappings.value, [key]: { ...(authorMappings.value[key] || {}) } }
-    if (value) next[key][platform] = value
-    else delete next[key][platform]
-    axios.put(api + '/author-declaration-mappings', next, config)
-      .then(({ data }) => { authorMappings.value = data })
-      .catch(cause => { loadError.value = cause.response?.data?.error || '保存作者声明映射失败' })
+    const currentMappings = { ...(authorMappings.value[key] || {}) }
+    if (value) currentMappings[platform] = value
+    else delete currentMappings[platform]
+    authorMappings.value = { ...authorMappings.value, [key]: currentMappings }
+    axios.put(api + '/author-declaration-mapping', { unified_value: key, platform, value: value || '' }, config)
+      .catch(async cause => {
+        loadError.value = cause.response?.data?.error || '保存作者声明映射失败'
+        try {
+          const { data } = await axios.get(api + '/author-declaration-mappings')
+          authorMappings.value = data
+        } catch {
+          // Keep the original save error visible if recovery read also fails.
+        }
+      })
     return
   }
   persistMappings(group, key, platform, value)
