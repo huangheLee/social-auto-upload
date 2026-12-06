@@ -6,6 +6,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -13,6 +14,7 @@ import requests
 
 
 GITHUB_RELEASE_API = "https://api.github.com/repos/biliup/biliup/releases/latest"
+ASSET_DOWNLOAD_ATTEMPTS = 3
 
 
 def get_biliup_runtime_root() -> Path:
@@ -120,17 +122,36 @@ def _pick_executable(extract_root: Path) -> Path:
     return candidates[0]
 
 
+def _download_archive(asset_url: str, archive_path: Path) -> None:
+    last_error = None
+    for attempt in range(ASSET_DOWNLOAD_ATTEMPTS):
+        try:
+            with requests.get(asset_url, stream=True, timeout=(20, 120),
+                              headers={"User-Agent": "social-auto-upload"}) as response:
+                response.raise_for_status()
+                with archive_path.open("wb") as file_obj:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            file_obj.write(chunk)
+            return
+        except requests.RequestException as exc:
+            last_error = exc
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if status is not None and 400 <= status < 500:
+                break
+            if attempt + 1 < ASSET_DOWNLOAD_ATTEMPTS:
+                time.sleep(attempt + 1)
+    raise RuntimeError(
+        f"下载 biliup 运行文件失败，已尝试 {ASSET_DOWNLOAD_ATTEMPTS} 次：{last_error}"
+    ) from last_error
+
+
 def download_biliup_asset(release: dict, destination: Path) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="biliup-download-") as temp_dir:
         temp_root = Path(temp_dir)
         archive_path = temp_root / release["asset_name"]
-        with requests.get(release["asset_url"], stream=True, timeout=120) as response:
-            response.raise_for_status()
-            with archive_path.open("wb") as file_obj:
-                for chunk in response.iter_content(chunk_size=1024 * 1024):
-                    if chunk:
-                        file_obj.write(chunk)
+        _download_archive(release["asset_url"], archive_path)
 
         extract_root = temp_root / "extract"
         extract_root.mkdir(parents=True, exist_ok=True)
@@ -170,7 +191,14 @@ def ensure_biliup_binary(force_check: bool = True) -> Path:
     if binary_path.exists() and local_version == latest_version:
         return binary_path
 
-    download_biliup_asset(release, binary_path)
+    try:
+        download_biliup_asset(release, binary_path)
+    except Exception as exc:
+        if binary_path.exists():
+            return binary_path
+        raise RuntimeError(
+            f"无法下载 biliup {latest_version}。请检查服务器访问 GitHub 的网络后重试。详情：{exc}"
+        ) from exc
     write_local_biliup_version(latest_version)
     return binary_path
 
