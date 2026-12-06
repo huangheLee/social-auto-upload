@@ -5,6 +5,7 @@ import asyncio
 import base64
 import inspect
 import os
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -1154,20 +1155,25 @@ class TencentVideo(TencentBaseUploader):
         if await checkbox.is_visible():
             return checkbox, checkbox
 
-        # WeUI may hide the native input and omit the accessible checkbox name.
-        # Use the exact caption and require an associated input or ARIA checkbox.
-        caption = frame.get_by_text("声明原创", exact=True).filter(visible=True).first
+        # WeUI may hide the native input, omit its accessible name, or render
+        # whitespace/newline-separated caption text. Match the caption and
+        # walk its nearby wrappers for the actual checkbox.
+        caption = frame.get_by_text(re.compile(r"^\s*(?:声明\s*原创|原创\s*声明)\s*$"))
+        caption = caption.filter(visible=True).first
         if not await caption.count():
             return None
         handle = await caption.evaluate_handle("""caption => {
-            const label = caption.closest('label');
-            const control = label?.control;
-            if (control?.matches('input[type="checkbox"]')) return control;
-            const role = caption.closest('[role="checkbox"]');
-            if (role) return role;
-            const wrapper = caption.closest('.weui-desktop-form__checkbox, .weui-desktop-checkbox');
-            const inputs = wrapper?.querySelectorAll('input[type="checkbox"], [role="checkbox"]');
-            return inputs?.length === 1 ? inputs[0] : null;
+            let node = caption;
+            for (let depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+                if (node.matches?.('input[type="checkbox"], [role="checkbox"]')) return node;
+                if (node.matches?.('label')) {
+                    const control = node.control;
+                    if (control?.matches('input[type="checkbox"]')) return control;
+                }
+                const controls = node.querySelectorAll?.('input[type="checkbox"], [role="checkbox"]');
+                if (controls?.length === 1) return controls[0];
+            }
+            return null;
         }""", timeout=2000)
         control = handle.as_element()
         if control is None:
