@@ -529,13 +529,16 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
                         await expect(checkbox).to_be_enabled(timeout=5000)
                         source_label = page.locator("label.claim_source_label_wrapper").filter(visible=True)
                         await expect(source_label).to_have_count(1, timeout=5000)
-                        caption = source_label.locator(".lbl_content").filter(visible=True)
-                        if await caption.count() == 1:
-                            await caption.click(timeout=5000)
-                        else:
-                            await source_label.click(timeout=5000)
-                        if not await checkbox.is_checked():
-                            await checkbox.check(force=True, timeout=3000)
+                        await checkbox.evaluate("""input => {
+                            if (!input.checked) input.click();
+                            if (!input.checked) {
+                                input.checked = true;
+                                input.dispatchEvent(new Event('input', { bubbles: true }));
+                                input.dispatchEvent(new Event('change', { bubbles: true }));
+                            }
+                        }""")
+                        await expect(checkbox).to_be_checked(timeout=5000)
+                        await expect(source_label).to_have_class(re.compile(r"\bselected\b"), timeout=5000)
                         try:
                             await dialog.wait_for(state="visible", timeout=2000)
                         except BrowserTimeoutError:
