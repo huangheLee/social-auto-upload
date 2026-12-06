@@ -735,6 +735,26 @@ class DouYinBaseUploader(BaseVideoUploader):
         else:
             self.publish_date = 0
 
+    async def _clear_blocking_overlays(self, page: Page) -> None:
+        """清理发布表单中遮挡控件的残留浮层，并让当前输入框失焦。"""
+        try:
+            await page.keyboard.press("Escape")
+        except Exception:
+            pass
+        try:
+            await page.evaluate(
+                """() => {
+                    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+                    document.querySelectorAll('.shepherd-element,.shepherd-modal-overlay-container').forEach(e=>e.remove());
+                    document.querySelectorAll('[class*="mention-wrapper"]').forEach(e=>{ const p=e.closest('.semi-portal'); (p||e).remove(); });
+                    // Keep modal portals such as the declaration picker; remove stale non-modal popovers.
+                    document.querySelectorAll('.semi-portal').forEach(e=>{ if(!e.querySelector('.semi-modal, .semi-modal-content')) e.remove(); });
+                }"""
+            )
+        except Exception:
+            pass
+        await page.wait_for_timeout(400)
+
     async def open_upload_page(self, context) -> Page:
         page = await context.new_page()
         start_task_browser_view(page, "douyin")
@@ -954,7 +974,7 @@ class DouYinBaseUploader(BaseVideoUploader):
             if await dialog.count() == 0:
                 dialog = page.locator(".semi-modal-body").filter(has_text="请选择声明类型").first
             if await dialog.count() == 0:
-                douyin_logger.warning(_msg("🧾", "自主声明弹窗未打开，跳过声明继续发布"))
+                douyin_logger.warning(_msg("🧾", "自主声明弹窗未打开，声明未设置"))
                 return False
             await dialog.first.wait_for(state="visible", timeout=6000)
 
@@ -965,10 +985,14 @@ class DouYinBaseUploader(BaseVideoUploader):
             if await option.count() == 0:
                 option = dialog.locator("label.semi-radio").filter(has_text=declaration).first
             if await option.count():
-                try:
-                    await option.click(timeout=6000)
-                except Exception:
-                    await _native_click(page, option)
+                radio = option.locator('input[type="radio"]')
+                if not await radio.is_checked():
+                    try:
+                        await option.click(timeout=6000)
+                    except Exception:
+                        await _native_click(page, option)
+                if not await radio.is_checked():
+                    raise RuntimeError(f"声明选项「{declaration}」未成功选中")
             else:
                 await dialog.get_by_text(declaration, exact=True).first.click(timeout=6000, force=True)
             await page.wait_for_timeout(400)
@@ -990,7 +1014,7 @@ class DouYinBaseUploader(BaseVideoUploader):
             douyin_logger.success(_msg("🧾", f"自主声明已选择「{declaration}」"))
             return True
         except Exception as exc:
-            douyin_logger.warning(_msg("🧾", f"自主声明设置失败，跳过该步骤继续发布：{exc}"))
+            douyin_logger.warning(_msg("🧾", f"自主声明设置失败：{exc}"))
             return False
 
     async def select_bgm(self, page: Page, bgm_name: str) -> bool:
@@ -1104,32 +1128,6 @@ class DouYinVideo(DouYinBaseUploader):
             return
         if not await self.set_self_declaration(page, self.declaration):
             raise RuntimeError(f"自主声明「{self.declaration}」设置失败，拒绝继续发布")
-
-    async def _clear_blocking_overlays(self, page: Page) -> None:
-        """清除会拦截点击的浮层：填完话题后残留的话题/@提及下拉(publish-mention-wrapper)
-        及其所在 semi-portal、其它非模态 semi-portal(tooltip/popover)、shepherd 引导层，
-        并让当前输入框失焦。合集/声明下拉自身的 portal 是"点开后"才创建，故此处清理不误伤。
-
-        根因见 recorder.log 2026-08-10 05:31：apply_collection 点合集下拉时，
-        publish-mention-wrapper / semi-portal 拦截 pointer events → click 超时 → 归集被跳过。
-        """
-        try:
-            await page.keyboard.press("Escape")
-        except Exception:
-            pass
-        try:
-            await page.evaluate(
-                """() => {
-                    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-                    document.querySelectorAll('.shepherd-element,.shepherd-modal-overlay-container').forEach(e=>e.remove());
-                    document.querySelectorAll('[class*="mention-wrapper"]').forEach(e=>{ const p=e.closest('.semi-portal'); (p||e).remove(); });
-                    // 关闭残留的非模态 Semi 浮层 portal（保留模态框，如声明弹窗）
-                    document.querySelectorAll('.semi-portal').forEach(e=>{ if(!e.querySelector('.semi-modal, .semi-modal-content')) e.remove(); });
-                }"""
-            )
-        except Exception:
-            pass
-        await page.wait_for_timeout(400)
 
     async def apply_collection(self, page: Page) -> None:
         """在发布表单页"添加合集"区选择目标合集（Semi Design select，字节组件库）。
