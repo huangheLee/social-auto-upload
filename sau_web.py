@@ -1518,6 +1518,13 @@ def snapshot(job_id, job, include_log=True, confirmation_preferences=None):
         response["admin_confirmation"] = any(
             confirmation_preferences[platform]["admin_confirmation"] == "yes" for platform in pending
         )
+    if any(
+        plan.get("platform") == "wechat"
+        and any(field.get("key") == "originality" and field.get("value") == "original"
+                for field in plan.get("fields", []))
+        for plan in job.get("publish_parameters", [])
+    ):
+        response["wechat_originality"] = True
     if job.get("origin"):
         response["origin"] = job["origin"]
     if job.get("cancel_requested") and job["state"] == "running":

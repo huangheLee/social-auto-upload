@@ -526,10 +526,16 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
                 step = "打开创作来源弹窗"
                 if await checkbox.count() == 1:
                     if not await checkbox.is_checked():
-                        # The native checkbox may be positioned outside the
-                        # viewport. Use its normal keyboard activation.
                         await expect(checkbox).to_be_enabled(timeout=5000)
-                        await checkbox.press("Space", timeout=5000)
+                        source_label = page.locator("label.claim_source_label_wrapper").filter(visible=True)
+                        await expect(source_label).to_have_count(1, timeout=5000)
+                        caption = source_label.locator(".lbl_content").filter(visible=True)
+                        if await caption.count() == 1:
+                            await caption.click(timeout=5000)
+                        else:
+                            await source_label.click(timeout=5000)
+                        if not await checkbox.is_checked():
+                            await checkbox.check(force=True, timeout=3000)
                         try:
                             await dialog.wait_for(state="visible", timeout=2000)
                         except BrowserTimeoutError:

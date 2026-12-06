@@ -45,9 +45,14 @@
               </p>
             </div>
           </div>
-          <div v-if="job.admin_confirmation" class="admin-confirmation-marquee" role="status"
-            aria-label="请勿走开，发布需要管理员确认">
-            <span>请勿走开，发布需要管理员确认</span>
+          <div v-if="job.admin_confirmation || job.wechat_originality" class="admin-confirmation-marquee" role="status"
+            :aria-label="[job.admin_confirmation ? '请勿走开，发布需要管理员确认' : '',
+              job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : ''].filter(Boolean).join('；')">
+            <span>
+              <template v-if="job.admin_confirmation">请勿走开，发布需要管理员确认</template>
+              <template v-if="job.admin_confirmation && job.wechat_originality">　·　</template>
+              <template v-if="job.wechat_originality">原创校验失败时，将按非原创继续发布</template>
+            </span>
           </div>
           <div class="queue-card-actions">
             <template v-if="kind === 'video'">
