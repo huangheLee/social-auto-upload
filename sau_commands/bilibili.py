@@ -155,10 +155,12 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         arguments.extend(["--copyright", "1", "--no-reprint", "1"])
     else:
         statement_id = declaration_ids.get(declaration, -1)
-        # Bilibili's current creation statement is a separate submit field.
-        # Explicitly clear copyright=1's old "self-made" default for labels
-        # such as personal opinion, which are not a self-made claim.
-        extra_fields = {"creation_statement": {"id": statement_id}, "copyright": 0}
+        # The creation statement is separate from the稿件 copyright type.
+        # Bilibili only accepts copyright=1 (自制) or 2 (转载); sending 0
+        # makes the API treat this as a repost and require a source URL.
+        # Leave copyright to biliup's normal default and set only the selected
+        # creation statement here.
+        extra_fields = {"creation_statement": {"id": statement_id}}
         arguments.extend(["--extra-fields", json.dumps(extra_fields, ensure_ascii=False)])
     if isinstance(request.publish_date, datetime):
         arguments.extend(["--dtime", str(int(request.publish_date.timestamp()))])
