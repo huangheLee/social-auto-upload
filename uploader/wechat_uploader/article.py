@@ -578,6 +578,7 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
 
             step = "确认声明"
             confirm = dialog.locator(".weui-desktop-dialog__ft").get_by_role("button", name="确认", exact=True)
+            await expect(confirm).to_be_enabled(timeout=5000)
             await confirm.click(timeout=5000)
             await dialog.wait_for(state="hidden", timeout=8000)
     except (AssertionError, BrowserTimeoutError) as exc:
