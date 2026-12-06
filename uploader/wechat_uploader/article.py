@@ -946,6 +946,22 @@ class WechatArticle:
                 debug_step(f"扫码后编辑器正在切换，暂时无法读取页面状态 · {type(exc).__name__}")
                 await asyncio.sleep(0.5)
                 continue
+            originality_review = page.locator(".weui-desktop-dialog:visible").filter(
+                has_text=re.compile(r"原创校验")
+            )
+            if await originality_review.count():
+                cancel_originality = originality_review.locator(
+                    ".weui-desktop-dialog__ft"
+                ).get_by_role("button", name="取消", exact=True).filter(visible=True)
+                await expect(cancel_originality).to_have_count(1, timeout=5000)
+                await cancel_originality.click(timeout=5000)
+                result["originality"] = "none"
+                result["originality_review"] = "not_passed"
+                result_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+                deadline = monotonic() + 30
+                debug_step("微信公众号原创校验未通过，已取消原创校验，按非原创方式继续发表。")
+                await asyncio.sleep(0.25)
+                continue
             if scan_seen and not qr_visible and not scan_dialog_closed:
                 scan_dialog_closed = True
                 next_record_check = monotonic()
