@@ -260,8 +260,9 @@ sau dayu upload-article --account <account_name> --title "如何阅读作品数�
 - 抖音、快手、小红书的图片笔记使用 `title + note + tags`
 - 大鱼号文章使用 `title + content-file + source`，正文保存在 HTML、Markdown 或 TXT 文件中
 - Bilibili CLI 不要求用户手动安装 `biliup`
-- 首次运行相关命令时，程序会自动下载 `biliup`
-- 后续运行会自动检查上游 release 并更新
+- Docker 镜像预置 `vendor/biliup/` 中的 Linux x86_64 `biliup`，发布时不会访问 GitHub
+- 更新 `biliup` 时，先把对应平台的官方发行包放入 `vendor/biliup/` 并更新 Dockerfile 中的版本，再重建镜像
+- 非容器 CLI 在没有本地或预置二进制时，仍会尝试从 GitHub 下载 `biliup`
 - Bilibili 登录建议由用户自己在本地真实终端里执行；如果终端二维码显示不完整，可以直接打开当前目录下的 `qrcode.png` 扫码
 
 ### 方式 2：使用 examples

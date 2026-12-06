@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 import stat
@@ -14,7 +15,7 @@ import requests
 
 
 GITHUB_RELEASE_API = "https://api.github.com/repos/biliup/biliup/releases/latest"
-ASSET_DOWNLOAD_ATTEMPTS = 3
+ASSET_DOWNLOAD_ATTEMPTS = 2
 
 
 def get_biliup_runtime_root() -> Path:
@@ -45,6 +46,14 @@ def _build_platform_key(system_name: str | None = None, machine_name: str | None
 def build_biliup_runtime_path(system_name: str | None = None) -> Path:
     executable_name = "biliup.exe" if _normalize_system(system_name) == "windows" else "biliup"
     return get_biliup_runtime_root() / _build_platform_key(system_name) / executable_name
+
+
+def get_bundled_biliup_path() -> Path:
+    configured_path = os.environ.get("SAU_BILIUP_BINARY")
+    if configured_path:
+        return Path(configured_path).expanduser()
+    executable_name = "biliup.exe" if _normalize_system() == "windows" else "biliup"
+    return Path("/opt/biliup") / _build_platform_key() / executable_name
 
 
 def _build_biliup_version_path(system_name: str | None = None) -> Path:
@@ -105,7 +114,7 @@ def fetch_latest_release() -> dict:
             "Accept": "application/vnd.github+json",
             "User-Agent": "social-auto-upload",
         },
-        timeout=30,
+        timeout=(10, 30),
     )
     response.raise_for_status()
     payload = response.json()
@@ -148,7 +157,7 @@ def _download_archive(asset_url: str, archive_path: Path) -> None:
     last_error = None
     for attempt in range(ASSET_DOWNLOAD_ATTEMPTS):
         try:
-            with requests.get(asset_url, stream=True, timeout=(20, 120),
+            with requests.get(asset_url, stream=True, timeout=(10, 60),
                               headers={"User-Agent": "social-auto-upload"}) as response:
                 response.raise_for_status()
                 with archive_path.open("wb") as file_obj:
@@ -194,6 +203,17 @@ def download_biliup_asset(release: dict, destination: Path) -> Path:
 
 
 def ensure_biliup_binary(force_check: bool = True) -> Path:
+    # Production images can carry a release downloaded on a machine that has
+    # GitHub access. Prefer it before trying any runtime network request.
+    bundled_binary_path = get_bundled_biliup_path()
+    if bundled_binary_path.is_file():
+        return bundled_binary_path
+    if os.environ.get("SAU_WEB_CONTAINER") == "1":
+        raise RuntimeError(
+            f"当前容器未预置适用于 {_build_platform_key()} 的 biliup。"
+            "请在构建镜像时加入对应平台的 biliup 发行包。"
+        )
+
     binary_path = build_biliup_runtime_path()
     local_version = read_local_biliup_version()
 

@@ -32,6 +32,14 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 RUN patchright install --with-deps chromium
 COPY deploy/chromium-external-protocols.json /etc/chromium/policies/managed/sau-external-protocols.json
 
+# Bundle biliup so Bilibili publish jobs do not need to download from GitHub
+# at runtime (the production host may not have access to GitHub Releases).
+COPY vendor/biliup/biliupR-v1.3.8-x86_64-linux.tar.xz /tmp/biliup.tar.xz
+RUN mkdir -p /opt/biliup/linux-x86_64 \
+    && tar -xJf /tmp/biliup.tar.xz --strip-components=1 -C /opt/biliup/linux-x86_64 \
+    && chmod +x /opt/biliup/linux-x86_64/biliup \
+    && rm /tmp/biliup.tar.xz
+
 COPY --from=builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=builder /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
