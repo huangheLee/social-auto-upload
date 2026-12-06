@@ -189,8 +189,23 @@
               </el-radio-group>
             </div>
           </div>
-          <details v-if="advancedPlatformSettings.length" class="advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
+          <details v-if="advancedPlatformSettings.length || sharedAdvancedFields.length" class="advanced" :open="advancedOpen" @toggle="advancedOpen = $event.target.open">
             <summary>其他发布设置 <span v-if="hasRequiredSettings">有平台必填项</span></summary>
+            <section v-if="sharedAdvancedFields.length" class="platform-settings">
+              <h3>共同设置</h3>
+              <div class="settings-grid">
+                <label v-for="field in sharedAdvancedFields" :key="field.key" class="field" :for="`shared-${field.key}`">
+                  <span>{{ fieldLabels[field.key] || field.flag }} <b v-if="field.required">*</b></span>
+                  <input v-if="field.kind === 'schedule'" :id="`shared-${field.key}`" type="datetime-local" class="datetime"
+                    v-model="sharedAdvancedValues[field.key]" :disabled="submitting"
+                    @input="setSharedAdvancedValue(field.key, $event.target.value)" />
+                  <el-input v-else :id="`shared-${field.key}`" v-model="sharedAdvancedValues[field.key]"
+                    :disabled="submitting" @update:model-value="setSharedAdvancedValue(field.key, $event)" />
+                  <small v-for="entry in field.entries" :key="`${entry.platform}/${entry.field.key}`"
+                    class="field-note">{{ entry.platform }}：{{ fieldRuleHint(entry.field) }}</small>
+                </label>
+              </div>
+            </section>
             <section v-for="item in advancedPlatformSettings" :key="item.key" class="platform-settings">
               <h3>{{ item.label }}</h3>
               <div class="settings-grid">
@@ -281,6 +296,7 @@ const rows = ref([newRow()])
 const selectedRows = ref(new Set())
 const videoOrder = useDragOrder(rows, row => row.id, reorderRows, movingRowIds)
 const settings = reactive({})
+const sharedAdvancedValues = reactive({})
 const extraFiles = reactive({})
 const extraCoverErrors = reactive({})
 const jobs = ref([])
@@ -342,10 +358,27 @@ const collectionSummary = computed(() => platforms.value.map(key => {
   const name = selectedCollection.value?.mappings[key]
   return `${platformLabel(key)}：${name || '未关联'}`
 }).join('；'))
-const advancedPlatformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
+const allAdvancedPlatformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
   ...item, fields: item.video.fields.filter(field => ['schedule', 'tid', 'tags'].includes(field.key)),
 })).filter(item => item.fields.length))
-const hasRequiredSettings = computed(() => advancedPlatformSettings.value.some(item => item.fields.some(field => field.required)))
+const sharedAdvancedFields = computed(() => {
+  const entries = new Map()
+  for (const item of allAdvancedPlatformSettings.value) {
+    for (const field of item.fields) {
+      const rows = entries.get(field.key) || []
+      rows.push({ platform: item.label, platformKey: item.key, field })
+      entries.set(field.key, rows)
+    }
+  }
+  return [...entries.entries()].filter(([, rows]) => rows.length > 1).map(([key, rows]) => ({
+    ...rows[0].field, key, required: rows.some(row => row.field.required), entries: rows,
+  }))
+})
+const sharedAdvancedKeys = computed(() => new Set(sharedAdvancedFields.value.map(field => field.key)))
+const advancedPlatformSettings = computed(() => allAdvancedPlatformSettings.value.map(item => ({
+  ...item, fields: item.fields.filter(field => !sharedAdvancedKeys.value.has(field.key)),
+})).filter(item => item.fields.length))
+const hasRequiredSettings = computed(() => allAdvancedPlatformSettings.value.some(item => item.fields.some(field => field.required)))
 const sharedFieldHints = computed(() => availablePlatforms.value.filter(item => platforms.value.includes(item.key))
   .flatMap(item => item.video.fields.filter(field => ['title', 'desc'].includes(field.key)
     && (field.constraints || field.customRule?.description))
@@ -366,7 +399,22 @@ function defaultPlatformSettings(key) {
 
 watch(platforms, keys => {
   for (const key of keys) settings[key] ??= defaultPlatformSettings(key)
+  for (const field of sharedAdvancedFields.value) {
+    if (sharedAdvancedValues[field.key] == null) {
+      sharedAdvancedValues[field.key] = settings[field.entries[0].platformKey]?.[field.key] ?? ''
+    }
+    setSharedAdvancedValue(field.key, sharedAdvancedValues[field.key])
+  }
 }, { flush: 'sync' })
+
+function setSharedAdvancedValue(fieldKey, value) {
+  sharedAdvancedValues[fieldKey] = value ?? ''
+  for (const item of allAdvancedPlatformSettings.value) {
+    if (item.fields.some(field => field.key === fieldKey) && settings[item.key]) {
+      settings[item.key][fieldKey] = sharedAdvancedValues[fieldKey]
+    }
+  }
+}
 
 function resetVideoDraft() {
   rows.value.forEach(releaseRow)
@@ -581,7 +629,7 @@ async function submit() {
     }
   }
   const advanced = {}
-  for (const item of advancedPlatformSettings.value) {
+  for (const item of allAdvancedPlatformSettings.value) {
     advanced[item.key] = {}
     for (const field of item.fields) {
       const value = settings[item.key][field.key]
