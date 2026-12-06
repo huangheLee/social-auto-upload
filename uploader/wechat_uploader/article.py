@@ -605,17 +605,13 @@ async def set_wechat_originality(page: Page, author: str | None = None) -> None:
 
         if author:
             step = "填写原创作者"
-            author_input = dialog.locator(
-                'input.js_author, input[type="text"][placeholder*="作者"]'
-            ).filter(visible=True)
-            if await author_input.count() == 1:
-                await author_input.fill(author)
-                await expect(author_input).to_have_value(author, timeout=5000)
-            elif await author_input.count() > 1:
-                raise RuntimeError("微信公众号原创声明窗口出现多个作者输入框，无法安全确认")
+            author_input = dialog.locator(".js_customerauthor_container input.js_author").filter(visible=True)
+            await expect(author_input).to_have_count(1, timeout=5000)
+            await author_input.fill(author)
+            await expect(author_input).to_have_value(author, timeout=5000)
 
         step = "确认原创声明协议"
-        agreement = dialog.locator('input.js_ori_setting_checkbox, input[type="checkbox"]')
+        agreement = dialog.locator(".original_agreement input.weui-desktop-form__checkbox")
         await expect(agreement).to_have_count(1, timeout=5000)
         if not await agreement.is_checked():
             label = agreement.locator("xpath=ancestor::label[1]")
