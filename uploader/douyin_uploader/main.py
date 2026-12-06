@@ -1679,6 +1679,7 @@ class DouYinNote(DouYinBaseUploader):
         debug: bool = DEBUG_MODE,
         headless: bool = LOCAL_CHROME_HEADLESS,
         bgm: str = "",
+        declaration: str | None = None,
     ):
         super().__init__(
             publish_date=publish_date,
@@ -1692,6 +1693,13 @@ class DouYinNote(DouYinBaseUploader):
         self.title = title or (self.note[:30] if self.note else "")
         self.tags = tags or []
         self.bgm = bgm or ""
+        self.declaration = declaration.strip() if declaration and declaration.strip() else None
+
+    async def apply_self_declaration(self, page: Page) -> None:
+        if not self.declaration:
+            return
+        if not await self.set_self_declaration(page, self.declaration):
+            raise RuntimeError(f"自主声明「{self.declaration}」设置失败，拒绝继续发布")
 
     async def validate_upload_args(self):
         await self.validate_base_args()
@@ -1751,6 +1759,10 @@ class DouYinNote(DouYinBaseUploader):
 
         if self.bgm:
             await self.select_bgm(page, self.bgm)
+
+        if self.declaration:
+            douyin_logger.info(_msg("🧾", f"正在设置图文自主声明：{self.declaration}"))
+            await self.apply_self_declaration(page)
 
         if self.publish_strategy == DOUYIN_PUBLISH_STRATEGY_SCHEDULED and self.publish_date != 0:
             await self.set_schedule_time_douyin(page, self.publish_date)

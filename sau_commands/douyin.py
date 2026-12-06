@@ -66,6 +66,7 @@ def register(platform_parsers):
     upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     upload_note_parser.add_argument("--bgm", default="", help="BGM music name to search and select")
     upload_note_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
+    upload_note_parser.add_argument("--declaration", help="Exact Douyin self-declaration option text")
     add_runtime_flags(upload_note_parser)
 
 
@@ -102,6 +103,7 @@ class DouyinNoteUploadRequest:
     debug: bool = True
     headless: bool = True
     bgm: str = ""
+    declaration: str | None = None
 
 
 async def login_douyin_account(account_name: str, headless: bool = True) -> dict:
@@ -160,6 +162,7 @@ async def upload_note(request: DouyinNoteUploadRequest) -> Path:
         debug=request.debug,
         headless=request.headless,
         bgm=request.bgm,
+        declaration=request.declaration,
     )
     await app.douyin_upload_note()
     return account_file
@@ -226,6 +229,7 @@ async def run(args):
             debug=args.debug,
             headless=args.headless,
             bgm=args.bgm or "",
+            declaration=args.declaration,
         )
         await upload_note(request)
         print(f"Douyin note upload submitted: {len(request.image_files)} images")

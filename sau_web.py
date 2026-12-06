@@ -2054,6 +2054,7 @@ def note_batch_commands(parser, catalog, config, directory):
                      if "wechat" in keys else None)
     wechat_ai_source = None
     kuaishou_ai_declaration = None
+    douyin_ai_declaration = None
     if mode == "article" and "wechat" in keys and config.get("declare_ai_generated") is True:
         with collection_database(BASE_DIR) as connection:
             declaration_row = connection.execute(
@@ -2080,6 +2081,19 @@ def note_batch_commands(parser, catalog, config, directory):
             raise ValueError("作者声明「内容由AI生成」尚未配置快手映射")
         if kuaishou_ai_declaration not in field_options("kuaishou", "author_declaration"):
             raise ValueError("作者声明「内容由AI生成」的快手映射值无效")
+    if mode == "multi" and "douyin" in keys and config.get("declare_ai_generated") is True:
+        with collection_database(BASE_DIR) as connection:
+            declaration_row = connection.execute(
+                "SELECT mappings FROM author_declaration_mappings WHERE unified_value = ?",
+                ("内容由AI生成",),
+            ).fetchone()
+        if not declaration_row:
+            raise ValueError("请先在作者声明菜单中配置「内容由AI生成」的抖音映射")
+        douyin_ai_declaration = json.loads(declaration_row["mappings"]).get("douyin")
+        if not douyin_ai_declaration:
+            raise ValueError("作者声明「内容由AI生成」尚未配置抖音映射")
+        if douyin_ai_declaration not in field_options("douyin", "author_declaration"):
+            raise ValueError("作者声明「内容由AI生成」的抖音映射值无效")
     commands = []
     for index, (platform, alias) in enumerate(targets, start=1):
         operation = operations[platform]
@@ -2094,6 +2108,8 @@ def note_batch_commands(parser, catalog, config, directory):
                 settings["originality"] = "original" if config.get("declare_original") is True else "none"
         if platform == "kuaishou" and mode == "multi":
             settings["author_declaration"] = kuaishou_ai_declaration or "none"
+        if platform == "douyin" and mode == "multi":
+            settings["declaration"] = douyin_ai_declaration or ""
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
             if mode is not None:
                 raise ValueError("请至少上传一张作品图片")
