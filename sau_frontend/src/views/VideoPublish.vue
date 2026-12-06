@@ -737,7 +737,7 @@ onUnmounted(() => {
 .account-picker-title { font-size: 14px; font-weight: 650; }
 .account-picker-title small { margin-inline-start: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .account-group-list { display: flex; gap: 10px; overflow-x: auto; align-items: stretch; padding-bottom: 4px; }
-.account-group { flex: 0 0 min(220px, 70vw); min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
+.account-group { flex: 0 0 auto; width: fit-content; max-width: min(320px, 70vw); min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 9px; }
 .account-group h3 { margin: 0 0 8px; font-size: 13px; }
 .account-option { display: flex; align-items: center; gap: 7px; min-height: 30px; overflow-wrap: anywhere; font-size: 13px; }
 .account-option input { flex: none; margin: 0; accent-color: var(--accent); }

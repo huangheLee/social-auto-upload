@@ -668,7 +668,7 @@ a, .cover-actions label { color: #236555; text-decoration: none; }
 .account-picker-title { font-size: 14px; font-weight: 650; }
 .account-picker-title small { margin-inline-start: 6px; color: #526477; font-size: 12px; font-weight: 400; }
 .account-group-list { display: flex; gap: 10px; overflow-x: auto; align-items: stretch; padding-bottom: 4px; }
-.account-group { flex: 0 0 min(210px, 70vw); min-width: 0; margin: 0; padding: 10px; border: 1px solid #e2e8e6; border-radius: 8px; }
+.account-group { flex: 0 0 auto; width: fit-content; max-width: min(320px, 70vw); min-width: 0; margin: 0; padding: 10px; border: 1px solid #e2e8e6; border-radius: 8px; }
 .account-group h3 { margin: 0 0 8px; font-size: 13px; }
 .account-option { display: flex; align-items: center; gap: 6px; min-height: 30px; overflow-wrap: anywhere; font-size: 13px; }
 .account-option.is-invalid { color: #8b95a1; cursor: not-allowed; }
