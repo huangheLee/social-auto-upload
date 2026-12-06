@@ -261,7 +261,7 @@ import { computed, onActivated, onUnmounted, reactive, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
 import { Plus, UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import OrderHandle from '../components/OrderHandle.vue'
 import { openPublishQueue } from '../utils/publishQueueNotice'
 import { fieldRuleHint, publishTextError } from '../utils/publishRules'
@@ -700,11 +700,25 @@ async function submit() {
     resetVideoDraft()
     await openPublishQueue(router, 'video')
   } catch (cause) {
-    if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
+    if (cause instanceof Error) {
+      const message = cause.response?.data?.error || cause.message
+      if (showAuthorMappingNotification(message)) return
+      error.value = message
+    }
   } finally {
     submitting.value = false
     progress.value = ''
   }
+}
+
+function showAuthorMappingNotification(message) {
+  if (!message.includes('统一作者声明') || !message.includes('映射')) return false
+  error.value = ''
+  ElNotification({
+    title: '创作声明映射提醒', message, type: 'warning', duration: 3000,
+    position: 'top-right', showClose: true,
+  })
+  return true
 }
 
 onActivated(async () => {

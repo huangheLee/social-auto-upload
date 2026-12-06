@@ -145,7 +145,7 @@
 import { fieldRuleHint, publishTextError } from '../utils/publishRules'
 import { computed, onActivated, onUnmounted, reactive, ref, watch } from 'vue'
 import { Picture } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
 import { openPublishQueue } from '../utils/publishQueueNotice'
@@ -564,12 +564,27 @@ async function submit() {
   try {
     await submitDraft()
   } catch (cause) {
-    if (cause instanceof Error) error.value = cause.response?.data?.error || cause.message
+    if (cause instanceof Error) {
+      const message = cause.response?.data?.error || cause.message
+      if (showAuthorMappingNotification(message)) return
+      error.value = message
+    }
   } finally {
     progress.value = ''
     submitting.value = false
   }
 }
+
+function showAuthorMappingNotification(message) {
+  if (!message.includes('统一作者声明') || !message.includes('映射')) return false
+  error.value = ''
+  ElNotification({
+    title: '创作声明映射提醒', message, type: 'warning', duration: 3000,
+    position: 'top-right', showClose: true,
+  })
+  return true
+}
+
 async function submitDraft() {
   const { html, text, files } = isMulti.value
     ? { html: '', text: shortBody.value.trim(), files: new Map() }

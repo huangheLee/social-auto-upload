@@ -146,4 +146,6 @@ def publish_arguments(platform, values):
         argv.append(f"--author-declaration={declaration}")
     if platform == "douyin" and declaration != NONE:
         argv.append(f"--declaration={declaration}")
+    if platform == "bilibili":
+        argv.append(f"--author-declaration={declaration}")
     return argv

@@ -1,6 +1,7 @@
 """bilibili 的命令参数与执行逻辑。"""
 from __future__ import annotations
 import asyncio
+import json
 from argparse import SUPPRESS
 from dataclasses import dataclass
 from datetime import datetime
@@ -10,6 +11,7 @@ from uploader.bilibili_uploader.runtime import run_biliup_command
 from uploader.bilibili_uploader.session import BilibiliAccountCheckBlocked, check_biliup_browser_session, check_biliup_session
 from uploader.bilibili_uploader.web_login import run_web_biliup_login
 from utils.login_qrcode import web_login_qrcode_options
+from utils.video_platform_options import BILIBILI_DECLARATIONS, NONE
 from sau_commands.arguments import (
     SCHEDULE_FORMAT,
     add_runtime_flags,
@@ -41,6 +43,10 @@ def register(platform_parsers):
     bilibili_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional Bilibili cover image path")
     bilibili_upload_video_parser.add_argument("--allow-download", choices=("yes", "no"),
                                                help="Map download permission to Bilibili's remix permission")
+    bilibili_upload_video_parser.add_argument(
+        "--author-declaration", choices=(NONE, *BILIBILI_DECLARATIONS), default=NONE,
+        help="Bilibili creation statement mapped from the author declaration settings",
+    )
     bilibili_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     article = bilibili_actions.add_parser("upload-article", help="提交哔哩哔哩专栏长文")
     article.add_argument("--account", required=True)
@@ -65,6 +71,7 @@ class BilibiliVideoUploadRequest:
     publish_date: datetime | int
     thumbnail_file: Path | None = None
     allow_download: str | None = None
+    author_declaration: str = NONE
 
 
 async def login_bilibili_account(account_name: str) -> dict:
@@ -122,6 +129,10 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         request.description,
         "--tid",
         str(request.tid),
+        # The new creation-statement field is supported by Bilibili's web
+        # submission API; biliup's default app API silently ignores it.
+        "--submit",
+        "web",
     ]
     if request.tags:
         arguments.extend(["--tag", ",".join(request.tags)])
@@ -130,6 +141,25 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
     if request.allow_download is not None:
         # biliup's --no-reprint uses 0 to allow remix and 1 to forbid it.
         arguments.extend(["--no-reprint", "0" if request.allow_download == "yes" else "1"])
+    declaration_ids = {
+        "内容无需标注": -1,
+        "含AI生成内容": 1,
+        "含虚构演绎内容": 2,
+        "内容含营销信息": 3,
+        "个人观点，仅供参考": 4,
+    }
+    declaration = request.author_declaration
+    if declaration == "内容为转载":
+        arguments.extend(["--copyright", "2"])
+    elif declaration == "内容为自制：未经作者允许，禁止转载":
+        arguments.extend(["--copyright", "1", "--no-reprint", "1"])
+    else:
+        statement_id = declaration_ids.get(declaration, -1)
+        # Bilibili's current creation statement is a separate submit field.
+        # Explicitly clear copyright=1's old "self-made" default for labels
+        # such as personal opinion, which are not a self-made claim.
+        extra_fields = {"creation_statement": {"id": statement_id}, "copyright": 0}
+        arguments.extend(["--extra-fields", json.dumps(extra_fields, ensure_ascii=False)])
     if isinstance(request.publish_date, datetime):
         arguments.extend(["--dtime", str(int(request.publish_date.timestamp()))])
 
@@ -172,6 +202,7 @@ async def run(args):
             publish_date=args.schedule or 0,
             thumbnail_file=args.thumbnail,
             allow_download=args.allow_download,
+            author_declaration=args.author_declaration,
         )
         await upload_bilibili_video(request)
         print(f"Bilibili video upload submitted: {request.video_file}")
