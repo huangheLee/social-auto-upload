@@ -572,10 +572,23 @@ class WeiBoVideo(BaseVideoUploader):
           - 选中后该 button 内 `._check_nsgmr_237` 追加 `_checkActive_nsgmr_251`（带 _checkMark）
           - 底部 `._footer_nsgmr_270 button`（"确定"）关闭弹层
         """
-        # 打开下拉
+        # 先兼容旧版发布页选择器；新版首页发布卡片使用语义标签「内容声明」，
+        # 不再带 `_gap1_nsgmr` / `_tit1_nsgmr` 这组 CSS module 类名。
         trigger = page.locator('div[class*="_gap1_nsgmr"] .woo-pop-ctrl').first
         if not await trigger.count():
             trigger = page.locator('div:has(> div[class*="_tit1_nsgmr"]) .woo-pop-ctrl').first
+        if not await trigger.count() or not await trigger.is_visible():
+            labels = page.get_by_text("内容声明", exact=True)
+            trigger = None
+            for index in range(await labels.count()):
+                candidate = labels.nth(index).locator(
+                    "xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' woo-pop-ctrl ')][1]"
+                )
+                if await candidate.count() and await candidate.is_visible():
+                    trigger = candidate
+                    break
+        if trigger is None:
+            raise RuntimeError("微博视频发布页未找到「内容声明」选择控件")
         await trigger.wait_for(state="visible", timeout=15000)
         await trigger.click()
         await page.wait_for_timeout(1000)
@@ -591,6 +604,8 @@ class WeiBoVideo(BaseVideoUploader):
 
         scope = panel if panel is not None else page
         ai_opt = scope.locator('button:has(span:text-is("含AI生成内容"))').first
+        if not await ai_opt.count():
+            ai_opt = scope.get_by_text("含AI生成内容", exact=True).last
         await ai_opt.wait_for(state="visible", timeout=8000)
         await ai_opt.click()
         await page.wait_for_timeout(500)
@@ -602,7 +617,7 @@ class WeiBoVideo(BaseVideoUploader):
         # 点确定关闭弹层
         confirm = scope.locator('div[class*="_footer_nsgmr"] button:has(span:text-is("确定"))').first
         if not await confirm.count():
-            confirm = scope.locator('button:has(span:text-is("确定"))').last
+            confirm = scope.get_by_role("button", name="确定", exact=True).last
         if await confirm.count():
             await confirm.click()
             await page.wait_for_timeout(500)
