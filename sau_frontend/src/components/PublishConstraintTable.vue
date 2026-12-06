@@ -2,7 +2,7 @@
   <section :aria-label="label">
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
     <div v-for="group in visibleGroups" :key="group.key" class="field-group">
-      <h3 class="field-group-title">
+      <h3 v-if="!(props.kind === 'declarations' && group.key === 'author')" class="field-group-title">
         {{ group.label }}
         <el-button v-if="canManageSharedSettings && group.key === 'source'" size="small"
           @click="addValue(group.key)">添加平台取值</el-button>
