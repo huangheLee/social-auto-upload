@@ -615,10 +615,13 @@ async def set_wechat_originality(page: Page, author: str | None = None) -> None:
         await expect(agreement).to_have_count(1, timeout=5000)
         if not await agreement.is_checked():
             label = agreement.locator("xpath=ancestor::label[1]")
-            if await label.count() == 1:
-                await label.click(timeout=5000)
+            icon = label.locator(".weui-desktop-icon-checkbox")
+            if await icon.count() == 1 and await icon.is_visible():
+                await icon.click(timeout=5000)
             else:
-                await agreement.press("Space", timeout=5000)
+                await label.click(timeout=5000)
+            if not await agreement.is_checked():
+                await agreement.check(force=True, timeout=3000)
         await expect(agreement).to_be_checked(timeout=5000)
 
         step = "提交原创声明"
