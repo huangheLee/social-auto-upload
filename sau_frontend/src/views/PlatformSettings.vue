@@ -27,6 +27,9 @@
                   @dragend="rowOrder.end" @keydown="rowOrder.keyboard($event, row.key)" />
                 <span>{{ row.label }}</span>
               </div>
+              <span v-else-if="field.key === 'publication_requirement'">
+                {{ publicationRequirements[row.key] || '—' }}
+              </span>
               <el-tooltip v-else :content="settingTooltip(field.key, row.settings[field.key])" placement="top"
                 :disabled="!settingTooltip(field.key, row.settings[field.key])">
                 <PlatformSettingCell :value="displayedSetting(row, field.key)" :label="`${row.label} ${field.label}`"
@@ -79,6 +82,7 @@ const declarationFields = new Set(['source_declaration', 'author_declaration'])
 const multiDeviceTooltip = '在外部浏览器登录账号，将导致账号认证失效'
 const confirmationTooltip = '发布最后一步需要人工确认'
 const loginVerificationTooltip = '登录操作需要多次验证，请保持耐心'
+const publicationRequirements = { kuaishou: '实名认证', bilibili: '答题转正' }
 const mutedSettingValues = {
   allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],
   login_identity_verification: ['no'],
@@ -87,10 +91,11 @@ const mutedSettingValues = {
 const highlightedSettingValues = {
   admin_confirmation: ['yes'], login_identity_verification: ['yes'], multi_device_online: ['no'],
 }
-const columnWidths = { platform: 140, login_identity_verification: 145, source_declaration: 145,
+const columnWidths = { platform: 140, publication_requirement: 140, login_identity_verification: 145, source_declaration: 145,
   multi_device_online: 150, cover_aspect_ratio: 145 }
 const columns = computed(() => [
   { key: 'platform', label: '平台' },
+  { key: 'publication_requirement', label: '发布要求' },
   ...fields.value.filter(field => field.key !== 'source_declaration' && field.key !== 'cover_aspect_ratio')
     .map(field => field.key === 'author_declaration' ? { ...field, label: '创作声明' } : field),
 ])

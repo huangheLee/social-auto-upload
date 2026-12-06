@@ -518,9 +518,11 @@ const platforms = computed(() => props.catalog.flatMap(platform => {
     ? platform.actions.find(action => action.key === 'upload-video')
     : props.kind === 'article'
       ? platform.actions.find(action => action.key === 'upload-article')
+        ?? platform.actions.find(action => action.key === 'upload-note')
       : platform.actions.find(action => action.key === 'upload-note')
         ?? platform.actions.find(action => action.key === 'upload-article')
-  return action ? [{ key: platform.key, label: platform.label, fields: action.fields }] : []
+  const noteFallback = props.kind === 'article' && action?.key === 'upload-note'
+  return action ? [{ key: platform.key, label: platform.label, fields: action.fields, noteFallback }] : []
 }))
 
 function charBound(value) {
@@ -567,7 +569,7 @@ function describe(field, category) {
     for (const [before, after] of replacements) {
       lines.push(`替换：${replacementLabel(before)} → ${replacementLabel(after)}`)
     }
-    if (rules.maxWithTags != null) lines.push(`描述与话题合计最多 ${rules.maxWithTags} 字`)
+    if (rules.maxWithTags != null) lines.push(`最长：${rules.maxWithTags} 字（含话题）`)
   }
   if (field.key !== 'category' && field.choices.length) lines.push(`选项：${field.choices.join('、')}`)
   if (field.customRule?.description) lines.push(field.customRule.description)
@@ -589,6 +591,8 @@ function tencentVideoTitleLines(platform) {
 
 function displayFieldLabel(key, label) {
   if (props.kind === 'article' && key === 'content_file') return '正文'
+  if (props.kind === 'article' && key === 'note') return '正文'
+  if (props.kind === 'note' && key === 'note') return '正文'
   if (props.kind === 'note' && key === 'images') return '内容图'
   if (props.kind === 'note' && key === 'cover') return '封面图'
   return props.kind === 'video' && ['account', 'title', 'file'].includes(key) ? `${label}*` : label
@@ -598,6 +602,7 @@ const rows = computed(() => {
   const byKey = new Map()
   for (const platform of platforms.value) {
     for (const field of platform.fields) {
+      if (platform.noteFallback && !['title', 'note'].includes(field.key)) continue
       if (props.kind === 'note' && ['account', 'no_broadcast', 'notef', 'digest'].includes(field.key)) continue
       if (props.kind === 'video' && ['author_declaration', 'declaration', 'video_mark'].includes(field.key)) continue
       if (props.kind === 'declarations' && ['author_declaration', 'declaration', 'video_mark'].includes(field.key)) continue
@@ -606,15 +611,17 @@ const rows = computed(() => {
       if (props.kind === 'video' && field.key === 'short_title') continue
       if (props.kind === 'video' && ['thumbnail_landscape', 'thumbnail_portrait'].includes(field.key)) continue
       if (props.kind === 'video' && ['tags', 'category', 'allow_download'].includes(field.key)) continue
-      if (internalFields.has(field.key) || byKey.get(field.key)?.cells[platform.key]) continue
+      if (internalFields.has(field.key)) continue
+      const rowKey = props.kind === 'article' && field.key === 'note' ? 'content_file' : field.key
+      if (byKey.get(rowKey)?.cells[platform.key]) continue
       const displayedField = props.kind === 'note' && field.key === 'content_file'
         ? { ...field, label: '正文', required: true }
         : field
       const category = fieldCategory(displayedField)
-      if (!byKey.has(field.key)) byKey.set(field.key, {
-        key: field.key, label: displayFieldLabel(field.key, displayedField.label), category, cells: {},
+      if (!byKey.has(rowKey)) byKey.set(rowKey, {
+        key: rowKey, label: displayFieldLabel(field.key, displayedField.label), category, cells: {},
       })
-      const row = byKey.get(field.key)
+      const row = byKey.get(rowKey)
       row.category ||= category
       row.cells[platform.key] = {
         lines: props.kind === 'video' && platform.key === 'tencent' && field.key === 'title'
