@@ -583,15 +583,17 @@ async def set_wechat_source_declaration(page: Page, declaration: str) -> None:
 
 async def set_wechat_originality(page: Page, author: str | None = None) -> None:
     """Set and verify the article originality declaration in the editor."""
-    declared = page.locator("#js_original_open").filter(visible=True)
+    declared = page.locator("#js_original_open.origined__area-new").filter(visible=True)
     trigger = page.locator(
         ".setting-group__switch.js_original_apply.js_edit_ori, .js_original_apply.js_edit_ori, .js_edit_ori"
     ).filter(visible=True)
     step = "定位原创声明设置"
     try:
-        if await declared.count() and re.search(r"已声明", await declared.first.inner_text()):
-            print("微信公众号原创声明已处于已声明状态。", flush=True)
-            return
+        if await declared.count():
+            current_status = " ".join((await declared.first.inner_text()).split())
+            if author and re.search(r"作者\s*[：:]\s*" + re.escape(author), current_status):
+                print("微信公众号原创声明已处于已声明状态，作者核对一致。", flush=True)
+                return
 
         step = "打开原创声明设置"
         await expect(trigger).to_have_count(1, timeout=8000)
@@ -633,7 +635,11 @@ async def set_wechat_originality(page: Page, author: str | None = None) -> None:
         await dialog.wait_for(state="hidden", timeout=10000)
 
         step = "核对原创声明状态"
-        await expect(page.locator("#js_original_open")).to_contain_text("已声明", timeout=8000)
+        declared = page.locator("#js_original_open.origined__area-new")
+        await expect(declared).to_be_visible(timeout=8000)
+        status_text = " ".join((await declared.inner_text()).split())
+        if author and not re.search(r"作者\s*[：:]\s*" + re.escape(author), status_text):
+            raise RuntimeError(f"微信公众号原创声明作者与提交值不一致：{status_text}")
     except (AssertionError, BrowserTimeoutError, BrowserError) as exc:
         raise RuntimeError(f"微信公众号原创声明设置失败（{step}），已停止发布") from exc
     print("微信公众号原创声明已勾选并核对。", flush=True)
