@@ -6,8 +6,7 @@
         {{ group.label }}
         <el-button v-if="canManageSharedSettings && group.key === 'source'" size="small"
           @click="addValue(group.key)">添加平台取值</el-button>
-        <el-button v-if="canManageSharedSettings && group.key === 'author'
-          && (props.kind === 'article' || props.kind === 'declarations' && props.declarationMode !== 'note')" size="small"
+        <el-button v-if="canManageSharedSettings && group.key === 'author' && props.kind === 'article'" size="small"
           @click="addUnifiedAuthorValue">添加平台取值</el-button>
         <el-button v-if="group.key === 'collection' && canManageSharedSettings" size="small"
           :disabled="!!loadError" @click="editRow(group.key, null, true)">添加合集</el-button>
@@ -42,7 +41,8 @@
           <tr v-for="entry in mappedRows(group)" :key="entry.id || entry.key">
             <th scope="row">
               {{ entry.sourceLabel }}
-              <el-button v-if="canManageSharedSettings && entry.custom" link type="primary"
+              <el-button v-if="canManageSharedSettings && entry.custom
+                && !(props.kind === 'declarations' && props.declarationMode === 'video')" link type="primary"
                 @click="removeValue(group.key, entry.key)">删除取值</el-button>
               <el-button v-if="group.key === 'collection' && canManageSharedSettings" link type="primary"
                 @click="editRow(group.key, entry.collection, true)">编辑合集</el-button>
