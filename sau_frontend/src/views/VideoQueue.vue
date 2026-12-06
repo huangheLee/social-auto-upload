@@ -26,6 +26,8 @@
           <time v-if="job.created_at" class="queue-card-time" :datetime="new Date(job.created_at * 1000).toISOString()"
             aria-label="发起时间">{{ formatStartedAt(job.created_at) }}</time>
           <span v-else class="queue-card-time">时间未知</span>
+        </div>
+        <div class="queue-card-title-row">
           <div class="queue-title-info">
             <h3 class="queue-card-title" tabindex="0"
               :aria-describedby="job.video_name || job.duration || job.has_video || job.author || job.description || job.artifacts?.length ? `queue-title-info-${job.id}` : undefined">
@@ -43,30 +45,34 @@
               </p>
             </div>
           </div>
-        </div>
-        <div class="queue-card-actions">
-          <template v-if="kind === 'video'">
-            <el-button v-for="target in job.targets?.filter(item => item.state === 'queued' && item.alias) || []"
-              :key="cancelTargetKey(job, target)" type="danger" plain size="small"
-              :loading="cancelling === cancelTargetKey(job, target)"
-              :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
-              @click="cancelTarget(job, target)">
-              {{ job.targets.length > 1 ? `取消 ${platformLabel(target.platform)} · ${target.alias}` : '取消排队' }}
-            </el-button>
-          </template>
-          <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
-            :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
-          <el-button size="small" plain @click="showPublishParameters(job)">查看参数</el-button>
-          <el-button size="small" plain :loading="copyingCommands.has(job.id)"
-            @click="copyPublishCommand(job)">复制发布命令</el-button>
-          <CopyLogButton :text="jobDetails[job.id]?.log" />
-          <el-button v-if="job.state === 'failed'" type="primary" size="small" plain
-            :loading="retrying.has(job.id)" :disabled="!job.can_retry"
-            :title="job.can_retry ? '重新加入发布队列' : '此任务没有可重试的发布参数'"
-            @click="openRetry(job)">重试</el-button>
-          <el-tag :type="stateColors[job.state] || 'info'" size="small" effect="light">
-            {{ job.stopping ? '正在停止' : states[job.state] }}
-          </el-tag>
+          <div v-if="job.admin_confirmation" class="admin-confirmation-marquee" role="status"
+            aria-label="请勿走开，发布需要管理员确认">
+            <span>请勿走开，发布需要管理员确认</span>
+          </div>
+          <div class="queue-card-actions">
+            <template v-if="kind === 'video'">
+              <el-button v-for="target in job.targets?.filter(item => item.state === 'queued' && item.alias) || []"
+                :key="cancelTargetKey(job, target)" type="danger" plain size="small"
+                :loading="cancelling === cancelTargetKey(job, target)"
+                :aria-label="`取消${platformLabel(target.platform)} · ${target.alias}的排队任务`"
+                @click="cancelTarget(job, target)">
+                {{ job.targets.length > 1 ? `取消 ${platformLabel(target.platform)} · ${target.alias}` : '取消排队' }}
+              </el-button>
+            </template>
+            <el-button v-if="kind === 'note' && ['queued', 'running'].includes(job.state)" size="small" type="danger" plain
+              :loading="stopping === job.id || job.stopping" @click="stopNote(job)">强制停止</el-button>
+            <el-button size="small" plain @click="showPublishParameters(job)">查看参数</el-button>
+            <el-button size="small" plain :loading="copyingCommands.has(job.id)"
+              @click="copyPublishCommand(job)">复制发布命令</el-button>
+            <CopyLogButton :text="jobDetails[job.id]?.log" />
+            <el-button v-if="job.state === 'failed'" type="primary" size="small" plain
+              :loading="retrying.has(job.id)" :disabled="!job.can_retry"
+              :title="job.can_retry ? '重新加入发布队列' : '此任务没有可重试的发布参数'"
+              @click="openRetry(job)">重试</el-button>
+            <el-tag :type="stateColors[job.state] || 'info'" size="small" effect="light">
+              {{ job.stopping ? '正在停止' : states[job.state] }}
+            </el-tag>
+          </div>
         </div>
       </header>
       <div class="queue-card-content" :class="{ 'with-browser': ['queued', 'running'].includes(job.state) }">
@@ -75,7 +81,6 @@
         </section>
         <TaskBrowser v-if="['queued', 'running'].includes(job.state)"
           :endpoint="job.state === 'running' ? `${api}/jobs/${job.id}/task-browser` : undefined"
-          :admin-confirmation="job.admin_confirmation"
           placeholder="排队中，开始后显示画面" />
       </div>
     </article>
@@ -513,18 +518,23 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; }
 .queue-card-header {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 12px;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   padding: 14px 16px;
   background: #f7f9fc;
   border-bottom: 1px solid var(--line);
 }
 .queue-card-metadata { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px 12px; text-align: left; }
 .queue-card-metadata > * { min-width: 0; max-width: 100%; }
+.queue-card-title-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, 1.2fr) auto; gap: 12px; align-items: center; min-width: 0; }
 .queue-title-info { position: relative; min-width: 0; max-width: 100%; }
 .queue-card-title { display: inline; margin: 0; font-size: 13px; font-weight: 400; line-height: 1.45; overflow-wrap: anywhere; cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .queue-card-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+.admin-confirmation-marquee { min-width: 0; overflow: hidden; container-type: inline-size; color: #b42318; font-size: 13px; font-weight: 700; }
+.admin-confirmation-marquee span { display: inline-block; min-width: max-content; white-space: nowrap; animation: admin-confirmation-scroll 12s linear infinite; }
+.admin-confirmation-marquee:hover span, .admin-confirmation-marquee:focus-within span { animation-play-state: paused; }
+@keyframes admin-confirmation-scroll { from { transform: translateX(100cqw); } to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) { .admin-confirmation-marquee span { min-width: 0; white-space: normal; animation: none; } }
 .queue-title-info-panel { display: none; position: absolute; z-index: 20; top: calc(100% + 8px); left: 0; width: max-content; max-width: min(420px, calc(100vw - 40px)); max-height: 300px; overflow: auto; padding: 10px 12px; border: 1px solid #d8e2ea; border-radius: 8px; background: #fff; box-shadow: 0 8px 24px #15294226; color: #263746; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .queue-title-info:hover .queue-title-info-panel, .queue-title-info:focus-within .queue-title-info-panel { display: block; }
 .queue-title-info-panel p { margin: 3px 0; }
@@ -567,7 +577,8 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .published-video-description { white-space: pre-wrap; }
 .job-log { margin: 0; padding: 14px; border-radius: 8px; max-height: 340px; overflow: auto; background: #182433; color: #f2f7fa; white-space: pre-wrap; overflow-wrap: anywhere; }
 @container (max-width: 700px) {
-  .queue-card-header { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .queue-card-title-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .queue-card-actions { grid-column: 1 / -1; justify-content: flex-start; }
   .queue-card-content.with-browser { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
