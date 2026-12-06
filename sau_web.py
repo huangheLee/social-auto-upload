@@ -45,7 +45,7 @@ from utils.publish_rules import (
 )
 from utils.video_cover import VIDEO_COVER_FIELDS, validate_video_cover
 from utils.video_platform_options import (
-    FIELDS as VIDEO_PLATFORM_FIELDS, LABELS as VIDEO_OPTION_LABELS, MANAGED_ARGUMENTS,
+    FIELDS as VIDEO_PLATFORM_FIELDS, LABELS as VIDEO_OPTION_LABELS, MANAGED_ARGUMENTS, NONE,
     apply_video_overrides, field_options, platform_defaults, preference_field_options, publish_arguments,
 )
 from utils.video_url import download_cover_url, download_video_url
@@ -2337,6 +2337,7 @@ def submit_video_batch():
                     mapped = declaration_mappings.get(platform)
                     if not mapped:
                         skipped_author_declaration_platforms.add(platform)
+                        preferences[platform]["author_declaration"] = NONE
                         continue
                     if mapped not in field_options(platform, "author_declaration"):
                         raise ValueError(f"统一作者声明「{unified_author_declaration}」的{PLATFORM_NAMES.get(platform, platform)}映射值无效")
