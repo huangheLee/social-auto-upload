@@ -1225,7 +1225,11 @@ class DouYinVideo(DouYinBaseUploader):
 
     async def handle_upload_error(self, page):
         upload_input = page.locator('div.progress-div [class^="upload-btn-input"]').first
+        if not await upload_input.count():
+            raise RuntimeError("抖音显示上传失败，但页面中未找到重选视频的文件控件")
+        douyin_logger.info(_msg("🔁", f"正在重新选择本地视频：{Path(self.file_path).name}"))
         await upload_input.set_input_files(self.file_path, timeout=15000)
+        douyin_logger.info(_msg("🔁", "已将本地视频重新交给抖音上传控件"))
 
     @staticmethod
     def _upload_request_host(request):
@@ -1244,10 +1248,19 @@ class DouYinVideo(DouYinBaseUploader):
             douyin_logger.warning(_msg("⚠️", f"上传请求失败（{host}）：{error.group() if error else '网络请求中断'}"))
 
     def _log_upload_response(self, response):
+        host = self._upload_request_host(response.request)
+        if not host:
+            return
+        seen = getattr(self, "_logged_upload_responses", set())
+        response_key = (host, response.status)
+        if response_key in seen:
+            return
+        seen.add(response_key)
+        self._logged_upload_responses = seen
         if response.status >= 400:
-            host = self._upload_request_host(response.request)
-            if host:
-                douyin_logger.warning(_msg("⚠️", f"上传服务 {host} 返回 HTTP {response.status}"))
+            douyin_logger.warning(_msg("⚠️", f"上传服务 {host} 返回 HTTP {response.status}"))
+        else:
+            douyin_logger.info(_msg("📡", f"上传服务 {host} 首次响应 HTTP {response.status}"))
 
     @staticmethod
     async def _read_upload_progress(page: Page) -> str:
@@ -1509,8 +1522,18 @@ class DouYinVideo(DouYinBaseUploader):
         try:
             await self._upload_video_in_browser(browser)
         finally:
+            close_task = asyncio.create_task(browser.close())
             try:
-                await asyncio.wait_for(browser.close(), timeout=5)
+                done, _ = await asyncio.wait({close_task}, timeout=12)
+                if not done:
+                    # Do not cancel Playwright's close RPC: cancellation can
+                    # leave its protocol future unobserved during shutdown.
+                    close_task.add_done_callback(
+                        lambda task: task.exception() if not task.cancelled() else None
+                    )
+                    douyin_logger.warning(_msg("⚠️", "关闭抖音上传浏览器超过 12 秒，后台继续清理"))
+                else:
+                    close_task.result()
             except Exception as exc:
                 douyin_logger.warning(_msg("⚠️", f"关闭抖音上传浏览器失败（{type(exc).__name__}）"))
 
