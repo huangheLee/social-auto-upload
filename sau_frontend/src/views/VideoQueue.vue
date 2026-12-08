@@ -63,6 +63,8 @@
               :loading="retrying.has(job.id)" :disabled="!job.can_retry"
               :title="job.can_retry ? '重新加入发布队列' : '此任务没有可重试的发布参数'"
               @click="openRetry(job)">重试</el-button>
+            <el-button v-if="!['queued', 'running'].includes(job.state)" type="danger" size="small" plain
+              :loading="deleting === job.id" @click="deleteJob(job)">删除记录</el-button>
             <el-tag :type="stateColors[job.state] || 'info'" size="small" effect="light">
               {{ job.stopping ? '正在停止' : states[job.state] }}
             </el-tag>
@@ -179,6 +181,7 @@ const loadError = ref('')
 const queueError = ref('')
 const cancelling = ref('')
 const stopping = ref('')
+const deleting = ref('')
 const overflowingReminders = reactive({})
 const reminderElements = new Map()
 let reminderResizeObserver
@@ -338,6 +341,30 @@ async function refresh() {
 
 function cancelTargetKey(job, target) {
   return JSON.stringify([job.id, target.platform, target.alias])
+}
+
+async function deleteJob(job) {
+  if (deleting.value) return
+  try {
+    await ElMessageBox.confirm('删除这条任务记录？', '删除记录', {
+      confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning',
+    })
+  } catch {
+    return
+  }
+  if (deleting.value) return
+  deleting.value = job.id
+  queueError.value = ''
+  try {
+    await axios.delete(`${api}/jobs/${job.id}`, { headers: { 'X-SAU-Web': '1' } })
+    revision++
+    jobs.value = jobs.value.filter(item => item.id !== job.id)
+    delete jobDetails[job.id]
+  } catch (cause) {
+    queueError.value = cause.response?.data?.error || '删除任务记录失败'
+  } finally {
+    deleting.value = ''
+  }
 }
 
 async function cancelTarget(job, target) {

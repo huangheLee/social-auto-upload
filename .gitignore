@@ -202,6 +202,8 @@ videoFile
 
 /db/web_accounts.db*
 /db/web_collections.db*
+/db/web_tasks.db*
+/db/web_task_files/
 
 /uploads/
 

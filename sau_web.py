@@ -19,11 +19,11 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory, mkdtemp
 from threading import Event, Lock, Thread
-from time import time
+from time import monotonic, time, time_ns
 from uuid import uuid4
 from zipfile import ZipFile
 
-from flask import Blueprint, Response, abort, g, has_request_context, jsonify, request, send_file
+from flask import Blueprint, Response, abort, current_app, g, has_request_context, jsonify, request, send_file
 from werkzeug.exceptions import Forbidden
 
 from conf import BASE_DIR
@@ -39,6 +39,7 @@ from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
 from utils.task_diagnostics import TASK_DEBUG_ENV, TASK_LOG_LINES, redact_task_output, task_debug_line
+from utils.task_storage import TaskDirectory, load_tasks, mark_tasks_deleted, save_tasks
 from utils.publish_rules import (
     FIELD_LABELS, DOUYIN_NOTE_DESCRIPTION_MAX, KUAISHOU_NOTE_DESCRIPTION_MAX, effective_field_constraints, field_rule, format_tencent_short_title,
     prepare_publish_fields, validate_publish_fields,
@@ -91,6 +92,40 @@ account_activities = {}
 ACCOUNT_ACTIVITY_LIMIT = 40
 jobs_lock = Lock()
 account_check_lock = Lock()
+
+
+def register_tasks(history, batch, *, removed=()):
+    order = time_ns()
+    save_tasks(BASE_DIR, [(job_id, history, order, job) for job_id, job in batch.items()], removed=removed)
+    for job_id, job in batch.items():
+        job["_storage"] = (job_id, history, order)
+
+
+def checkpoint_task(job):
+    if "_storage" in job:
+        save_tasks(BASE_DIR, [(*job["_storage"], job)])
+
+
+def restore_task_queue():
+    with jobs_lock:
+        for job_id, history, order, job in load_tasks(BASE_DIR):
+            entries = account_activities if history == "account" else jobs
+            if job_id in entries:
+                continue
+            job["_storage"] = (job_id, history, order)
+            job["temp"] = TaskDirectory(**job["temp"])
+            job["log"] = deque(job["log"], maxlen=TASK_LOG_LINES)
+            if "video_path" in job:
+                job["video_path"] = Path(job["video_path"])
+            if job["state"] == "running":
+                job.update(state="failed", code=1)
+                for target in job.get("targets", []):
+                    if target["state"] in {"queued", "running"}:
+                        target["state"] = "failed"
+                job["log"].append("服务已重启，任务执行中断。请先到平台确认发布结果。\n")
+                checkpoint_task(job)
+            entries[job_id] = job
+        start_next_publish_batch()
 
 
 ACCOUNT_ACTION_MENUS = {"login": "/accounts", "check": "/accounts", "upload-video": "/publish-video",
@@ -170,7 +205,7 @@ def enforce_member_endpoints():
         require_menu(*permissions[endpoint])
     elif endpoint not in {
         "catalog", "account_maintenance", "job_collection", "job_details", "cancel_publish_batch", "retry_publish_job",
-        "job_publish_parameters", "job_publish_command",
+        "job_publish_parameters", "job_publish_command", "delete_task",
         "login_qrcode", "task_browser", "login_browser", "download",
     }:
         abort(403, description="此功能需要管理员权限")
@@ -808,14 +843,16 @@ def remember_account_activity(platform, alias, action, group_id, origin):
     """Called with jobs_lock held. Keep account checks out of the publish history limit."""
     if len(account_activities) >= ACCOUNT_ACTIVITY_LIMIT:
         oldest = next(key for key, entry in account_activities.items() if entry["state"] != "running")
+        mark_tasks_deleted(BASE_DIR, [oldest])
         account_activities.pop(oldest)["temp"].cleanup()
     job_id = uuid4().hex
     job = {
         **job_owner([group_id]), "group_ids": [group_id], "group_id": group_id,
         "platform": platform, "account": alias, "action": action, "origin": origin,
         "state": "running", "code": None, "created_at": time(), "log": deque(maxlen=TASK_LOG_LINES),
-        "temp": TemporaryDirectory(prefix="sau-account-log-"),
+        "temp": TaskDirectory.create(BASE_DIR / "db" / "web_task_files", "account-"),
     }
+    register_tasks("account", {job_id: job})
     account_activities[job_id] = job
     return job_id, job
 
@@ -885,13 +922,16 @@ def upload_account_session():
         except ValueError as exc:
             job.update(state="failed", code=1)
             job["log"].append(task_debug_line(redact_task_output(str(exc))))
+            checkpoint_task(job)
             return jsonify(error=str(exc)), 400
         except (OSError, sqlite3.Error) as exc:
             job.update(state="failed", code=1)
             job["log"].append(task_debug_line(f"保存会话失败 · {type(exc).__name__}，已尝试恢复原会话。"))
+            checkpoint_task(job)
             return jsonify(error="保存会话失败"), 500
         job.update(state="finished", code=0)
         job["log"].append(task_debug_line("会话文件和账号记录已保存，等待自动检测登录状态。"))
+        checkpoint_task(job)
         activity = snapshot(job_id, job)
     return jsonify(alias=alias, group_id=group_id, state="pending", job=activity), 200 if replace else 201
 
@@ -1040,6 +1080,7 @@ def check_account_in_background(platform, alias):
             result = {"valid": "登录有效", "invalid": "登录失效", "error": "检测出错"}[state]
             job["log"].append(task_debug_line(f"自动检测完成 · {result} · 用时 {time() - job['created_at']:.1f} 秒"))
             job.update(state="finished" if state == "valid" else "failed", code=code if state != "error" else 1)
+            checkpoint_task(job)
 
 
 def start_account_scheduler(app):
@@ -1147,15 +1188,13 @@ def legacy_accounts(platform):
     return jsonify(account=body["account"]), 201
 
 
-class GroupedUploadDirectory:
+class GroupedUploadDirectory(TaskDirectory):
     """Stage one copy of task media, with a hard link under each additional group."""
 
     def __init__(self, base, group_ids):
         self.roots = [base / "uploads" / name for name in group_folder_names(base, group_ids)]
         self.roots[0].mkdir(parents=True, exist_ok=True)
-        self.directory = TemporaryDirectory(prefix="任务-", dir=self.roots[0])
-        self.name = self.directory.name
-        self.mirrors = []
+        super().__init__(mkdtemp(prefix="任务-", dir=self.roots[0]))
 
     def link_other_groups(self):
         source = Path(self.name)
@@ -1170,20 +1209,6 @@ class GroupedUploadDirectory:
                 elif item.is_file():
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     os.link(item, destination)
-
-    def cleanup_mirrors(self):
-        while self.mirrors:
-            target = self.mirrors[-1]
-            if target.exists():
-                rmtree(target)
-            self.mirrors.pop()
-
-    def cleanup(self):
-        try:
-            self.cleanup_mirrors()
-        finally:
-            self.directory.cleanup()
-
 
 def save_file(upload, directory, relative=False):
     name = upload.filename or ""
@@ -1349,6 +1374,7 @@ def execute_cli(job, argv, environment=None):
             f"已启用调试日志 · {PLATFORM_NAMES.get(argv[0], argv[0])} · {ACTION_NAMES.get(argv[1], argv[1])}"
             f" · {'浏览器画面已启用' if preview else '当前操作无发布画面'}"
         ))
+        checkpoint_task(job)
     try:
         with subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "sau_cli.py"), *argv],
@@ -1365,6 +1391,10 @@ def execute_cli(job, argv, environment=None):
             for line in process.stdout:
                 with jobs_lock:
                     job["log"].append(redact_task_output(line)[-8000:])
+                    now = monotonic()
+                    if now - job.get("_last_log_save", 0) >= 1:
+                        checkpoint_task(job)
+                        job["_last_log_save"] = now
             code = process.wait()
     except (OSError, ValueError) as exc:
         with jobs_lock:
@@ -1494,6 +1524,7 @@ def run_job(job, argv):
             job["log"].append(f"CLI 已退出，退出码 {code}。\n")
             if retryable:
                 job["retry_argv"] = argv
+        checkpoint_task(job)
         start_next_publish_batch()
 
 
@@ -1503,20 +1534,24 @@ def start_next_publish_batch():
     for job in jobs.values():
         if job["state"] == "queued":
             job["state"] = "running"
+            checkpoint_task(job)
             if "commands" in job:
-                Thread(target=run_publish_batch, args=(job, job.pop("commands")), daemon=True).start()
+                Thread(target=run_publish_batch, args=(job, job["commands"]), daemon=True).start()
             else:
-                Thread(target=run_job, args=(job, job.pop("argv")), daemon=True).start()
+                Thread(target=run_job, args=(job, job["argv"]), daemon=True).start()
             return
 
 
-def make_job_history_space(count=1):
-    needed = max(0, len(jobs) + count - JOB_HISTORY_LIMIT)
+def enqueue_tasks(batch):
+    needed = max(0, len(jobs) + len(batch) - JOB_HISTORY_LIMIT)
     completed = [job_id for job_id, job in jobs.items() if job["state"] not in {"running", "queued"}]
     if needed > len(completed):
         return False
-    for job_id in completed[:needed]:
-        jobs.pop(job_id)["temp"].cleanup()
+    removed = completed[:needed]
+    register_tasks("queue", batch, removed=removed)
+    for job_id in removed:
+        jobs.pop(job_id)
+    jobs.update(batch)
     return True
 
 
@@ -1655,7 +1690,7 @@ def job_collection():
             group = group_id if group_publish else account_group_id(BASE_DIR, platform, request.form.get("account"))
             temp = GroupedUploadDirectory(BASE_DIR, [group])
         else:
-            temp = TemporaryDirectory(prefix="sau-web-")
+            temp = TaskDirectory.create(BASE_DIR / "db" / "web_task_files", "task-")
         argv = command_args(platform, operation, platforms[platform].choices[operation], Path(temp.name),
                             account=aliases[0] if group_publish else None)
         parsed = parser.parse_args(argv)
@@ -1699,9 +1734,6 @@ def job_collection():
             except ValueError as exc:
                 temp.cleanup()
                 return jsonify(error=str(exc)), 409
-        if not make_job_history_space():
-            temp.cleanup()
-            return jsonify(error="视频排队任务已满"), 409
         job_id = uuid4().hex
         job = {
             **job_owner(group_ids),
@@ -1716,9 +1748,15 @@ def job_collection():
         if parameters is not None:
             job["publish_parameters"] = parameters
             job["publish_commands"] = commands or [(platform, aliases[0] if aliases else job["account"], argv)]
-        jobs[job_id] = job
         if commands:
             job["targets"] = [{"platform": platform, "alias": alias, "state": "queued"} for alias in aliases]
+            job["commands"] = commands
+        else:
+            job["argv"] = argv
+        if not enqueue_tasks({job_id: job}):
+            temp.cleanup()
+            return jsonify(error="视频排队任务已满"), 409
+        if commands:
             Thread(target=run_publish_batch, args=(job, commands), daemon=True).start()
         else:
             Thread(target=run_job, args=(job, argv), daemon=True).start()
@@ -1730,15 +1768,32 @@ def clear_account_jobs():
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)
     with jobs_lock:
-        completed = []
-        for history in (jobs, account_activities):
-            ids = [job_id for job_id, job in history.items()
-                   if job["action"] in {"check", "login"} and job_visibility(job)
-                   and job["state"] not in {"running", "queued"}]
-            for job_id in ids:
-                history.pop(job_id)["temp"].cleanup()
-            completed.extend(ids)
-    return jsonify(removed=completed)
+        completed = [(history, job_id) for history in (jobs, account_activities) for job_id, job in history.items()
+                     if job["action"] in {"check", "login"} and job_visibility(job)
+                     and job["state"] not in {"running", "queued"}]
+        mark_tasks_deleted(BASE_DIR, [job_id for _, job_id in completed])
+        for history, job_id in completed:
+            job = history.pop(job_id)
+            try:
+                job["temp"].cleanup()
+            except OSError:
+                current_app.logger.warning("清理账号任务的临时文件失败：%s", job_id)
+    return jsonify(removed=[job_id for _, job_id in completed])
+
+
+@web.delete("/jobs/<job_id>")
+def delete_task(job_id):
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    with jobs_lock:
+        job = jobs.get(job_id)
+        if not job or not job_visibility(job):
+            abort(404)
+        if job["state"] in {"queued", "running"}:
+            return jsonify(error="只能删除已结束的任务"), 409
+        mark_tasks_deleted(BASE_DIR, [job_id])
+        jobs.pop(job_id)
+    return "", 204
 
 
 def batch_targets(platform_keys, group_ids):
@@ -1949,6 +2004,7 @@ def run_publish_batch(job, commands):
         with jobs_lock:
             if target["state"] == "cancelled" or job.get("cancel_requested"):
                 target["state"] = "cancelled"
+                checkpoint_task(job)
                 continue
             target["state"] = "running"
             executed += 1
@@ -1958,6 +2014,7 @@ def run_publish_batch(job, commands):
             if argv is not None:
                 materials = sum(arg in {"--file", "--thumbnail", "--cover", "--images", "--content-file"} for arg in argv)
                 job["log"].append(task_debug_line(f"已确认发布账号和平台参数 · 素材字段 {materials} 项"))
+            checkpoint_task(job)
         if argv is None:
             with jobs_lock:
                 job["log"].append("该平台当前的图文发布入口需要图片，本次正文未发送到该平台。\n")
@@ -1969,6 +2026,7 @@ def run_publish_batch(job, commands):
             if code and job.get("cancel_requested"):
                 target["state"] = "cancelled"
                 job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}：发布已停止。\n")
+                checkpoint_task(job)
                 continue
             target["state"] = "failed" if code else "finished"
             failures += code != 0
@@ -1976,6 +2034,7 @@ def run_publish_batch(job, commands):
                 retry_commands.append((platform, alias, argv))
             job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
                               f"{'命令完成' if code == 0 else f'失败（退出码 {code}）'}\n")
+            checkpoint_task(job)
     try:
         with jobs_lock:
             job["log"].append(task_debug_line("平台命令已退出，正在整理任务结果和素材。"))
@@ -1986,7 +2045,7 @@ def run_publish_batch(job, commands):
                 with ZipFile(directory / "note-results.zip", "w") as archive:
                     for result in results:
                         archive.write(result, result.relative_to(directory / "results"))
-        if isinstance(job["temp"], GroupedUploadDirectory):
+        if isinstance(job["temp"], TaskDirectory):
             job["temp"].cleanup_mirrors()
         if not retry_commands or job.get("cancel_requested"):
             retain_artifacts(job, int(bool(failures)))
@@ -2003,6 +2062,7 @@ def run_publish_batch(job, commands):
                 job["retry_commands"] = retry_commands
         if job["state"] == "failed":
             job["code"] = 1
+        checkpoint_task(job)
         start_next_publish_batch()
 
 
@@ -2270,12 +2330,11 @@ def submit_note_batch():
             for directory in directories:
                 directory.cleanup()
             return jsonify(error="账号分组已变化，请刷新后重新确认"), 409
-        if not make_job_history_space(len(prepared)):
+        batch = {uuid4().hex: job for job in prepared}
+        if not enqueue_tasks(batch):
             for directory in directories:
                 directory.cleanup()
             return jsonify(error="任务队列已满"), 409
-        batch = {uuid4().hex: job for job in prepared}
-        jobs.update(batch)
         start_next_publish_batch()
         results = [snapshot(job_id, job) for job_id, job in batch.items()]
         return jsonify(results if len(results) > 1 else results[0]), 202
@@ -2402,12 +2461,11 @@ def submit_video_batch():
             for directory in directories:
                 directory.cleanup()
             return jsonify(error="账号分组已变化，请刷新后重新确认"), 409
-        if not make_job_history_space(len(prepared)):
+        batch = {uuid4().hex: job for job in prepared}
+        if not enqueue_tasks(batch):
             for directory in directories:
                 directory.cleanup()
             return jsonify(error="视频排队任务已满"), 409
-        batch = {uuid4().hex: job for job in prepared}
-        jobs.update(batch)
         start_next_publish_batch()
         results = [snapshot(job_id, job) for job_id, job in batch.items()]
         return jsonify(results if rows is not None or len(results) > 1 else results[0]), 202
@@ -2415,19 +2473,18 @@ def submit_video_batch():
 
 def cancel_queued_batch(job):
     job["state"] = "cancelled"
-    job.pop("commands", None)
-    job.pop("argv", None)
     for target in job.get("targets", []):
         if target["state"] == "queued":
             target["state"] = "cancelled"
     job["log"].append("已取消排队任务。\n")
     try:
-        if job.get("publish_commands") and isinstance(job["temp"], GroupedUploadDirectory):
+        if job.get("publish_commands") and isinstance(job["temp"], TaskDirectory):
             job["temp"].cleanup_mirrors()
         elif not job.get("publish_commands"):
             job["temp"].cleanup()
     except OSError:
         job["log"].append("清理取消任务的临时素材失败。\n")
+    checkpoint_task(job)
     start_next_publish_batch()
 
 
@@ -2621,20 +2678,19 @@ def replay_publish_job(kind):
             if temp is not None:
                 temp.cleanup()
             return jsonify(error=f"无法复用原任务素材：{exc}"), 409
-        if not make_job_history_space():
-            temp.cleanup()
-            return jsonify(error="任务队列已满"), 409
-        job.pop("publish_grant")
         new_id = uuid4().hex
         queued = {
             **metadata, **job_owner(groups), "action": job["action"], "platform": job["platform"],
             "temp": temp, "state": "queued", "code": None, "created_at": time(),
             "attachments": [], "commands": copied, "publish_commands": copied,
-            "publish_parameters": job.get("publish_parameters"),
+            "publish_parameters": job.get("publish_parameters") or [],
             "targets": [{"platform": platform, "alias": alias, "state": "queued"} for platform, alias, _ in copied],
             "log": deque(["服务器已接收命令行发布任务。\n"], maxlen=TASK_LOG_LINES),
         }
-        jobs[new_id] = queued
+        if not enqueue_tasks({new_id: queued}):
+            temp.cleanup()
+            return jsonify(error="任务队列已满"), 409
+        job.pop("publish_grant")
         start_next_publish_batch()
         result = snapshot(new_id, queued)
         return jsonify([result] if kind == "video" else result), 202
@@ -2877,6 +2933,7 @@ def retry_publish_job(job_id):
         job.update(metadata)
         job.update(state="queued", code=None)
         job["log"].append("已将失败的发布重新加入队列。\n")
+        register_tasks("queue", {job_id: job})
         jobs[job_id] = jobs.pop(job_id)
         start_next_publish_batch()
         return jsonify(snapshot(job_id, job)), 202
@@ -2904,6 +2961,8 @@ def cancel_video_target(job_id):
         job["log"].append(f"已取消 {PLATFORM_NAMES[target['platform']]} · {target['alias']} 的排队任务。\n")
         if job["state"] == "queued" and all(item["state"] == "cancelled" for item in job["targets"]):
             cancel_queued_batch(job)
+        else:
+            checkpoint_task(job)
         return jsonify(snapshot(job_id, job))
 
 
@@ -2936,6 +2995,7 @@ def stop_note_job(job_id):
             if not job.get("cancel_requested"):
                 job["cancel_requested"] = True
                 job["log"].append("已请求停止图文任务，尚未开始的账号将取消发布。\n")
+                checkpoint_task(job)
                 if (process := job.get("cli_process")) is not None and process.poll() is None:
                     stop_job_process(process)
         else:
@@ -2960,6 +3020,7 @@ def stop_video_job(job_id):
                     if target["state"] == "queued":
                         target["state"] = "cancelled"
                 job["log"].append("已请求停止视频任务，尚未开始的账号将取消发布。\n")
+                checkpoint_task(job)
                 if (process := job.get("cli_process")) is not None and process.poll() is None:
                     stop_job_process(process)
         else:
@@ -3042,6 +3103,7 @@ def cancel_login(job_id):
             return jsonify(error="认证任务已结束"), 409
         job["cancel_requested"] = True
         job["log"].append("正在结束认证。\n")
+        checkpoint_task(job)
         if process is not None:
             stop_job_process(process)
     return "", 202

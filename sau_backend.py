@@ -21,7 +21,7 @@ from sau_accounts import group_folder_names
 from sau_users import authenticate_user, delete_user, has_managed_users, load_session_user, save_user, user_directory
 from sau_web import (
     PUBLISH_REPLAY_ENDPOINTS, PUBLISH_REPLAY_HEADER, account_name, legacy_path, migrate_flat_cookies,
-    start_account_scheduler, web,
+    restore_task_queue, start_account_scheduler, web,
 )
 from utils.task_diagnostics import redact_task_output
 
@@ -962,6 +962,7 @@ def create_web_service():
             app.config[key] = settings[key]
     initialize_legacy_database(Path(BASE_DIR) / "db" / "database.db")
     migrate_flat_cookies(app)
+    restore_task_queue()
     start_account_scheduler(app)
     return app
 

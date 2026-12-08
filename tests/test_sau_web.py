@@ -32,6 +32,53 @@ class WebWorkspaceTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
 
+    def test_task_queue_recovers_and_keeps_soft_deleted_records(self):
+        import sau_web
+
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), \
+                patch("sau_web.jobs", {}) as history, patch("sau_web.Thread") as worker:
+            base = Path(directory)
+            cookies = base / "cookies"
+            cookies.mkdir()
+            (cookies / "douyin_creator.json").touch()
+            config = {
+                "platforms": ["douyin"], "groups": [0], "targets": [["douyin", "creator"]],
+                "rows": [{"title": "运行中"}, {"title": "排队中"}],
+            }
+            submitted = self.client.post("/web/video-batches", headers=self.headers, data={
+                "config": json.dumps(config), "confirmed": "1",
+                "video.0": (io.BytesIO(b"first"), "first.mp4"),
+                "video.1": (io.BytesIO(b"second"), "second.mp4"),
+            })
+            self.assertEqual(submitted.status_code, 202, submitted.get_json())
+            running, queued = [entry["id"] for entry in submitted.get_json()]
+            deleted_media = history[running]["video_path"]
+            media = history[queued]["video_path"]
+            history.clear()
+            worker.reset_mock()
+
+            sau_web.restore_task_queue()
+
+            self.assertEqual(history[running]["state"], "failed")
+            self.assertIn("任务执行中断", "".join(history[running]["log"]))
+            self.assertEqual(history[queued]["state"], "running")
+            self.assertEqual(history[queued]["video_path"].read_bytes(), b"second")
+            worker.assert_called_once()
+            self.assertEqual(self.client.delete(f"/web/jobs/{queued}", headers=self.headers).status_code, 409)
+            self.assertEqual(self.client.delete(f"/web/jobs/{running}", headers=self.headers).status_code, 204)
+            self.assertEqual(self.client.get(f"/web/jobs/{running}").status_code, 404)
+            self.assertTrue(deleted_media.is_file())
+            self.assertEqual(history[queued]["video_path"], media)
+            history.clear()
+            sau_web.restore_task_queue()
+            self.assertNotIn(running, history)
+            with sqlite3.connect(base / "db" / "web_tasks.db") as connection:
+                deleted_at, payload = connection.execute(
+                    "SELECT deleted_at, payload FROM tasks WHERE id = ?", (running,),
+                ).fetchone()
+            self.assertIsNotNone(deleted_at)
+            self.assertEqual(json.loads(payload)["title"], "运行中")
+
     def test_restart_operations_requires_admin_and_uses_fixed_host_commands(self):
         endpoint = "/web/operations/restart"
         with TemporaryDirectory() as base, patch("sau_backend.BASE_DIR", Path(base)), patch.dict(
