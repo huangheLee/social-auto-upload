@@ -20,7 +20,9 @@ from uploader.wechat_uploader.article import (
     wechat_body_image_clipboard,
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
-from uploader.wechat_uploader.session import read_wechat_identity, wechat_is_login_url, wechat_token_from_url
+from uploader.wechat_uploader.session import (
+    read_wechat_identity, wechat_collection_url, wechat_is_login_url, wechat_token_from_url,
+)
 
 
 class WechatUrlTests(unittest.TestCase):
@@ -48,6 +50,27 @@ class WechatUrlTests(unittest.TestCase):
 
 
 class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_collection_url_reads_current_token_and_checks_identity(self):
+        page = Mock(url="https://mp.weixin.qq.com/cgi-bin/home?token=123456789", goto=AsyncMock(return_value=None))
+        context = Mock(new_page=AsyncMock(return_value=page))
+        browser = Mock(new_context=AsyncMock(return_value=context), close=AsyncMock())
+        with (
+            patch("uploader.wechat_uploader.session.async_playwright") as launch,
+            patch("uploader.wechat_uploader.session.load_wechat_identity", return_value={"nickname": "示例公众号"}),
+            patch("uploader.wechat_uploader.session.read_wechat_identity", new_callable=AsyncMock) as identity,
+        ):
+            launch.return_value.__aenter__.return_value.chromium.launch = AsyncMock(return_value=browser)
+            identity.return_value = {"nickname": "示例公众号"}
+            self.assertEqual(
+                await wechat_collection_url(Path("wechat_creator.json")),
+                "https://mp.weixin.qq.com/cgi-bin/appmsgalbummgr?action=list&token=123456789&lang=zh_CN",
+            )
+            context.new_page.assert_awaited_once()
+            page.goto.assert_awaited_once()
+            identity.return_value = {"nickname": "另一个公众号"}
+            with self.assertRaisesRegex(RuntimeError, "与本地绑定不一致"):
+                await wechat_collection_url(Path("wechat_creator.json"))
+
     async def test_identity_waits_for_account_metadata_after_login_redirect(self):
         page = Mock(url="https://mp.weixin.qq.com/cgi-bin/home?token=123456789")
         page.locator.return_value.filter.return_value.count = AsyncMock(return_value=0)

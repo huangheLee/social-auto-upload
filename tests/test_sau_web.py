@@ -1279,6 +1279,23 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertNotIn("retry_commands", job)
             self.assertIn("已投稿，归集未完成", "".join(job["log"]))
 
+    def test_wechat_collection_open_redirects_with_resolved_session(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            (cookies / "wechat_creator.json").touch()
+            url = "https://mp.weixin.qq.com/cgi-bin/appmsgalbummgr?action=list&token=12345&lang=zh_CN"
+            with patch("sau_web.wechat_collection_url", new_callable=AsyncMock, return_value=url) as get_url:
+                endpoint = "/web/collections/workspace/wechat/open"
+                missing = self.client.get(endpoint, query_string={"account": "missing"})
+                self.assertEqual(missing.status_code, 404)
+                response = self.client.get(endpoint, query_string={"account": "creator"})
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.location, url)
+                self.assertEqual(response.headers["Cache-Control"], "no-store")
+                self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
+                self.assertEqual(get_url.await_args.args[0].name, "wechat_creator.json")
+
     def test_collection_workspace_can_record_named_account_collection_from_mapping(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
             cookies = Path(directory) / "cookies"

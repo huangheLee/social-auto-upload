@@ -75,7 +75,9 @@
             <el-select v-if="canManageSharedSettings" class="mapping-select" :model-value="row.targetId"
               filterable clearable allow-create default-first-option
               :aria-label="`${row.label} ${kindLabels[row.kind]}合集`" :disabled="unavailable"
-              placeholder="选择或输入已有合集名称" no-data-text="输入平台上已有的合集名，按回车添加" @change="saveMapping(row, $event)">
+              :placeholder="row.platform === 'kuaishou' && row.kind === 'video' ? '合集名称、ID 或编辑链接' : '选择或输入已有合集名称'"
+              :no-data-text="row.platform === 'kuaishou' && row.kind === 'video' ? '输入合集名称、ID 或编辑链接，按回车添加' : '输入平台上已有的合集名，按回车添加'"
+              @change="saveMapping(row, $event)">
               <el-option v-for="item in row.options" :key="item.id" :value="item.id" :label="item.name" />
             </el-select>
             <span v-else>{{ row.options.find(item => item.id === row.targetId)?.name || '未映射' }}</span>
@@ -95,7 +97,8 @@
           <span v-else>{{ kindLabels[draft.kind] }}</span>
         </el-form-item>
         <el-form-item label="合集名称">
-          <el-input v-model="draft.name" aria-label="合集名称" :maxlength="draft.resource === 'platform' ? 80 : 200" />
+          <el-input v-model="draft.name" aria-label="合集名称" :maxlength="draft.resource === 'platform' ? 80 : 200"
+            :placeholder="draft.resource === 'account' && draft.platform === 'kuaishou' ? '可填写合集名称、ID 或编辑链接' : undefined" />
         </el-form-item>
         <el-alert v-if="actionError" :title="actionError" type="error" show-icon :closable="false" />
         <div class="dialog-actions">
@@ -158,6 +161,10 @@ const accountOptions = computed(() => {
 const selectedAccountCollections = computed(() => accountOptions.value.get(accountKey.value) || [])
 const accountLinks = computed(() => {
   const account = selectedAccount.value
+  if (account?.platform === 'wechat') {
+    const query = new URLSearchParams({ account: account.alias })
+    return [{ href: `${endpoint}/wechat/open?${query}`, label: '打开平台合集', menu: '内容与互动 → 合集标签' }]
+  }
   const destinations = new Map()
   for (const kind of account?.kinds || []) {
     const link = platformCollectionLink(account.platform, kind)

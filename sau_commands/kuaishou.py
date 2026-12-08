@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from uploader.ks_uploader.collection import KuaishouPostPublishError
 from uploader.ks_uploader.main import (
     KUAISHOU_PUBLISH_STRATEGY_IMMEDIATE,
     KUAISHOU_PUBLISH_STRATEGY_SCHEDULED,
@@ -23,6 +24,7 @@ from sau_commands.arguments import (
 
 from utils.video_platform_options import KUAISHOU_DECLARATIONS
 from utils.login_qrcode import web_login_qrcode_options
+from utils.task_diagnostics import POST_PUBLISH_FAILURE
 
 
 def register(platform_parsers):
@@ -45,7 +47,9 @@ def register(platform_parsers):
     kuaishou_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     kuaishou_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     kuaishou_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
-    kuaishou_upload_video_parser.add_argument("--collection", default=None, help="Optional collection name to add the work into (must already exist)")
+    kuaishou_upload_video_parser.add_argument(
+        "--collection", help="Existing collection name, or collection ID/editor URL for immediate video publishing"
+    )
     kuaishou_upload_video_parser.add_argument("--allow-download", choices=("yes", "no"), help="Set video download permission")
     kuaishou_upload_video_parser.add_argument("--author-declaration", choices=("none", *KUAISHOU_DECLARATIONS), default="none")
     add_runtime_flags(kuaishou_upload_video_parser)
@@ -190,7 +194,11 @@ async def run(args):
             allow_download=args.allow_download,
             author_declaration=args.author_declaration,
         )
-        await upload_kuaishou_video(request)
+        try:
+            await upload_kuaishou_video(request)
+        except KuaishouPostPublishError as exc:
+            print(exc)
+            return POST_PUBLISH_FAILURE
         print(f"Kuaishou video upload submitted: {request.video_file}")
         return 0
 

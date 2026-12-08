@@ -19,6 +19,15 @@ from utils.video_download_setting import set_video_download
 from utils.login_browser_view import start_login_view, web_login_launch_options, start_task_browser_view
 from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
+from uploader.ks_uploader.collection import (
+    CHINA_TIME,
+    COLLECTION_EDITOR,
+    KuaishouPostPublishError,
+    add_published_video,
+    caption_key,
+    collection_id,
+    existing_work_dates,
+)
 from utils.base_social_media import set_init_script
 from utils.files_times import get_absolute_path
 from utils.login_qrcode import build_login_qrcode_path
@@ -566,6 +575,7 @@ class KSVideo(KSBaseUploader):
         self.thumbnail_path = thumbnail_path
         self.desc = desc or ""
         self.collection_name = collection_name
+        self.collection_id = collection_id(collection_name)
         self.allow_download = allow_download
         self.author_declaration = author_declaration
 
@@ -589,7 +599,7 @@ class KSVideo(KSBaseUploader):
         找不到匹配名字的合集选项时按 Escape 收起下拉，保持未选状态直接发布（界面允许留空，
         不阻断主发布流程）。
         """
-        if not self.collection_name:
+        if not self.collection_name or self.collection_id:
             return
         try:
             trigger = page.locator(
@@ -622,6 +632,8 @@ class KSVideo(KSBaseUploader):
 
     async def validate_upload_args(self):
         await self.validate_base_args()
+        if self.collection_id and self.publish_strategy == KUAISHOU_PUBLISH_STRATEGY_SCHEDULED:
+            raise ValueError("快手按合集 ID 自动归集需要立即发布，因为定时作品提交后尚未发布")
         if not self.title or not str(self.title).strip():
             raise ValueError("快手视频上传时，title 是必须的")
         self.file_path = str(self.validate_video_file(self.file_path))
@@ -746,6 +758,14 @@ class KSVideo(KSBaseUploader):
                 await page.keyboard.type(f"#{tag} ")
                 await asyncio.sleep(2)
 
+            if self.collection_id:
+                caption = caption_key(await page.evaluate("""() => {
+                    const editor = document.activeElement?.closest('[contenteditable], textarea')
+                    return editor?.value ?? editor?.innerText ?? ''
+                }"""))
+                if not caption:
+                    raise RuntimeError("无法读取快手视频的实际发布文案，无法安全匹配合集作品")
+
             loop = asyncio.get_running_loop()
             upload_deadline = loop.time() + KUAISHOU_UPLOAD_TIMEOUT_SECONDS
             retry_count = 0
@@ -781,6 +801,12 @@ class KSVideo(KSBaseUploader):
             if self.publish_strategy == KUAISHOU_PUBLISH_STRATEGY_SCHEDULED and self.publish_date != 0:
                 await self.set_schedule_time(page, self.publish_date)
 
+            if self.collection_id:
+                editor_url = f"{COLLECTION_EDITOR}?collectionId={self.collection_id}"
+                collection_page = await context.new_page()
+                previous_dates = await existing_work_dates(collection_page, editor_url, caption)
+                await page.bring_to_front()
+            submit_started = datetime.now(CHINA_TIME)
             last_publish_error = None
             for attempt in range(1, KUAISHOU_PUBLISH_ATTEMPTS + 1):
                 try:
@@ -811,6 +837,15 @@ class KSVideo(KSBaseUploader):
                 )
 
             upload_success = True
+            if self.collection_id:
+                kuaishou_logger.info(f"正在将已发布的视频加入快手合集 {self.collection_id}")
+                try:
+                    await add_published_video(collection_page, editor_url, caption, previous_dates, submit_started)
+                except Exception as exc:
+                    raise KuaishouPostPublishError(
+                        f"快手视频已发布，合集 {self.collection_id} 归集未确认：{exc}"
+                    ) from exc
+                kuaishou_logger.success(f"已确认视频加入快手合集 {self.collection_id}")
         finally:
             if upload_success:
                 await context.storage_state(path=self.account_file)

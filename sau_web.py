@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 from collections import deque
 from functools import lru_cache
 from hmac import compare_digest
@@ -23,7 +24,8 @@ from time import monotonic, time, time_ns
 from uuid import uuid4
 from zipfile import ZipFile
 
-from flask import Blueprint, Response, abort, current_app, g, has_request_context, jsonify, request, send_file
+from flask import Blueprint, Response, abort, current_app, g, has_request_context, jsonify, redirect, request, send_file
+from patchright.async_api import Error as PlaywrightError
 from werkzeug.exceptions import Forbidden
 
 from conf import BASE_DIR
@@ -35,6 +37,7 @@ from sau_accounts import (
 )
 from sau_commands.arguments import existing_file_path
 from sau_users import user_directory
+from uploader.wechat_uploader.session import wechat_collection_url
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
@@ -182,6 +185,7 @@ def enforce_member_endpoints():
         "list_collection_platform_options": ("/collections", "/platform-settings", "/publish-video"),
         "list_collection_accounts": ("/collections",),
         "collection_workspace": ("/collections", "/publish-video", "/publish-note"),
+        "open_wechat_collection": ("/collections",),
         "list_author_declaration_mappings": ("/platform-settings", "/author-declarations", "/publish-video", "/publish-note"),
         "list_video_author_declaration_status": ("/author-declarations", "/publish-video"),
         "update_video_author_declaration_status": ("/author-declarations",),
@@ -379,6 +383,22 @@ def collection_workspace():
             mappings=[dict(row) for row in connection.execute(
                 "SELECT * FROM collection_mappings") if (row["platform"], row["alias"]) in visible],
         )
+
+
+@web.get("/collections/workspace/wechat/open")
+def open_wechat_collection():
+    alias = request.args.get("account")
+    if not account_name(alias) or alias not in account_aliases("wechat"):
+        abort(404, description="未找到微信公众号账号")
+    require_account("wechat", alias)
+    try:
+        account_file = resolve_cookie_path(BASE_DIR, "wechat", alias)
+        url = asyncio.run(wechat_collection_url(account_file))
+    except (OSError, ValueError, RuntimeError, PlaywrightError):
+        abort(502, description="无法打开公众号合集，请在账号管理中检查公众号登录状态后重试")
+    response = redirect(url)
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @web.route("/collections/workspace/<resource>", methods=["POST"])

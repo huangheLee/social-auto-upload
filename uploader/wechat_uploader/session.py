@@ -10,7 +10,7 @@ import asyncio
 import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from patchright.async_api import Error as PlaywrightError, Page, async_playwright, expect
 
@@ -185,3 +185,21 @@ async def read_wechat_token(page: Page) -> str:
     if token is None:
         raise RuntimeError("微信公众号后台 URL 缺少有效 token，请重新登录")
     return token
+
+
+async def wechat_collection_url(account_file: Path) -> str:
+    """Resolve the collection manager using the selected account's current session."""
+    expected = load_wechat_identity(account_file)
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch(**browser_launch_kwargs(True))
+        try:
+            context = await browser.new_context(storage_state=str(account_file), timezone_id="Asia/Shanghai")
+            page = await context.new_page()
+            token = await read_wechat_token(page)
+            actual = await read_wechat_identity(page)
+            if actual["nickname"] != expected["nickname"]:
+                raise RuntimeError("微信公众号当前账号与本地绑定不一致")
+            params = urlencode({"action": "list", "token": token, "lang": "zh_CN"})
+            return f"{WECHAT_HOME_URL}cgi-bin/appmsgalbummgr?{params}"
+        finally:
+            await browser.close()
