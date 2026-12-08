@@ -21,13 +21,12 @@ from conf import DEBUG_MODE, LOCAL_CHROME_HEADLESS, LOCAL_CHROME_PATH
 from uploader.base_video import BaseVideoUploader
 from uploader.ks_uploader.collection import (
     CHINA_TIME,
-    COLLECTION_EDITOR,
     KuaishouPostPublishError,
     add_published_video,
     caption_key,
     collection_id,
-    existing_work_dates,
-    find_collection_id,
+    open_collection_editor,
+    published_work_id,
 )
 from utils.base_social_media import set_init_script
 from utils.files_times import get_absolute_path
@@ -766,18 +765,6 @@ class KSVideo(KSBaseUploader):
             if self.publish_strategy == KUAISHOU_PUBLISH_STRATEGY_SCHEDULED and self.publish_date != 0:
                 await self.set_schedule_time(page, self.publish_date)
 
-            if self.collection_name and collection_error is None:
-                try:
-                    # Record existing matches before publishing so we can distinguish the new work.
-                    collection_page = await context.new_page()
-                    try:
-                        target_id = self.collection_id or await find_collection_id(collection_page, self.collection_name)
-                        editor_url = f"{COLLECTION_EDITOR}?collectionId={target_id}"
-                        previous_dates = await existing_work_dates(collection_page, editor_url, caption)
-                    finally:
-                        await collection_page.close()
-                except Exception as exc:
-                    collection_error = exc
             submit_started = datetime.now(CHINA_TIME)
             last_publish_error = None
             for attempt in range(1, KUAISHOU_PUBLISH_ATTEMPTS + 1):
@@ -814,7 +801,9 @@ class KSVideo(KSBaseUploader):
                 try:
                     if collection_error is not None:
                         raise collection_error
-                    await add_published_video(page, editor_url, caption, previous_dates, submit_started)
+                    photo_id = await published_work_id(page, caption)
+                    editor_url = await open_collection_editor(page, self.collection_name, self.collection_id)
+                    await add_published_video(page, editor_url, caption, submit_started, photo_id)
                 except Exception as exc:
                     raise KuaishouPostPublishError(
                         f"快手视频已发布，合集「{self.collection_name}」归集未确认：{exc}"
