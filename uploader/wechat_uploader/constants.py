@@ -10,6 +10,7 @@ from datetime import timedelta, timezone
 WECHAT_HOME_URL = "https://mp.weixin.qq.com/"
 WECHAT_HOME_PATH = "/cgi-bin/home"
 WECHAT_ARTICLE_PATH = "/cgi-bin/appmsg"
+WECHAT_COLLECTION_PATH = "/cgi-bin/appmsgalbummgr"
 
 WECHAT_TIMEZONE = timezone(timedelta(hours=8), "Asia/Shanghai")
 

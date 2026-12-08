@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from patchright.async_api import Error as PlaywrightError, Page, async_playwright, expect
+from patchright.async_api import Error as PlaywrightError, Page, TimeoutError as BrowserTimeoutError, async_playwright, expect
 
 from utils.task_diagnostics import new_task_page
 from utils.login_browser_view import start_login_view, web_login_launch_options
@@ -22,7 +22,7 @@ try:
 except ImportError:  # 兼容尚未配置该可选项的旧 conf.py
     BROWSER_LAUNCH_ARGS = []
 from uploader.wechat_uploader.constants import (
-    WECHAT_HOME_PATH, WECHAT_HOME_URL, WECHAT_LOGIN_HINTS,
+    WECHAT_COLLECTION_PATH, WECHAT_HOME_PATH, WECHAT_HOME_URL, WECHAT_LOGIN_HINTS,
 )
 
 
@@ -56,8 +56,13 @@ def wechat_is_login_url(url: str) -> bool:
 
 def wechat_token_from_url(url: str) -> str | None:
     """从当前后台 URL 读取会话 token；缺失或格式异常返回 None。"""
-    token = parse_qs(urlsplit(url).query).get("token", [""])[0]
-    return token if re.fullmatch(r"\d{5,15}", token or "") else None
+    target = urlsplit(url)
+    if target.scheme != "https" or target.netloc != "mp.weixin.qq.com" or wechat_is_login_url(url):
+        return None
+    tokens = parse_qs(target.query, keep_blank_values=True).get("token", [])
+    if len(tokens) == 1 and re.fullmatch(r"[0-9]{5,15}", tokens[0]):
+        return tokens[0]
+    return None
 
 
 async def _read_wechat_nickname(page: Page) -> str:
@@ -179,12 +184,18 @@ async def read_wechat_token(page: Page) -> str:
     response = await page.goto(WECHAT_HOME_URL, wait_until="domcontentloaded", timeout=45000)
     if response is not None and response.status >= 400:
         raise RuntimeError(f"微信公众号后台访问失败，HTTP {response.status}")
+    if token := wechat_token_from_url(page.url):
+        return token
+    # The landing page can finish loading before its client-side login redirect.
+    try:
+        await page.wait_for_url(lambda url: wechat_token_from_url(url) is not None, timeout=8000)
+    except BrowserTimeoutError:
+        pass
+    if token := wechat_token_from_url(page.url):
+        return token
     if wechat_is_login_url(page.url):
         raise RuntimeError("微信公众号登录态已失效，请重新执行 sau wechat login")
-    token = wechat_token_from_url(page.url)
-    if token is None:
-        raise RuntimeError("微信公众号后台 URL 缺少有效 token，请重新登录")
-    return token
+    raise RuntimeError("微信公众号后台 URL 缺少有效 token，请重新登录")
 
 
 async def wechat_collection_url(account_file: Path) -> str:
@@ -195,11 +206,14 @@ async def wechat_collection_url(account_file: Path) -> str:
         try:
             context = await browser.new_context(storage_state=str(account_file), timezone_id="Asia/Shanghai")
             page = await context.new_page()
-            token = await read_wechat_token(page)
+            await read_wechat_token(page)
             actual = await read_wechat_identity(page)
             if actual["nickname"] != expected["nickname"]:
                 raise RuntimeError("微信公众号当前账号与本地绑定不一致")
+            token = wechat_token_from_url(page.url)
+            if token is None:
+                raise RuntimeError("确认公众号账号后未找到当前会话 token，请重新登录")
             params = urlencode({"action": "list", "token": token, "lang": "zh_CN"})
-            return f"{WECHAT_HOME_URL}cgi-bin/appmsgalbummgr?{params}"
+            return f"{WECHAT_HOME_URL.rstrip('/')}{WECHAT_COLLECTION_PATH}?{params}"
         finally:
             await browser.close()

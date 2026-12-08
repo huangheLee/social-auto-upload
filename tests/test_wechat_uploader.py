@@ -21,7 +21,7 @@ from uploader.wechat_uploader.article import (
 )
 from uploader.wechat_uploader.constants import WECHAT_ARTICLE_PATH
 from uploader.wechat_uploader.session import (
-    read_wechat_identity, wechat_collection_url, wechat_is_login_url, wechat_token_from_url,
+    read_wechat_identity, read_wechat_token, wechat_collection_url, wechat_is_login_url, wechat_token_from_url,
 )
 
 
@@ -33,6 +33,8 @@ class WechatUrlTests(unittest.TestCase):
     def test_token_missing_or_malformed_returns_none(self):
         self.assertIsNone(wechat_token_from_url("https://mp.weixin.qq.com/cgi-bin/home?lang=zh_CN"))
         self.assertIsNone(wechat_token_from_url("https://mp.weixin.qq.com/cgi-bin/home?token=abc"))
+        self.assertIsNone(wechat_token_from_url("https://mp.weixin.qq.com/cgi-bin/home?token=12345&token=45678"))
+        self.assertIsNone(wechat_token_from_url("https://example.com/cgi-bin/home?token=12345"))
 
     def test_article_url_contains_current_token_and_new_params(self):
         url = build_article_url("123456789")
@@ -50,6 +52,18 @@ class WechatUrlTests(unittest.TestCase):
 
 
 class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_token_waits_for_client_side_redirect_from_homepage(self):
+        page = Mock(url="https://mp.weixin.qq.com/", goto=AsyncMock(return_value=None))
+
+        def redirect(predicate, **_):
+            self.assertFalse(predicate(page.url))
+            page.url = "https://mp.weixin.qq.com/cgi-bin/home?token=123456789"
+            self.assertTrue(predicate(page.url))
+
+        page.wait_for_url = AsyncMock(side_effect=redirect)
+        self.assertEqual(await read_wechat_token(page), "123456789")
+        page.wait_for_url.assert_awaited_once()
+
     async def test_collection_url_reads_current_token_and_checks_identity(self):
         page = Mock(url="https://mp.weixin.qq.com/cgi-bin/home?token=123456789", goto=AsyncMock(return_value=None))
         context = Mock(new_page=AsyncMock(return_value=page))
@@ -60,13 +74,18 @@ class WechatIdentityTests(unittest.IsolatedAsyncioTestCase):
             patch("uploader.wechat_uploader.session.read_wechat_identity", new_callable=AsyncMock) as identity,
         ):
             launch.return_value.__aenter__.return_value.chromium.launch = AsyncMock(return_value=browser)
-            identity.return_value = {"nickname": "示例公众号"}
+            def verify_identity(_):
+                page.url = "https://mp.weixin.qq.com/cgi-bin/home?token=987654321"
+                return {"nickname": "示例公众号"}
+
+            identity.side_effect = verify_identity
             self.assertEqual(
                 await wechat_collection_url(Path("wechat_creator.json")),
-                "https://mp.weixin.qq.com/cgi-bin/appmsgalbummgr?action=list&token=123456789&lang=zh_CN",
+                "https://mp.weixin.qq.com/cgi-bin/appmsgalbummgr?action=list&token=987654321&lang=zh_CN",
             )
             context.new_page.assert_awaited_once()
             page.goto.assert_awaited_once()
+            identity.side_effect = None
             identity.return_value = {"nickname": "另一个公众号"}
             with self.assertRaisesRegex(RuntimeError, "与本地绑定不一致"):
                 await wechat_collection_url(Path("wechat_creator.json"))

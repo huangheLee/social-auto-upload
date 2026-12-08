@@ -1,15 +1,13 @@
 <template>
   <main class="collection-workspace">
-    <el-tabs v-if="orderedGroups.length" v-model="groupId"
-      class="collection-groups" aria-label="账号分组">
-      <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
-    </el-tabs>
-
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
-    <section class="collection-panel" v-loading="loading" aria-label="合集映射列表">
-      <el-table :data="mappingRows" row-key="key" :span-method="mappingCellSpan"
+    <section ref="collectionPanel" class="collection-panel" aria-label="合集映射列表">
+      <el-tabs v-if="orderedGroups.length" v-model="groupId" class="collection-groups" aria-label="账号分组">
+        <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
+      </el-tabs>
+      <el-table v-loading="loading" :data="mappingRows" row-key="key" :span-method="mappingCellSpan"
         :cell-class-name="mappingCellClass" :empty-text="groupId == null ? '暂无账号分组' : '暂无平台合集'">
-        <el-table-column label="平台合集" width="180" class-name="platform-collection-column">
+        <el-table-column label="平台合集" :width="columnWidths.platform" class-name="platform-collection-column">
           <template #default="{ row }">
             <div v-if="platformDraft?.id === row.collection.id" class="platform-name-editor">
               <div class="platform-name-controls">
@@ -38,15 +36,10 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="账号" prop="label" min-width="165" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.label || '—' }}</template>
+        <el-table-column label="账号" prop="accountName" :width="columnWidths.account" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.accountName || '—' }}</template>
         </el-table-column>
-        <el-table-column label="类型" width="108">
-          <template #default="{ row }">
-            <span v-if="row.kind" :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="账号合集" width="108">
+        <el-table-column label="账号合集" width="88">
           <template #default="{ row }">
             <a v-if="row.link" class="mapping-link" :href="row.link.href" target="_blank" rel="noopener noreferrer"
               :title="row.link.menu || '打开原平台合集'" :aria-label="`打开 ${row.label} ${kindLabels[row.kind]}合集`">
@@ -55,7 +48,15 @@
             <span v-else-if="row.kind">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="对应合集" min-width="210" class-name="account-mapping-column">
+        <el-table-column label="对应类型" :width="columnWidths.kind">
+          <template #default="{ row }">
+            <div v-if="row.kind" class="kind-labels">
+              <span v-for="kind in row.kind === 'shared' ? ['video', 'note'] : [row.kind]" :key="kind"
+                :class="['kind-label', kind]">{{ kindLabels[kind] }}</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="对应合集" :width="columnWidths.target" class-name="account-mapping-column">
           <template #default="{ row }">
             <el-select v-if="editingMappingKey === row.key" ref="mappingSelect" class="mapping-select"
               :model-value="row.targetId ?? noMapping" filterable automatic-dropdown :fit-input-width="true"
@@ -102,7 +103,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="描述" min-width="260">
+        <el-table-column label="描述" :min-width="columnWidths.description">
           <template #default="{ row }">
             <dl v-if="row.kind" class="mapping-description">
               <dt>合集类型</dt>
@@ -140,6 +141,8 @@ const config = { headers: { 'X-SAU-Web': '1' } }
 const kindLabels = { video: '视频', note: '图文', shared: '两者共用' }
 const noMapping = 0
 const noMappingLabel = '无对应'
+const collectionPanel = ref()
+const textContext = document.createElement('canvas').getContext('2d')
 const platformDraft = ref(null)
 const platformNameInput = ref()
 const platformEditError = ref('')
@@ -161,11 +164,12 @@ const unavailable = computed(() => loading.value || saving.value || !!loadError.
 const groupAccounts = computed(() => accounts.value.filter(account => account.group_id === groupId.value).flatMap(account => {
   const platform = catalog.value.find(item => item.key === account.platform)
   if (!platform?.collectionKinds.length) return []
+  const accountName = account.remark || account.alias
   return [{
     ...account, collectionType: platform.collectionType,
     kinds: platform.collectionType === 'shared' ? ['shared'] : platform.collectionKinds,
     key: JSON.stringify([account.platform, account.alias]),
-    label: `${account.remark || account.alias} · ${platform.label}`,
+    accountName, label: `${accountName} · ${platform.label}`,
   }]
 }))
 const accountOptions = computed(() => {
@@ -194,7 +198,8 @@ const sourceMappings = computed(() => new Map(workspace.value.mappings.map(row =
 const mappingAccounts = computed(() => groupAccounts.value.map(account => {
   const options = accountOptions.value.get(account.key) || []
   return account.kinds.map(kind => ({
-    platform: account.platform, alias: account.alias, label: account.label, kind, collectionType: account.collectionType,
+    platform: account.platform, alias: account.alias, accountName: account.accountName, label: account.label,
+    kind, collectionType: account.collectionType,
     link: accountCollectionLink(account.platform, account.alias, kind),
     options: options.filter(item => item.kind === 'shared' || item.kind === kind),
   }))
@@ -219,6 +224,33 @@ const mappingRows = computed(() => {
   })
   if (canManageSharedSettings.value && groupId.value != null) rows.push({ key: 'add-platform', collection: { id: null } })
   return rows
+})
+const columnWidths = computed(() => {
+  const rows = mappingRows.value
+  const fontFamily = collectionPanel.value ? getComputedStyle(collectionPanel.value).fontFamily : 'sans-serif'
+  if (textContext) textContext.font = `14px ${fontFamily}`
+  const measured = new Map()
+  function textWidth(value = '') {
+    if (!measured.has(value)) measured.set(value, textContext?.measureText(value).width ?? Array.from(value).length * 14)
+    return measured.get(value)
+  }
+  function fitColumn(readText, padding, min, max) {
+    const width = rows.reduce((widest, row) => Math.max(widest, textWidth(readText(row))), 0)
+    return Math.max(min, Math.min(max, Math.ceil(width + padding)))
+  }
+  // Each account and type reuses its option list across platform collections.
+  const optionLists = new Set(rows.map(row => row.options).filter(Boolean))
+  const optionsWidth = Array.from(optionLists).reduce((widest, options) => {
+    const listWidth = options.reduce((width, option) => width + textWidth(option.name) + 15, 0)
+    return Math.max(widest, listWidth)
+  }, 0)
+  return {
+    platform: fitColumn(row => row.collection.name, canManageSharedSettings.value ? 72 : 28, 132, 218),
+    account: fitColumn(row => row.accountName, 32, 78, 225),
+    kind: rows.some(row => row.kind === 'shared') ? 110 : 88,
+    target: fitColumn(row => row.targetName, 52, 180, 290),
+    description: Math.max(168, Math.min(345, Math.ceil(optionsWidth + 96))),
+  }
 })
 watch(groupId, () => {
   platformDraft.value = null
@@ -387,16 +419,37 @@ async function saveMapping(row, value) {
 
 <style scoped>
 .collection-workspace { max-width: 1540px; min-width: 0; margin: 0 auto; }
-.collection-groups { margin-bottom: 14px; }
+.collection-groups { padding: 8px 12px 0; background: #e5edf6; box-shadow: inset 0 -1px var(--collection-tab-border); }
 .collection-groups :deep(.el-tabs__header) { margin: 0; }
 .collection-groups :deep(.el-tabs__nav-wrap::after), .collection-groups :deep(.el-tabs__active-bar) { display: none; }
-.collection-groups :deep(.el-tabs__nav) { gap: 6px; }
-.collection-groups :deep(.el-tabs__nav .el-tabs__item) { height: 34px; padding-inline: 12px; border-radius: 7px; color: #56677a; }
-.collection-groups :deep(.el-tabs__item.is-active) { background: #eaf3fe; color: #174d87; font-weight: 600; }
-.collection-panel { --collection-border: #e2e9f1; border: 1px solid var(--collection-border); border-radius: 12px; overflow: hidden; background: #fff; }
+.collection-groups :deep(.el-tabs__nav) { gap: 4px; }
+.collection-groups :deep(.el-tabs__nav .el-tabs__item) {
+  height: 36px;
+  padding-inline: 14px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  color: #455970;
+}
+.collection-groups :deep(.el-tabs__nav .el-tabs__item:hover) { color: #174d87; }
+.collection-groups :deep(.el-tabs__nav .el-tabs__item.is-active) {
+  background: var(--collection-header-bg);
+  border-color: var(--collection-tab-border);
+  color: #174d87;
+  font-weight: 600;
+}
+.collection-panel {
+  --collection-border: #e2e9f1;
+  --collection-tab-border: #cbd9e7;
+  --collection-header-bg: #f4f7fb;
+  border: 1px solid var(--collection-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
 .collection-panel :deep(.el-table) {
   --el-table-border-color: var(--collection-border);
-  --el-table-header-bg-color: #f4f7fb;
+  --el-table-header-bg-color: var(--collection-header-bg);
   --el-table-header-text-color: #1d2939;
   --el-table-row-hover-bg-color: #f4f8fe;
 }
@@ -442,6 +495,7 @@ async function saveMapping(row, value) {
 .mapping-option-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .mapping-option-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .mapping-option-editor .collection-row-error { grid-column: 1 / -1; margin-top: 0; }
+.kind-labels { display: flex; flex-wrap: wrap; gap: 4px; }
 .kind-label { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 12px; }
 .kind-label.video { background: #e8f2ff; color: #245b94; }
 .kind-label.note { background: #eeeafb; color: #5b4492; }

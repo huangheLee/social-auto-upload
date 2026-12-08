@@ -13,6 +13,7 @@ const platforms = {
   bilibili: {
     works: 'https://member.bilibili.com/platform/upload-manager/article',
     collections: 'https://member.bilibili.com/platform/upload-manager/ep',
+    noteCollections: 'https://member.bilibili.com/platform/upload-manager/opus',
     collectionMenu: '内容管理 → 合集管理',
   },
   xiaohongshu: {
@@ -89,6 +90,7 @@ export function platformWorksMenu(platform) {
 
 export function platformCollectionLink(platform, kind) {
   if (!Object.hasOwn(platforms, platform)) return
-  const { collections, collectionMenu, collectionKind = 'video' } = platforms[platform]
+  const { collections, noteCollections, collectionMenu, collectionKind = 'video' } = platforms[platform]
+  if (kind === 'note' && noteCollections) return { href: noteCollections, menu: collectionMenu }
   if (collections && kind === collectionKind) return { href: collections, menu: collectionMenu }
 }
