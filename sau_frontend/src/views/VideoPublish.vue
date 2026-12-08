@@ -356,7 +356,7 @@ let disposed = false
 
 const fieldLabels = {
   schedule: '定时发布', tags: '标签（逗号分隔）', thumbnail_landscape: '横版封面', thumbnail_portrait: '竖版封面',
-  category: '分类 / 领域', tid: '分区', source: '转载来源', source_url: '原文链接',
+  category: '分类 / 领域', tid: '分区', source_url: '原文链接',
   product_link: '商品链接', product_title: '商品标题', short_title: '短标题', draft: '保存为草稿',
   page: '公共主页', visibility: '可见范围', playlist: '播放列表',
   prepare_only: '仅准备', show_options: '查看平台选项', upload_timeout: '上传等待时间（秒）',
@@ -419,10 +419,7 @@ const collectionSummary = computed(() => targets.value.map(account => {
   return `${platformLabel(account.platform)} · ${account.alias}：${collection}`
 }).join('；'))
 const allAdvancedPlatformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
-  ...item, fields: item.video.fields.filter(field => ['schedule', 'tid', 'tags'].includes(field.key)
-    || item.key === 'bilibili' && field.key === 'source')
-    .map(field => item.key === 'bilibili' && field.key === 'source'
-      ? { ...field, required: publishOverrides.originality === 'no' } : field),
+  ...item, fields: item.video.fields.filter(field => ['schedule', 'tid', 'tags'].includes(field.key)),
 })).filter(item => item.fields.length))
 const sharedAdvancedFields = computed(() => {
   const entries = new Map()

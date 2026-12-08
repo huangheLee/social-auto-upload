@@ -42,7 +42,7 @@ def register(platform_parsers):
     bilibili_upload_video_parser.add_argument("--desc", default="", help="Optional video description")
     bilibili_upload_video_parser.add_argument("--tid", required=True, type=int, help="Bilibili category id")
     bilibili_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
-    bilibili_upload_video_parser.add_argument("--originality", choices=("yes", "no"), help="是：自制。否：转载，需填写来源")
+    bilibili_upload_video_parser.add_argument("--originality", choices=("yes", "no"), help="是：自制。否：转载")
     bilibili_upload_video_parser.add_argument("--source", help="转载来源网址")
     bilibili_upload_video_parser.add_argument("--collection", help="加入该账号已有的视频合集，按名称匹配")
     bilibili_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional Bilibili cover image path")
@@ -162,13 +162,13 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         "个人观点，仅供参考": 4,
     }
     declaration = request.author_declaration
-    repost = bilibili_is_repost(request.originality, declaration, request.source)
+    repost = bilibili_is_repost(request.originality, declaration)
     if request.originality == "yes" and declaration == BILIBILI_REPOST:
         declaration = NONE
-    if repost:
-        arguments.extend(["--copyright", "2", "--source", request.source.strip()])
-    else:
-        arguments.extend(["--copyright", "1"])
+    arguments.extend(["--copyright", "2" if repost else "1"])
+    source = (request.source or "").strip()
+    if repost and source:
+        arguments.extend(["--source", source])
     if declaration == BILIBILI_NO_REPRINT:
         arguments.extend(["--no-reprint", "1"])
     if declaration not in {BILIBILI_REPOST, BILIBILI_NO_REPRINT}:

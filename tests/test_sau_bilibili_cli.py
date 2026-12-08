@@ -372,6 +372,31 @@ Path(sys.argv[2]).write_text('{{"cookie_info": {{}}}}')
             self.assertEqual(arguments[arguments.index("--copyright") + 1], "1")
             self.assertNotIn("--source", arguments)
 
+    def test_bilibili_non_original_ai_video_accepts_optional_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            account = Path(directory) / "account.json"
+            account.touch()
+            for source in (None, " https://example.com/video "):
+                with self.subTest(source=source), patch(
+                    "sau_commands.bilibili.resolve_account_file", return_value=account,
+                ), patch(
+                    "sau_commands.bilibili.run_biliup_command",
+                    return_value=SimpleNamespace(returncode=0, stdout="", stderr=None),
+                ) as upload:
+                    request = sau_commands.bilibili.BilibiliVideoUploadRequest(
+                        "creator", Path("demo.mp4"), "标题", "介绍", 249, [], 0,
+                        originality="no", author_declaration="含AI生成内容", source=source,
+                    )
+                    asyncio.run(sau_commands.bilibili.upload_bilibili_video(request))
+                    arguments = upload.call_args.args[0]
+                    self.assertEqual(arguments[arguments.index("--copyright") + 1], "2")
+                    self.assertEqual(json.loads(arguments[arguments.index("--extra-fields") + 1]),
+                                     {"creation_statement": {"id": 1}})
+                    if source:
+                        self.assertEqual(arguments[arguments.index("--source") + 1], source.strip())
+                    else:
+                        self.assertNotIn("--source", arguments)
+
     def test_bilibili_can_add_a_video_before_the_public_archive_is_visible(self):
         with patch.object(collection, "read_biliup_cookies", return_value={"SESSDATA": "test", "bili_jct": "test"}), patch.object(
             collection.requests, "Session",

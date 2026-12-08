@@ -168,7 +168,7 @@ def validate_publish_fields(platform, action, values):
     if (platform, action) == ("kuaishou", "upload-note"):
         validate_kuaishou_note_description(values.get("note") or "", parse_tags(values.get("tags")))
     if (platform, action) == ("bilibili", "upload-video"):
-        bilibili_is_repost(values.get("originality"), values.get("author_declaration"), values.get("source"))
+        bilibili_is_repost(values.get("originality"), values.get("author_declaration"))
 
     for key, bounds in TEXT_BOUNDS.get((platform, action), {}).items():
         value = values.get(key)

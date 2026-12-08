@@ -2,8 +2,8 @@
   <main class="collection-workspace">
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <section ref="collectionPanel" class="collection-panel" aria-label="合集映射列表">
-      <el-tabs v-if="orderedGroups.length" v-model="groupId" class="collection-groups" aria-label="账号分组">
-        <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
+      <el-tabs v-if="globalGroups.length" v-model="groupId" class="collection-groups" aria-label="账号分组">
+        <el-tab-pane v-for="group in globalGroups" :key="group.id" :label="group.name" :name="group.id" />
       </el-tabs>
       <el-table v-loading="loading" :data="mappingRows" row-key="key" :span-method="mappingCellSpan"
         :cell-class-name="mappingCellClass" :empty-text="groupId == null ? '暂无账号分组' : '暂无平台合集'">
@@ -130,9 +130,9 @@ import { Delete, EditPen, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import AddRowButton from '../components/AddRowButton.vue'
+import { globalGroupId, globalGroups, updateGlobalGroups } from '../stores/globalGroup'
 import { canManageSharedSettings } from '../stores/workspaceAccess'
 import { collectionTypeLabels } from '../utils/collectionTypes'
-import { useListOrder } from '../utils/listOrder'
 import { platformCollectionLink, platformWorks, platformWorksMenu } from '../utils/platformLinks'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -151,9 +151,12 @@ const mappingSelect = ref()
 const accountDraft = ref(null)
 const accountNameInput = ref()
 const accountEditError = ref('')
-const groupId = ref()
-const groups = ref([])
-const orderedGroups = useListOrder('account-groups', groups, group => group.id).items
+const localGroupId = ref(null)
+const groupId = computed({
+  get: () => globalGroups.value.find(group => group.id === localGroupId.value)?.id ?? globalGroupId.value,
+  set: id => { localGroupId.value = id },
+})
+watch(globalGroupId, () => { localGroupId.value = null })
 const accounts = ref([])
 const catalog = ref([])
 const workspace = ref({ platform_collections: [], account_collections: [], mappings: [] })
@@ -278,6 +281,7 @@ function mappingCellClass({ row, columnIndex }) {
 }
 
 onActivated(async () => {
+  localGroupId.value = null
   loading.value = true
   loadError.value = ''
   try {
@@ -285,12 +289,9 @@ onActivated(async () => {
       axios.get(api + '/catalog'), axios.get(api + '/account-maintenance'), refreshWorkspace(),
     ])
     catalog.value = platforms.data
-    accounts.value = maintenance.data.accounts
-    groups.value = maintenance.data.groups
-    if (!orderedGroups.value.some(group => group.id === groupId.value)) {
-      groupId.value = orderedGroups.value.find(group => accounts.value.some(account => account.group_id === group.id))?.id
-        ?? orderedGroups.value[0]?.id
-    }
+    const { groups, accounts: maintenanceAccounts, allow_ungrouped } = maintenance.data
+    accounts.value = maintenanceAccounts
+    updateGlobalGroups(groups, maintenanceAccounts, allow_ungrouped)
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '加载内容合集失败'
   } finally {
