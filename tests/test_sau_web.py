@@ -922,13 +922,14 @@ class WebWorkspaceTests(unittest.TestCase):
             action = next(action for action in bilibili["actions"] if action["key"] == "upload-article")
             self.assertNotIn("category", {field["key"] for field in action["fields"]})
             config = {"mode": "article", "platforms": ["bilibili"], "groups": [0],
-                      "targets": [["bilibili", "test"]], "title": "测试专栏", "body": "正文"}
+                      "targets": [["bilibili", "test"]], "title": "测试专栏", "body": "正文", "declare_original": True}
             response = self.client.post("/web/note-batches", headers=self.headers, data={
                 "confirmed": "1", "config": json.dumps(config),
             })
             self.assertEqual(response.status_code, 202, response.get_json())
             task, commands = thread.call_args.kwargs["args"][:2]
             self.assertEqual(commands[0][2][:2], ["bilibili", "upload-article"])
+            self.assertIn("--originality=original", commands[0][2])
             task["temp"].cleanup()
 
     def test_multi_image_note_batch_checks_mode_body_and_images(self):
@@ -1210,6 +1211,40 @@ class WebWorkspaceTests(unittest.TestCase):
                 response = self.client.post("/web/video-batches", data=data(), headers=self.headers)
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("分组已变化", response.get_json()["error"])
+
+    def test_bilibili_video_batch_passes_originality_and_collection_without_retrying_submitted_video(self):
+        from sau_web import run_publish_batch
+        from utils.task_diagnostics import POST_PUBLISH_FAILURE
+
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), \
+                patch.dict(jobs, clear=True), patch("sau_web.start_next_publish_batch"):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            (cookies / "bilibili_creator.json").touch()
+            endpoint = "/web/collections/workspace"
+            source = self.client.post(endpoint + "/platform", headers=self.headers, json={"name": "平台合集"}).get_json()
+            self.assertEqual(self.client.put(endpoint + "/mapping", headers=self.headers, json={
+                "platform_collection_id": source["id"], "platform": "bilibili", "alias": "creator",
+                "kind": "video", "account_collection_name": "账号合集",
+            }).status_code, 204)
+            config = {
+                "platforms": ["bilibili"], "groups": [0], "targets": [["bilibili", "creator"]],
+                "platform_collection_id": source["id"], "shared": {"title": "标题", "desc": "简介"},
+                "advanced": {"bilibili": {"tid": 249}}, "publish_overrides": {"originality": "yes"},
+            }
+            response = self.client.post("/web/video-batches", headers=self.headers, data={
+                "config": json.dumps(config), "confirmed": "1", "video": (io.BytesIO(b"video"), "video.mp4"),
+            })
+            self.assertEqual(response.status_code, 202, response.get_json())
+            [job] = jobs.values()
+            commands = job["commands"]
+            self.assertIn("--originality=yes", commands[0][2])
+            self.assertIn("--collection=账号合集", commands[0][2])
+            with patch("sau_web.execute_cli", return_value=POST_PUBLISH_FAILURE):
+                run_publish_batch(job, commands)
+            self.assertEqual(job["state"], "failed")
+            self.assertNotIn("retry_commands", job)
+            self.assertIn("已投稿，归集未完成", "".join(job["log"]))
 
     def test_collection_workspace_can_record_named_account_collection_from_mapping(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):

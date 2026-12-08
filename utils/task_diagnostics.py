@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 TASK_DEBUG_ENV = "SAU_TASK_DEBUG"
 TASK_LOG_LINES = 1200
+POST_PUBLISH_FAILURE = 3
 HTML_LIMIT = 16_000
 task_browser_diagnostics = ContextVar("task_browser_diagnostics", default=None)
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")

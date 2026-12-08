@@ -24,6 +24,8 @@ BILIBILI_DECLARATIONS = (
     "内容无需标注", "含AI生成内容", "含虚构演绎内容", "内容含营销信息", "个人观点，仅供参考",
     "内容为转载", "内容为自制：未经作者允许，禁止转载",
 )
+BILIBILI_REPOST = BILIBILI_DECLARATIONS[-2]
+BILIBILI_NO_REPRINT = BILIBILI_DECLARATIONS[-1]
 DOUYIN_DECLARATIONS = (
     "内容由AI生成", "内容为个人观点或见解", "内容为转载信息", "内容含营销推广信息",
     "虚构演绎，仅供娱乐", "无需添加自主声明",
@@ -118,7 +120,7 @@ def apply_video_overrides(platform_preferences, overrides):
             selected = overrides.get(field, "no" if field == "allow_download" else None)
             if field == "allow_download" and selected == "default":
                 selected = "no"
-            if (field == "allow_download" or defaults[field] != NONE) and selected in field_options(platform, field):
+            if (field == "allow_download" or defaults[field] != NONE or platform == "bilibili") and selected in field_options(platform, field):
                 values[field] = selected
         ai_label = AI_DECLARATIONS.get(platform)
         ai_setting = overrides.get("ai_generated")
@@ -147,5 +149,17 @@ def publish_arguments(platform, values):
     if platform == "douyin" and declaration != NONE:
         argv.append(f"--declaration={declaration}")
     if platform == "bilibili":
+        if original in ORIGINALITY:
+            argv.append(f"--originality={original}")
         argv.append(f"--author-declaration={declaration}")
     return argv
+
+
+def bilibili_is_repost(originality, declaration, source):
+    if ((originality == "yes" and declaration == BILIBILI_REPOST)
+            or (originality == "no" and declaration == BILIBILI_NO_REPRINT)):
+        raise ValueError("哔哩哔哩的原创标识与创作声明中的自制或转载选项冲突")
+    repost = originality == "no" or declaration == BILIBILI_REPOST
+    if repost and not (source or "").strip():
+        raise ValueError("哔哩哔哩转载稿件需填写转载来源")
+    return repost

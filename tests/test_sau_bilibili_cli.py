@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import sau_cli
+from uploader.bilibili_uploader import collection
 from uploader.bilibili_uploader.article import (
     CREATOR_HOME, choose_image, read_article_cookies, submit_article, upload_article_cover, wait_for_article_editor,
 )
@@ -320,3 +321,46 @@ Path(sys.argv[2]).write_text('{{"cookie_info": {{}}}}')
                 asyncio.run(sau_commands.bilibili.upload_bilibili_video(request))
         self.assertIn("--cover", run_biliup.call_args.args[0])
         self.assertIn("cover.png", run_biliup.call_args.args[0])
+
+    def test_bilibili_original_video_is_submitted_then_added_by_returned_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            account = Path(directory) / "account.json"
+            account.touch()
+            request = sau_commands.bilibili.BilibiliVideoUploadRequest(
+                "creator", Path("demo.mp4"), "标题", "介绍", 249, [], 0,
+                originality="yes", author_declaration="个人观点，仅供参考", collection="系列",
+            )
+            season_list = json.dumps([{"season": {"title": "系列"}, "sections": {"sections": [
+                {"id": 7, "title": "预告"}, {"id": 8, "title": "正片"},
+            ]}}], ensure_ascii=False)
+            receipt = 'INFO ResponseData { code: 0, data: Some(Object {"aid": Number(123), "bvid": String("BV1xx411c7mD")}) }'
+            with patch("sau_commands.bilibili.resolve_account_file", return_value=account), patch(
+                "sau_commands.bilibili.run_biliup_command",
+                return_value=SimpleNamespace(returncode=0, stdout=receipt, stderr=None),
+            ) as upload, patch(
+                "uploader.bilibili_uploader.collection.run_biliup_command",
+                side_effect=[SimpleNamespace(returncode=0, stdout=season_list, stderr=None),
+                             SimpleNamespace(returncode=0, stdout="", stderr=None)],
+            ) as season, patch(
+                "uploader.bilibili_uploader.collection.add_from_creator_archive", return_value=False,
+            ):
+                asyncio.run(sau_commands.bilibili.upload_bilibili_video(request))
+            arguments = upload.call_args.args[0]
+            self.assertEqual(arguments[arguments.index("--copyright") + 1], "1")
+            self.assertEqual(json.loads(arguments[arguments.index("--extra-fields") + 1]), {"creation_statement": {"id": 4}})
+            self.assertEqual(season.call_args_list[0].args[0][-3:], ["season", "list", "--json"])
+            self.assertEqual(season.call_args_list[1].args[0][-5:], ["season", "add", "8", "--vid", "BV1xx411c7mD"])
+
+    def test_bilibili_can_add_a_video_before_the_public_archive_is_visible(self):
+        with patch.object(collection, "read_biliup_cookies", return_value={"SESSDATA": "test", "bili_jct": "test"}), patch.object(
+            collection.requests, "Session",
+        ) as make_session:
+            session = make_session.return_value.__enter__.return_value
+            session.get.return_value.json.return_value = {"code": 0, "data": {
+                "archive": {"aid": 123, "title": "新稿件"}, "videos": [{"cid": 45}],
+            }}
+            session.post.return_value.status_code = 200
+            session.post.return_value.json.return_value = {"code": 0}
+            self.assertTrue(collection.add_from_creator_archive(Path("account.json"), 8, 123))
+            self.assertEqual(session.post.call_args.kwargs["json"]["sectionId"], 8)
+            self.assertEqual(session.post.call_args.kwargs["json"]["episodes"][0]["cid"], 45)

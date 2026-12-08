@@ -246,7 +246,7 @@ def ensure_biliup_binary(force_check: bool = True) -> Path:
     return binary_path
 
 
-def run_biliup_command(arguments: list[str], interactive: bool = False) -> subprocess.CompletedProcess[str]:
+def run_biliup_command(arguments: list[str], interactive: bool = False, *, stream: bool = True) -> subprocess.CompletedProcess[str]:
     binary_path = ensure_biliup_binary(force_check=False)
     command = [str(binary_path), *arguments]
     if interactive:
@@ -264,7 +264,8 @@ def run_biliup_command(arguments: list[str], interactive: bool = False) -> subpr
         if process.stdout is not None:
             for line in process.stdout:
                 output.append(line)
-                sys.stdout.write(line)
-                sys.stdout.flush()
+                if stream:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
         returncode = process.wait()
     return subprocess.CompletedProcess(command, returncode, stdout="".join(output), stderr=None)

@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from uploader.bilibili_uploader.article import submit_article
+from uploader.bilibili_uploader.collection import add_video_to_collection, collection_section, submitted_video_ids
 from uploader.bilibili_uploader.runtime import run_biliup_command
 from uploader.bilibili_uploader.session import BilibiliAccountCheckBlocked, check_biliup_browser_session, check_biliup_session
 from uploader.bilibili_uploader.web_login import run_web_biliup_login
 from utils.login_qrcode import web_login_qrcode_options
-from utils.video_platform_options import BILIBILI_DECLARATIONS, NONE
+from utils.task_diagnostics import POST_PUBLISH_FAILURE
+from utils.video_platform_options import BILIBILI_DECLARATIONS, BILIBILI_NO_REPRINT, BILIBILI_REPOST, NONE, bilibili_is_repost
 from sau_commands.arguments import (
     SCHEDULE_FORMAT,
     add_runtime_flags,
@@ -40,6 +42,9 @@ def register(platform_parsers):
     bilibili_upload_video_parser.add_argument("--desc", default="", help="Optional video description")
     bilibili_upload_video_parser.add_argument("--tid", required=True, type=int, help="Bilibili category id")
     bilibili_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
+    bilibili_upload_video_parser.add_argument("--originality", choices=("yes", "no"), help="是：自制。否：转载，需填写来源")
+    bilibili_upload_video_parser.add_argument("--source", help="转载来源网址")
+    bilibili_upload_video_parser.add_argument("--collection", help="加入该账号已有的视频合集，按名称匹配")
     bilibili_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional Bilibili cover image path")
     bilibili_upload_video_parser.add_argument("--allow-download", choices=("yes", "no"),
                                                help="Map download permission to Bilibili's remix permission")
@@ -72,6 +77,13 @@ class BilibiliVideoUploadRequest:
     thumbnail_file: Path | None = None
     allow_download: str | None = None
     author_declaration: str = NONE
+    originality: str | None = None
+    source: str | None = None
+    collection: str | None = None
+
+
+class BilibiliPostPublishError(RuntimeError):
+    """The video was accepted, but the requested collection change failed."""
 
 
 async def login_bilibili_account(account_name: str) -> dict:
@@ -117,6 +129,7 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         raise RuntimeError(
             f"Bilibili account file is missing: {account_file}. Run `sau bilibili login --account {request.account_name}` first."
         )
+    collection_name = (request.collection or "").strip()
 
     arguments = [
         # biliup's global logger option must precede the upload subcommand.
@@ -149,26 +162,35 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         "个人观点，仅供参考": 4,
     }
     declaration = request.author_declaration
-    if declaration == "内容为转载":
-        arguments.extend(["--copyright", "2"])
-    elif declaration == "内容为自制：未经作者允许，禁止转载":
-        arguments.extend(["--copyright", "1", "--no-reprint", "1"])
+    repost = bilibili_is_repost(request.originality, declaration, request.source)
+    if repost:
+        arguments.extend(["--copyright", "2", "--source", request.source.strip()])
     else:
-        statement_id = declaration_ids.get(declaration, -1)
-        # The creation statement is separate from the稿件 copyright type.
-        # Bilibili only accepts copyright=1 (自制) or 2 (转载); sending 0
-        # makes the API treat this as a repost and require a source URL.
-        # Leave copyright to biliup's normal default and set only the selected
-        # creation statement here.
-        extra_fields = {"creation_statement": {"id": statement_id}}
+        arguments.extend(["--copyright", "1"])
+    if declaration == BILIBILI_NO_REPRINT:
+        arguments.extend(["--no-reprint", "1"])
+    if declaration not in {BILIBILI_REPOST, BILIBILI_NO_REPRINT}:
+        extra_fields = {"creation_statement": {"id": declaration_ids.get(declaration, -1)}}
         arguments.extend(["--extra-fields", json.dumps(extra_fields, ensure_ascii=False)])
     if isinstance(request.publish_date, datetime):
         arguments.extend(["--dtime", str(int(request.publish_date.timestamp()))])
 
+    section_id = collection_section(account_file, collection_name) if collection_name else None
     print("Biliup 上传进程已启动，正在实时输出详细日志。", flush=True)
     result = run_biliup_command(arguments)
     if result.returncode != 0:
         raise RuntimeError((result.stderr or result.stdout or "").strip() or "Bilibili upload failed")
+    if section_id is not None:
+        aid, bvid = submitted_video_ids(result.stdout)
+        video_id = bvid or (f"av{aid}" if aid else None)
+        if video_id is None:
+            raise BilibiliPostPublishError("哔哩哔哩已接收投稿，但未能从投稿回执读到稿件编号，无法继续归集。")
+        print(f"哔哩哔哩已接收稿件 {video_id}，正在加入合集「{collection_name}」。", flush=True)
+        try:
+            await add_video_to_collection(account_file, section_id, video_id, aid)
+        except (OSError, RuntimeError) as exc:
+            raise BilibiliPostPublishError(f"稿件 {video_id} 已投稿，加入合集「{collection_name}」未完成：{exc}") from exc
+        print(f"已将 {video_id} 加入合集「{collection_name}」。", flush=True)
     return account_file
 
 
@@ -206,8 +228,15 @@ async def run(args):
             thumbnail_file=args.thumbnail,
             allow_download=args.allow_download,
             author_declaration=args.author_declaration,
+            originality=args.originality,
+            source=args.source,
+            collection=args.collection,
         )
-        await upload_bilibili_video(request)
+        try:
+            await upload_bilibili_video(request)
+        except BilibiliPostPublishError as exc:
+            print(exc, flush=True)
+            return POST_PUBLISH_FAILURE
         print(f"Bilibili video upload submitted: {request.video_file}")
         return 0
 

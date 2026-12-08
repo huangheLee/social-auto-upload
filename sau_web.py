@@ -38,7 +38,7 @@ from sau_users import user_directory
 from utils.article_content import ArticleDocument
 from utils.article_render import load_article
 from utils.login_qrcode import WEB_LOGIN_QR_ENV
-from utils.task_diagnostics import TASK_DEBUG_ENV, TASK_LOG_LINES, redact_task_output, task_debug_line
+from utils.task_diagnostics import POST_PUBLISH_FAILURE, TASK_DEBUG_ENV, TASK_LOG_LINES, redact_task_output, task_debug_line
 from utils.task_storage import TaskDirectory, load_tasks, mark_tasks_deleted, save_tasks
 from utils.publish_rules import (
     FIELD_LABELS, DOUYIN_NOTE_DESCRIPTION_MAX, KUAISHOU_NOTE_DESCRIPTION_MAX, effective_field_constraints, field_rule, format_tencent_short_title,
@@ -1660,7 +1660,7 @@ def run_job(job, argv):
                     break
                 except (ValueError, OSError):
                     continue
-    retryable = code != 0 and job["action"] in PUBLISH_ACTIONS and not job.get("cancel_requested")
+    retryable = code not in (0, POST_PUBLISH_FAILURE) and job["action"] in PUBLISH_ACTIONS and not job.get("cancel_requested")
     try:
         if not retryable:
             retain_artifacts(job, code)
@@ -1704,7 +1704,7 @@ def run_job(job, argv):
         with jobs_lock:
             job["log"].append(f"清理浏览器文件失败：{exc}\n")
     with jobs_lock:
-        cancelled = job.get("cancel_requested") and code != 0
+        cancelled = job.get("cancel_requested") and code not in (0, POST_PUBLISH_FAILURE)
         job.pop("cli_process", None)
         job["code"] = code
         job["state"] = "cancelled" if cancelled else ("finished" if code == 0 else "failed")
@@ -2228,17 +2228,19 @@ def run_publish_batch(job, commands):
             code = execute_cli(job, argv)
         with jobs_lock:
             job.pop("cli_process", None)
-            if code and job.get("cancel_requested"):
+            if code not in (0, POST_PUBLISH_FAILURE) and job.get("cancel_requested"):
                 target["state"] = "cancelled"
                 job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}：发布已停止。\n")
                 checkpoint_task(job)
                 continue
             target["state"] = "failed" if code else "finished"
             failures += code != 0
-            if code and argv is not None:
+            if code not in (0, POST_PUBLISH_FAILURE) and argv is not None:
                 retry_commands.append((platform, alias, argv))
-            job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}："
-                              f"{'命令完成' if code == 0 else f'失败（退出码 {code}）'}\n")
+            outcome = "命令完成" if code == 0 else (
+                "已投稿，归集未完成" if code == POST_PUBLISH_FAILURE else f"失败（退出码 {code}）"
+            )
+            job["log"].append(f"{PLATFORM_NAMES[platform]} · {alias}：{outcome}\n")
             checkpoint_task(job)
     try:
         with jobs_lock:
@@ -2418,6 +2420,8 @@ def note_batch_commands(parser, catalog, config, directory):
         if platform == "douyin" and operation == "upload-note":
             settings["declaration"] = douyin_ai_declaration or ""
         if platform == "bilibili" and operation == "upload-article":
+            if "declare_original" in config:
+                settings["originality"] = "original" if config["declare_original"] else "none"
             settings["ai_generated"] = config.get("declare_ai_generated") is True
         if not images and any(action.dest == "images" and action.required for action in fields(command)):
             if mode is not None:

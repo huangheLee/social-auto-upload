@@ -10,6 +10,7 @@ from uploader.zhihu_uploader.constants import (
 )
 from sau_commands.arguments import parse_tags
 from utils.video_cover import VIDEO_COVER_FIELDS, video_cover_minimum, video_cover_requirement
+from utils.video_platform_options import bilibili_is_repost
 
 TENCENT_SHORT_TITLE_SYMBOLS = "《》“”‘’\"':：+＋?？%％℃"
 TENCENT_SHORT_TITLE_RULE = (
@@ -166,6 +167,8 @@ def validate_kuaishou_note_description(note, tags):
 def validate_publish_fields(platform, action, values):
     if (platform, action) == ("kuaishou", "upload-note"):
         validate_kuaishou_note_description(values.get("note") or "", parse_tags(values.get("tags")))
+    if (platform, action) == ("bilibili", "upload-video"):
+        bilibili_is_repost(values.get("originality"), values.get("author_declaration"), values.get("source"))
 
     for key, bounds in TEXT_BOUNDS.get((platform, action), {}).items():
         value = values.get(key)
