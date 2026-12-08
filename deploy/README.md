@@ -18,8 +18,10 @@ systemctl --user enable --now sau-restart-worker.service
 
 ## 中国大陆服务器的基础镜像
 
-Dockerfile 默认从腾讯云内网镜像源拉取 Node.js `22.21.1-bookworm` 和 Python `3.10.19-bookworm`。构建服务器需要能访问这个内网地址，默认地址可直接用于 `docker compose build web`。[腾讯云镜像加速文档](https://cloud.tencent.com/document/practice/1207/45596)
+构建优先使用阿里云 ACR。Dockerfile 默认使用杭州内网地址 `registry-vpc.cn-hangzhou.aliyuncs.com`。如果通过公网拉取，在项目目录的 `.env` 设置 `SAU_BUILD_ACR_REGISTRY=registry.cn-hangzhou.aliyuncs.com`。[阿里云 ACR 域名说明](https://help.aliyun.com/zh/acr/user-guide/use-an-image-domain-name-of-a-personal-edition-instance-to-access-an-enterprise-edition-instance)
 
-如果使用阿里云 ACR 或腾讯云 TCR，先将 Docker Hub 官方的这两个固定标签同步至自己的仓库，再在项目目录的 `.env` 中用 `SAU_BUILD_NODE_IMAGE` 和 `SAU_BUILD_PYTHON_IMAGE` 指定各自的完整镜像地址。私有仓库由执行构建的部署账号登录。[阿里云 ACR 制品订阅](https://help.aliyun.com/zh/acr/user-guide/subscribe-to-image-tags) [腾讯云 TCR 镜像同步](https://cloud.tencent.com/document/product/1141/60740)
+将 Docker Hub 的 `library/node:22.21.1-bookworm` 和 `library/python:3.10.19-bookworm` 同步到同一命名空间下的 `node` 和 `python` 仓库。在 `.env` 将 `SAU_BUILD_ACR_NAMESPACE` 设置为这个命名空间的名称，例如 `base`。部署账号需能拉取这两个仓库的镜像。[阿里云 ACR 制品订阅](https://help.aliyun.com/zh/acr/user-guide/subscribe-to-image-tags)
+
+未配置 ACR 命名空间时，可以用 `SAU_BUILD_NODE_IMAGE` 和 `SAU_BUILD_PYTHON_IMAGE` 分别指定完整镜像地址，也可以沿用 Dockerfile 中的腾讯云内网镜像地址。腾讯云镜像源需要构建服务器具备内网访问权限。[腾讯云镜像加速文档](https://cloud.tencent.com/document/practice/1207/45596)
 
 配置后用 `docker compose build web` 验证构建。
