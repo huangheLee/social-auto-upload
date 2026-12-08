@@ -4,11 +4,11 @@
       <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
     </el-tabs>
 
-    <section class="collection-panel" v-loading="loading">
+    <section ref="collectionPanel" class="collection-panel" v-loading="loading">
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
       <el-table :key="`${selectedGroupId}:${visibleCollections.map(item => item.id).join(',')}`"
-        :data="accountTableRows" row-key="id" empty-text="暂无可关联的账号或平台">
-        <el-table-column label="账号" min-width="230" fixed="left">
+        :data="accountTableRows" :fit="false" row-key="id" empty-text="暂无可关联的账号或平台">
+        <el-table-column label="账号" :width="accountColumnWidth" :resizable="false" fixed="left">
           <template #default="{ row: account }">
             <div v-if="account.addRow" class="collection-name">
               <AddRowButton label="添加账号" :disabled="unavailable" @click="showAccountPicker" />
@@ -18,8 +18,8 @@
                 :data-order-key="account.id" @dragstart="accountOrder.start($event, account.id, 'row')"
                 @dragend="accountOrder.end" @keydown="accountOrder.keyboard($event, account.id)" />
               <div class="collection-account">
-                <span :title="account.alias">{{ account.label }}</span>
-                <small>{{ platformLabel(account.platform) }} · {{ account.kinds.map(kind => kindLabels[kind]).join('、') }}</small>
+                <span class="collection-text" :title="account.label === account.alias ? account.alias : `${account.label} · ${account.alias}`">{{ account.label }}</span>
+                <small>{{ platformLabel(account.platform) }}</small>
               </div>
               <a v-for="link in account.links" :key="link.href" class="collection-icon collection-link"
                 :href="link.href" target="_blank" rel="noopener noreferrer"
@@ -37,8 +37,13 @@
             </div>
           </template>
         </el-table-column>
+        <el-table-column label="类型" :width="typeColumnWidth" :resizable="false">
+          <template #default="{ row: account }">
+            <span v-if="!account.addRow">{{ account.kinds.map(kind => kindLabels[kind]).join('、') }}</span>
+          </template>
+        </el-table-column>
         <el-table-column v-for="item in visibleCollections" :key="item.id"
-          :class-name="`order-column-${item.id}`" :min-width="210">
+          :class-name="`order-column-${item.id}`" :width="collectionColumnWidth" :resizable="false">
           <template #header>
             <el-input v-if="nameDraft?.id === item.id"
               :ref="element => { nameInput = element }" v-model="nameDraft.name"
@@ -49,7 +54,7 @@
                 :data-order-key="item.id" @dragstart="collectionOrder.start($event, item.id, 'column')"
                 @dragend="collectionOrder.end" @keydown="collectionOrder.keyboard($event, item.id, true)" />
               <div class="collection-account">
-                <span>{{ item.name }}</span>
+                <span class="collection-text" :title="item.name">{{ item.name }}</span>
                 <small>{{ kindLabels[item.kind] }}</small>
               </div>
               <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${item.name}`"
@@ -62,7 +67,8 @@
           </template>
           <template #default="{ row: account }">
             <div v-if="account.kinds?.includes(item.kind)" class="collection-name">
-              <span :class="{ 'unlinked-collection': !item.mappings[account.platform] }">
+              <span class="collection-text" :class="{ 'unlinked-collection': !item.mappings[account.platform] }"
+                :title="item.mappings[account.platform]">
                 {{ item.mappings[account.platform] || '未关联' }}
               </span>
               <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit"
@@ -74,7 +80,7 @@
             <span v-else-if="!account.addRow" class="unlinked-collection">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="64">
+        <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="addColumnWidth" :resizable="false">
           <template #header>
             <AddRowButton label="添加合集" :disabled="unavailable" @click="addRow" />
           </template>
@@ -170,7 +176,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onActivated, ref } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
 import { EditPen, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
@@ -211,6 +217,26 @@ const accountDraft = ref({ id: '', kinds: [], supportedKinds: [] })
 const unavailable = computed(() => !canManageSharedSettings.value || loading.value || saving.value || !!loadError.value)
 const collectionOrder = useListOrder('collections:all', collections, row => row.id)
 const visibleCollections = collectionOrder.items
+const collectionPanel = ref(null)
+const panelWidth = ref(0)
+const typeColumnWidth = 96
+const addColumnWidth = 56
+const accountColumnWidth = computed(() => Math.max(180, Math.min(260, Math.floor(panelWidth.value * 0.24))))
+const collectionColumnWidth = computed(() => {
+  const reservedWidth = accountColumnWidth.value + typeColumnWidth + (canManageSharedSettings.value ? addColumnWidth : 0)
+  const availablePerCollection = (panelWidth.value - reservedWidth) / Math.max(1, visibleCollections.value.length)
+  return Math.max(160, Math.min(380, Math.floor(availablePerCollection)))
+})
+let panelObserver
+
+onMounted(() => {
+  panelObserver = new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width > 0) panelWidth.value = entry.contentRect.width
+  })
+  panelObserver.observe(collectionPanel.value)
+})
+onBeforeUnmount(() => panelObserver?.disconnect())
+
 const groupCollectionAccounts = computed(() => groupAccounts.value.map(account => {
   const { platform, alias } = account
   const supportedKinds = catalog.value.find(item => item.key === platform)?.collectionKinds || []
@@ -233,7 +259,7 @@ const orderedAccounts = accountOrder.items
 const availableAccounts = computed(() => groupCollectionAccounts.value.filter(account =>
   account.supportedKinds.length && !account.kinds.length,
 ))
-const accountTableRows = computed(() => canManageSharedSettings.value
+const accountTableRows = computed(() => canManageSharedSettings.value && selectedGroupId.value !== undefined
   ? [...orderedAccounts.value, { id: 'add-row', addRow: true }]
   : orderedAccounts.value)
 
@@ -472,10 +498,7 @@ onActivated(async () => {
       axios.get(api + '/account-maintenance'), axios.get(endpoint + '/accounts'),
     ])
     accounts.value = maintenance.data.accounts
-    groups.value = [
-      ...(maintenance.data.allow_ungrouped === false ? [] : [{ id: 0, name: '未分组' }]),
-      ...maintenance.data.groups,
-    ]
+    groups.value = maintenance.data.groups
     if (!orderedGroups.value.some(group => group.id === selectedGroupId.value)) {
       selectedGroupId.value = orderedGroups.value.find(group =>
         accounts.value.some(account => account.group_id === group.id),
@@ -496,10 +519,11 @@ onActivated(async () => {
 <style scoped>
 .collection-workspace { max-width: 1540px; margin: 0 auto; color: #182433; }
 .collection-panel { padding: 16px; border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
-.collection-account { display: grid; line-height: 1.4; }
+.collection-account { display: grid; min-width: 0; line-height: 1.4; }
 .collection-account small { color: var(--el-text-color-secondary); }
 .collection-name { display: flex; align-items: center; gap: 4px; max-width: 100%; }
 .collection-name span { overflow-wrap: anywhere; }
+.collection-text { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .collection-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #337ecc; font: inherit; cursor: pointer; }
 .collection-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .collection-icon:disabled { cursor: not-allowed; opacity: .45; }

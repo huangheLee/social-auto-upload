@@ -20,7 +20,7 @@ const platforms = {
   },
   tencent: {
     works: 'https://channels.weixin.qq.com/platform/post/list',
-    collections: 'https://channels.weixin.qq.com/platform/post/list',
+    collections: 'https://channels.weixin.qq.com/platform/post/list?tab=collection',
     collectionMenu: '内容管理 → 合集管理',
   },
   baijiahao: {
