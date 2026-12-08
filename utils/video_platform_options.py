@@ -151,13 +151,16 @@ def publish_arguments(platform, values):
     if platform == "bilibili":
         if original in ORIGINALITY:
             argv.append(f"--originality={original}")
+        if original == "yes" and declaration == BILIBILI_REPOST:
+            declaration = NONE
         argv.append(f"--author-declaration={declaration}")
     return argv
 
 
 def bilibili_is_repost(originality, declaration, source):
-    if ((originality == "yes" and declaration == BILIBILI_REPOST)
-            or (originality == "no" and declaration == BILIBILI_NO_REPRINT)):
+    if originality == "yes":
+        return False
+    if originality == "no" and declaration == BILIBILI_NO_REPRINT:
         raise ValueError("哔哩哔哩的原创标识与创作声明中的自制或转载选项冲突")
     repost = originality == "no" or declaration == BILIBILI_REPOST
     if repost and not (source or "").strip():

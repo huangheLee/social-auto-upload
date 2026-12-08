@@ -351,6 +351,27 @@ Path(sys.argv[2]).write_text('{{"cookie_info": {{}}}}')
             self.assertEqual(season.call_args_list[0].args[0][-3:], ["season", "list", "--json"])
             self.assertEqual(season.call_args_list[1].args[0][-5:], ["season", "add", "8", "--vid", "BV1xx411c7mD"])
 
+    def test_bilibili_explicit_original_takes_precedence_over_saved_repost_declaration(self):
+        from utils.video_platform_options import BILIBILI_REPOST, platform_defaults, publish_arguments
+
+        options = {**platform_defaults("bilibili"), "originality": "yes", "author_declaration": BILIBILI_REPOST}
+        self.assertIn("--author-declaration=none", publish_arguments("bilibili", options))
+        with tempfile.TemporaryDirectory() as directory:
+            account = Path(directory) / "account.json"
+            account.touch()
+            request = sau_commands.bilibili.BilibiliVideoUploadRequest(
+                "creator", Path("demo.mp4"), "标题", "介绍", 249, [], 0,
+                originality="yes", author_declaration=BILIBILI_REPOST, source="旧转载来源",
+            )
+            with patch("sau_commands.bilibili.resolve_account_file", return_value=account), patch(
+                "sau_commands.bilibili.run_biliup_command",
+                return_value=SimpleNamespace(returncode=0, stdout="", stderr=None),
+            ) as upload:
+                asyncio.run(sau_commands.bilibili.upload_bilibili_video(request))
+            arguments = upload.call_args.args[0]
+            self.assertEqual(arguments[arguments.index("--copyright") + 1], "1")
+            self.assertNotIn("--source", arguments)
+
     def test_bilibili_can_add_a_video_before_the_public_archive_is_visible(self):
         with patch.object(collection, "read_biliup_cookies", return_value={"SESSDATA": "test", "bili_jct": "test"}), patch.object(
             collection.requests, "Session",

@@ -163,6 +163,8 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
     }
     declaration = request.author_declaration
     repost = bilibili_is_repost(request.originality, declaration, request.source)
+    if request.originality == "yes" and declaration == BILIBILI_REPOST:
+        declaration = NONE
     if repost:
         arguments.extend(["--copyright", "2", "--source", request.source.strip()])
     else:
@@ -176,7 +178,7 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         arguments.extend(["--dtime", str(int(request.publish_date.timestamp()))])
 
     section_id = collection_section(account_file, collection_name) if collection_name else None
-    print("Biliup 上传进程已启动，正在实时输出详细日志。", flush=True)
+    print(f"Biliup 上传进程已启动 · 投稿类型：{'转载' if repost else '自制'}。", flush=True)
     result = run_biliup_command(arguments)
     if result.returncode != 0:
         raise RuntimeError((result.stderr or result.stdout or "").strip() or "Bilibili upload failed")

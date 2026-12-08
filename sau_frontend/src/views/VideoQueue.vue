@@ -247,6 +247,7 @@ function queueReminderText(job) {
   return [
     job.admin_confirmation ? '请勿走开，发布需要管理员确认' : '',
     job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : '',
+    job.bilibili_originality ? '哔哩哔哩原创视频的作者声明会变更为自制' : '',
     isDouyinRunning(job) ? '发布过程中，如果在外部浏览器登录抖音创作者中心，可能导致发布失败' : '',
   ].filter(Boolean).join('　·　')
 }

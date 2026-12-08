@@ -930,6 +930,7 @@ class WebWorkspaceTests(unittest.TestCase):
             task, commands = thread.call_args.kwargs["args"][:2]
             self.assertEqual(commands[0][2][:2], ["bilibili", "upload-article"])
             self.assertIn("--originality=original", commands[0][2])
+            self.assertNotIn("bilibili_originality", response.get_json())
             task["temp"].cleanup()
 
     def test_multi_image_note_batch_checks_mode_body_and_images(self):
@@ -1236,6 +1237,8 @@ class WebWorkspaceTests(unittest.TestCase):
                 "config": json.dumps(config), "confirmed": "1", "video": (io.BytesIO(b"video"), "video.mp4"),
             })
             self.assertEqual(response.status_code, 202, response.get_json())
+            self.assertTrue(response.get_json()["bilibili_originality"])
+            self.assertTrue(self.client.get("/web/jobs").get_json()[0]["bilibili_originality"])
             [job] = jobs.values()
             commands = job["commands"]
             self.assertIn("--originality=yes", commands[0][2])

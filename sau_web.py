@@ -1779,13 +1779,16 @@ def snapshot(job_id, job, include_log=True, confirmation_preferences=None):
         response["admin_confirmation"] = any(
             confirmation_preferences[platform]["admin_confirmation"] == "yes" for platform in pending
         )
-    if any(
-        plan.get("platform") == "wechat"
-        and any(field.get("key") == "originality" and field.get("value") == "original"
-                for field in plan.get("fields", []))
-        for plan in job.get("publish_parameters", [])
-    ):
+    originality = {
+        (plan.get("platform"), field.get("value"))
+        for plan in job.get("publish_parameters") or []
+        for field in plan.get("fields", [])
+        if field.get("key") == "originality"
+    }
+    if ("wechat", "original") in originality:
         response["wechat_originality"] = True
+    if job["action"] == "upload-video" and ("bilibili", "yes") in originality:
+        response["bilibili_originality"] = True
     if job.get("origin"):
         response["origin"] = job["origin"]
     if job.get("cancel_requested") and job["state"] == "running":
