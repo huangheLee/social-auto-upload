@@ -1333,8 +1333,9 @@ class WebWorkspaceTests(unittest.TestCase):
             workspace = self.client.get(endpoint).get_json()
             [source] = workspace["platform_collections"]
             self.assertEqual(source["name"], "统一专题")
-            self.assertEqual({row["kind"] for row in workspace["mappings"]}, {"video", "note"})
-            self.assertEqual(len(workspace["mappings"]), 4)
+            self.assertEqual({row["kind"] for row in workspace["mappings"]}, {"shared"})
+            self.assertEqual(len(workspace["mappings"]), 2)
+            self.assertIn("旧合集 note", {row["name"] for row in workspace["account_collections"]})
             response = self.client.post(endpoint + "/account", headers=self.headers, json={
                 "platform": "douyin", "alias": "second", "kind": "video", "name": "第二账号专用",
             })
@@ -1356,10 +1357,61 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertIn("--collection=第二账号专用", commands["second"])
             self.assertEqual(self.client.delete(f"{endpoint}/account/{account_collection['id']}",
                                                 headers=self.headers).status_code, 204)
-            self.assertEqual(len(self.client.get(endpoint).get_json()["mappings"]), 3)
+            self.assertEqual(len(self.client.get(endpoint).get_json()["mappings"]), 1)
             self.assertEqual(self.client.delete(f"{endpoint}/platform/{source['id']}",
                                                 headers=self.headers).status_code, 204)
             self.assertEqual(self.client.get(endpoint).get_json()["platform_collections"], [])
+
+    def test_workspace_collection_types_and_shared_mapping(self):
+        from sau_web import workspace_video_collection
+
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            expected = {
+                "douyin": ("shared", ["video", "note"]), "kuaishou": ("shared", ["video", "note"]),
+                "xiaohongshu": ("shared", ["video", "note"]), "bilibili": ("independent", ["video", "note"]),
+                "tencent": ("video", ["video"]), "wechat": ("note", ["note"]), "youtube": ("none", []),
+            }
+            for platform in expected:
+                (cookies / f"{platform}_creator.json").touch()
+            catalog = {row["key"]: row for row in self.client.get("/web/catalog").get_json()}
+            preferences = {row["key"]: row for row in self.client.get("/web/video-platform-preferences").get_json()["platforms"]}
+            for platform, (mode, kinds) in expected.items():
+                self.assertEqual(preferences[platform]["collectionType"], mode)
+                self.assertEqual(catalog[platform]["collectionType"], mode)
+                self.assertEqual(catalog[platform]["collectionKinds"], kinds)
+            response = self.client.put("/web/video-platform-preferences/douyin", headers=self.headers,
+                                       json={**preferences["douyin"]["settings"], "enabled": "no"})
+            self.assertEqual(response.status_code, 200)
+            disabled = next(row for row in self.client.get("/web/catalog").get_json() if row["key"] == "douyin")
+            self.assertEqual((disabled["collectionType"], disabled["collectionKinds"]), ("none", []))
+
+            endpoint = "/web/collections/workspace"
+            source = self.client.post(endpoint + "/platform", headers=self.headers, json={"name": "专题"}).get_json()
+            mapping = {"platform_collection_id": source["id"], "alias": "creator"}
+
+            def save(platform, kind, name):
+                return self.client.put(endpoint + "/mapping", headers=self.headers, json={
+                    **mapping, "platform": platform, "kind": kind, "account_collection_name": name,
+                })
+
+            self.assertEqual(save("tencent", "note", "错误类型").status_code, 400)
+            self.assertEqual(save("wechat", "video", "错误类型").status_code, 400)
+            self.assertEqual(save("youtube", "video", "不支持合集").status_code, 400)
+            self.assertEqual(save("kuaishou", "note", "图文设置的合集").status_code, 204)
+            self.assertEqual(workspace_video_collection("专题", [("kuaishou", "creator")], [0]),
+                             {("kuaishou", "creator"): "图文设置的合集"})
+            self.assertEqual(save("kuaishou", "shared", "共用合集").status_code, 204)
+            self.assertEqual(save("bilibili", "video", "视频合集").status_code, 204)
+            self.assertEqual(save("bilibili", "note", "图文合集").status_code, 204)
+            state = self.client.get(endpoint).get_json()
+            self.assertEqual({(row["platform"], row["kind"]) for row in state["mappings"]},
+                             {("kuaishou", "shared"), ("bilibili", "video"), ("bilibili", "note")})
+            self.assertEqual(workspace_video_collection("专题", [("kuaishou", "creator"), ("bilibili", "creator")], [0]),
+                             {("kuaishou", "creator"): "共用合集", ("bilibili", "creator"): "视频合集"})
+            self.assertEqual(save("kuaishou", "video", None).status_code, 204)
+            self.assertFalse(any(row["platform"] == "kuaishou" for row in self.client.get(endpoint).get_json()["mappings"]))
 
     def test_grouped_platform_collections_and_cross_group_video_publish(self):
         from sau_accounts import record_login

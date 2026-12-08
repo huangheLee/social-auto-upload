@@ -5,6 +5,32 @@ import sqlite3
 
 from sau_accounts import account_database
 
+COLLECTION_TYPES = {
+    "douyin": "shared",
+    "kuaishou": "shared",
+    "xiaohongshu": "shared",
+    "bilibili": "independent",
+    "tencent": "video",
+    "wechat": "note",
+}
+COLLECTION_CONTENT_KINDS = {
+    "none": (), "video": ("video",), "note": ("note",),
+    "shared": ("video", "note"), "independent": ("video", "note"),
+}
+
+
+def collection_type(platform, enabled=True):
+    return COLLECTION_TYPES.get(platform, "none") if enabled else "none"
+
+
+def workspace_mapping_kind(platform, kind):
+    mode = collection_type(platform)
+    if mode == "shared" and kind in ("shared", "video", "note"):
+        return "shared"
+    if kind in COLLECTION_CONTENT_KINDS[mode]:
+        return kind
+    return None
+
 
 @contextmanager
 def collection_database(base):
@@ -87,13 +113,15 @@ def collection_workspace_database(base, accounts):
                 name TEXT PRIMARY KEY
             );
         """)
-        if not connection.execute("SELECT 1 FROM collection_workspace_migrations WHERE name = 'platform_collection_groups'").fetchone():
+        if not connection.execute("SELECT 1 FROM collection_workspace_migrations WHERE name = 'shared_collection_mappings'").fetchone():
             connection.execute("BEGIN IMMEDIATE")
             migrations = {row["name"] for row in connection.execute("SELECT name FROM collection_workspace_migrations")}
             if "legacy_collections" not in migrations:
                 migrate_collection_workspace(connection, accounts)
             if "platform_collection_groups" not in migrations:
                 migrate_platform_collection_groups(connection, accounts)
+            if "shared_collection_mappings" not in migrations:
+                migrate_shared_collection_mappings(connection)
             connection.commit()
         yield connection
 
@@ -186,3 +214,29 @@ def migrate_collection_workspace(connection, accounts):
                 connection.execute("INSERT INTO collection_mappings VALUES (?, ?, ?, ?, ?)",
                                    (collection_id, platform, alias, row["kind"], account_id))
     connection.execute("INSERT INTO collection_workspace_migrations VALUES ('legacy_collections')")
+
+
+def migrate_shared_collection_mappings(connection):
+    connection.execute("""
+        CREATE TABLE typed_collection_mappings (
+            platform_collection_id INTEGER NOT NULL REFERENCES platform_collections(id) ON DELETE CASCADE,
+            platform TEXT NOT NULL, alias TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('video', 'note', 'shared')),
+            account_collection_id INTEGER NOT NULL REFERENCES account_collections(id) ON DELETE CASCADE,
+            PRIMARY KEY (platform_collection_id, platform, alias, kind)
+        )
+    """)
+    shared_platforms = [platform for platform, mode in COLLECTION_TYPES.items() if mode == "shared"]
+    placeholders = ", ".join("?" for _ in shared_platforms)
+    # Keep the existing video choice if the old video and note mappings disagreed.
+    connection.execute(f"""
+        INSERT OR IGNORE INTO typed_collection_mappings
+        SELECT platform_collection_id, platform, alias,
+               CASE WHEN platform IN ({placeholders}) THEN 'shared' ELSE kind END,
+               account_collection_id
+        FROM collection_mappings
+        ORDER BY CASE kind WHEN 'video' THEN 0 ELSE 1 END
+    """, shared_platforms)
+    connection.execute("DROP TABLE collection_mappings")
+    connection.execute("ALTER TABLE typed_collection_mappings RENAME TO collection_mappings")
+    connection.execute("INSERT INTO collection_workspace_migrations VALUES ('shared_collection_mappings')")

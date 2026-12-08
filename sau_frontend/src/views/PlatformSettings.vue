@@ -31,7 +31,7 @@
                 {{ publicationRequirements[row.key] || '—' }}
               </span>
               <span v-else-if="field.key === 'collection_type'">
-                {{ row.settings.enabled === 'yes' ? (collectionTypes[row.key] || '无') : '无' }}
+                {{ row.settings.enabled === 'yes' ? (collectionTypeLabels[row.collectionType] || '无') : '无' }}
               </span>
               <el-tooltip v-else :content="settingTooltip(field.key, row.settings[field.key])" placement="top"
                 :disabled="!settingTooltip(field.key, row.settings[field.key])">
@@ -86,9 +86,8 @@ const multiDeviceTooltip = '在外部浏览器登录账号，将导致账号认�
 const confirmationTooltip = '发布最后一步需要人工确认'
 const loginVerificationTooltip = '登录操作需要多次验证，请保持耐心'
 const publicationRequirements = { kuaishou: '实名认证', bilibili: '答题转正' }
-const collectionTypes = {
-  douyin: '两者共用', kuaishou: '两者共用', xiaohongshu: '两者共用',
-  bilibili: '两者独立', tencent: '仅视频', wechat: '仅图文',
+const collectionTypeLabels = {
+  none: '无', video: '仅视频', note: '仅图文', independent: '两者独立', shared: '两者共用',
 }
 const mutedSettingValues = {
   allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],

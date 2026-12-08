@@ -41,7 +41,7 @@
         <el-table-column label="账号" prop="label" min-width="165" show-overflow-tooltip>
           <template #default="{ row }">{{ row.label || '—' }}</template>
         </el-table-column>
-        <el-table-column label="类型" width="136" class-name="mapping-type-column">
+        <el-table-column label="类型" width="152" class-name="mapping-type-column">
           <template #default="{ row }">
             <div v-if="row.kind" class="mapping-type">
               <span :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span>
@@ -118,7 +118,7 @@ import { platformCollectionLink, platformWorks, platformWorksMenu } from '../uti
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/collections/workspace'
 const config = { headers: { 'X-SAU-Web': '1' } }
-const kindLabels = { video: '视频', note: '图文' }
+const kindLabels = { video: '视频', note: '图文', shared: '两者共用' }
 const noMapping = 0
 const noMappingLabel = '无对应'
 const platformDraft = ref(null)
@@ -143,7 +143,8 @@ const groupAccounts = computed(() => accounts.value.filter(account => account.gr
   const platform = catalog.value.find(item => item.key === account.platform)
   if (!platform?.collectionKinds.length) return []
   return [{
-    ...account, kinds: platform.collectionKinds, key: JSON.stringify([account.platform, account.alias]),
+    ...account, kinds: platform.collectionType === 'shared' ? ['shared'] : platform.collectionKinds,
+    key: JSON.stringify([account.platform, account.alias]),
     label: `${account.remark || account.alias} · ${platform.label}`,
   }]
 }))

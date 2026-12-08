@@ -30,7 +30,10 @@ from werkzeug.exceptions import Forbidden
 
 from conf import BASE_DIR
 from sau_cli import build_parser
-from sau_collections import collection_database, collection_record, collection_workspace_database, platform_collection_kind
+from sau_collections import (
+    COLLECTION_CONTENT_KINDS, collection_database, collection_record, collection_type,
+    collection_workspace_database, platform_collection_kind, workspace_mapping_kind,
+)
 from sau_accounts import (
     CHECK_INTERVAL, LOGIN_GROUP_ENV, account_database, account_group_id, group_folder_names, grouped_cookie_path,
     record_check, record_login, record_login_in_alias_group, resolve_cookie_path, set_cookie_group,
@@ -306,6 +309,7 @@ def list_video_platform_preferences():
         fields=[{"key": key, "label": label} for key, (label, _) in VIDEO_PLATFORM_FIELDS.items()],
         platforms=[{
             "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
+            "collectionType": collection_type(platform),
             "settings": preferences[platform],
             "choices": {
                 field: [{"value": value, "label": field_labels.get(field, {}).get(value, VIDEO_OPTION_LABELS.get(value, value))}
@@ -443,7 +447,7 @@ def edit_workspace_collection(resource, entry_id=None):
                 ).lastrowid
             else:
                 platform, alias, kind = body.get("platform"), body.get("alias"), body.get("kind")
-                if (platform, alias) not in inventory or kind not in ("video", "note") or platform not in collection_platforms(kind):
+                if not isinstance(platform, str) or (platform, alias) not in inventory or workspace_mapping_kind(platform, kind) is None:
                     return jsonify(error="请选择已有账号和该账号支持的合集类型"), 400
                 entry_id = connection.execute("""
                     INSERT INTO account_collections (platform, alias, kind, name) VALUES (?, ?, ?, ?)
@@ -464,8 +468,9 @@ def save_workspace_collection_mapping():
     name = body.get("account_collection_name")
     platform, alias, kind = body.get("platform"), body.get("alias"), body.get("kind")
     inventory = account_inventory()
+    kind = workspace_mapping_kind(platform, kind) if isinstance(platform, str) else None
     if (type(source) is not int or (target is not None and type(target) is not int)
-            or (platform, alias) not in inventory or kind not in ("video", "note") or platform not in collection_platforms(kind)):
+            or (platform, alias) not in inventory or kind is None):
         return jsonify(error="请选择有效的合集和账号类型"), 400
     if name is not None and (
         target is not None or not isinstance(name, str) or not 1 <= len(name.strip()) <= 200 or "\x00" in name
@@ -797,12 +802,13 @@ def workspace_video_collection(selection, targets, groups):
         mappings = {
             (row["platform"], row["alias"]): row["name"]
             for row in connection.execute("""
-                SELECT m.platform, m.alias, p.group_id, c.name FROM collection_mappings m
+                SELECT m.platform, m.alias, m.kind, p.group_id, c.name FROM collection_mappings m
                 JOIN platform_collections p ON p.id = m.platform_collection_id
                 JOIN account_collections c ON c.id = m.account_collection_id
-                WHERE p.name = ? AND m.kind = 'video'
+                WHERE p.name = ? AND m.kind IN ('video', 'shared')
             """, (selection,))
             if requested.get((row["platform"], row["alias"])) == row["group_id"]
+            and row["kind"] == workspace_mapping_kind(row["platform"], "video")
         }
     if not mappings:
         raise ValueError("所选合集未关联任何当前发布账号")
@@ -823,7 +829,6 @@ def no_cache(response):
 @web.get("/catalog")
 def catalog():
     _, platforms = command_catalog()
-    collection_support = {kind: collection_platforms(kind) for kind in ("video", "note")}
     rules = stored_publish_rules()
     preferences = video_platform_preferences(platforms)
     wechat_source = preferences["wechat"]["source_declaration"]
@@ -834,7 +839,8 @@ def catalog():
         {
             "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
             "enabled": preferences[platform]["enabled"] == "yes",
-            "collectionKinds": [kind for kind, supported in collection_support.items() if platform in supported],
+            "collectionType": (mode := collection_type(platform, preferences[platform]["enabled"] == "yes")),
+            "collectionKinds": COLLECTION_CONTENT_KINDS[mode],
             "actions": [
                 {
                     "key": key, "label": ACTION_NAMES.get(key, key),

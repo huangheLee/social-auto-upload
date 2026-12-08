@@ -402,10 +402,12 @@ watch(availableCollectionNames, names => {
 })
 const mappedCollections = computed(() => {
   const names = new Map(accountCollections.value.map(row => [row.id, row.name]))
+  const videoMappingKinds = new Map(options.value.flatMap(platform => platform.collectionKinds.includes('video')
+    ? [[platform.key, platform.collectionType === 'shared' ? 'shared' : 'video']] : []))
   const sources = new Map(collections.value.filter(row => row.name === collectionName.value)
     .map(row => [row.id, row.group_id]))
   const targetGroups = new Map(targets.value.map(account => [accountKey(account), account.group_id]))
-  return new Map(collectionMappings.value.filter(row => row.kind === 'video' && sources.has(row.platform_collection_id)
+  return new Map(collectionMappings.value.filter(row => row.kind === videoMappingKinds.get(row.platform) && sources.has(row.platform_collection_id)
     && sources.get(row.platform_collection_id) === targetGroups.get(accountKey(row)))
     .map(row => [accountKey(row), names.get(row.account_collection_id)]))
 })
@@ -805,7 +807,10 @@ onActivated(async () => {
     const data = catalogResult.data
     options.value = data.filter(item => item.enabled !== false).flatMap(item => {
       const configuration = item.actions.find(action => action.key === 'upload-video')
-      return configuration ? [{ key: item.key, label: item.label, video: configuration }] : []
+      return configuration ? [{
+        key: item.key, label: item.label, video: configuration,
+        collectionType: item.collectionType, collectionKinds: item.collectionKinds || [],
+      }] : []
     })
     await refresh()
   } catch (cause) {
