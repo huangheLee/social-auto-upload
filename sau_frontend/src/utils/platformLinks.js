@@ -3,7 +3,7 @@
 const platforms = {
   douyin: {
     works: 'https://creator.douyin.com/creator-micro/content/manage',
-    collections: 'https://creator.douyin.com/creator-micro/content/manage',
+    collections: 'https://creator.douyin.com/creator-micro/content/collection/manage',
     collectionMenu: '内容管理 → 合集管理',
   },
   kuaishou: {
@@ -12,7 +12,7 @@ const platforms = {
   },
   bilibili: {
     works: 'https://member.bilibili.com/platform/upload-manager/article',
-    collections: 'https://member.bilibili.com/platform/upload-manager/article',
+    collections: 'https://member.bilibili.com/platform/upload-manager/ep',
     collectionMenu: '内容管理 → 合集管理',
   },
   xiaohongshu: {

@@ -21,6 +21,7 @@
                 <el-radio-button value="landscape">横屏</el-radio-button>
                 <el-radio-button value="portrait">竖屏</el-radio-button>
               </el-radio-group>
+              <el-alert v-if="error" class="publish-top-error" :title="error" type="error" show-icon :closable="false" />
               <el-button class="batch-submit" type="primary" size="large" native-type="submit"
                 :loading="submitting" :disabled="!canSubmit">
                 {{ busy ? '加入队列' : '批量发布' }}
@@ -256,8 +257,7 @@
           <small v-for="hint in sharedFieldHints" :key="hint.key" class="field-note">
             {{ hint.text }}
           </small>
-          <div v-if="error || progress || busy" class="publish-feedback">
-            <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
+          <div v-if="progress || busy" class="publish-feedback">
             <span v-if="progress" role="status">{{ progress }}</span>
             <span v-else-if="busy">{{ queueCount ? `有 ${queueCount} 个任务排队，新任务将排在队尾` : '新任务会在当前任务结束后开始' }}</span>
           </div>
@@ -867,6 +867,7 @@ onUnmounted(() => {
 .video-list-heading, .video-list-actions { display: flex; align-items: center; gap: 8px; }
 .video-list-heading { flex-wrap: wrap; }
 .video-list-actions { min-width: 0; max-width: 100%; margin-inline-start: auto; gap: clamp(14px, 1.5vw, 22px); overflow-x: auto; }
+.video-list-actions :deep(.publish-top-error) { width: min(360px, 32vw); flex: none; }
 .video-list-actions :deep(.el-radio-group), .video-list-actions .selected-video-count { flex: none; }
 h2 { margin: 0; font-size: 18px; font-weight: 700; }
 .field { display: grid; gap: 7px; min-width: 0; }
