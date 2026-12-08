@@ -1,71 +1,25 @@
 <template>
   <main class="collection-workspace">
-    <el-tabs v-model="activeTab" class="collection-tabs" aria-label="合集管理">
-      <el-tab-pane label="平台合集" name="platform" />
-      <el-tab-pane label="账号合集" name="account" />
-      <el-tab-pane label="合集映射" name="mapping" />
-    </el-tabs>
-
-    <el-tabs v-if="activeTab !== 'platform' && orderedGroups.length" v-model="groupId"
+    <el-tabs v-if="orderedGroups.length" v-model="groupId"
       class="collection-groups" aria-label="账号分组">
       <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
     </el-tabs>
 
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
-    <section v-if="activeTab === 'platform'" class="collection-panel" v-loading="loading" aria-label="平台合集列表">
-      <el-table :data="workspace.platform_collections" row-key="id" empty-text="暂无平台合集">
-        <el-table-column label="合集名称" prop="name" min-width="240" show-overflow-tooltip />
-        <el-table-column v-if="canManageSharedSettings" width="120" align="right">
-          <template #header>
-            <AddRowButton label="添加平台合集" :disabled="unavailable" @click="openEditor('platform')" />
-          </template>
-          <template #default="{ row }">
-            <el-button link type="primary" :disabled="unavailable" @click="openEditor('platform', row)">编辑</el-button>
-            <el-button link type="danger" :disabled="unavailable" @click="removeCollection('platform', row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </section>
-
-    <section v-else-if="activeTab === 'account'" class="collection-panel" v-loading="loading" aria-label="账号合集列表">
-      <div v-if="groupAccounts.length" class="collection-controls">
-        <label for="collection-account">账号</label>
-        <el-select id="collection-account" v-model="accountKey" placeholder="选择账号" filterable>
-          <el-option v-for="account in groupAccounts" :key="account.key" :value="account.key" :label="account.label" />
-        </el-select>
-        <a v-for="link in accountLinks" :key="link.href" :href="link.href" target="_blank" rel="noopener noreferrer"
-          class="collection-link" :title="link.menu">
-          <el-icon aria-hidden="true"><FolderOpened /></el-icon>{{ link.label }}
-        </a>
-      </div>
-      <el-table :data="selectedAccountCollections" row-key="id"
-        :empty-text="orderedGroups.length ? (selectedAccount ? '当前账号暂无合集' : '当前分组暂无可维护合集的账号') : '暂无账号分组'">
-        <el-table-column label="合集名称" prop="name" min-width="220" show-overflow-tooltip />
-        <el-table-column v-if="selectedAccount?.platform === 'bilibili'" label="类型" width="96">
-          <template #default="{ row }"><span :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span></template>
-        </el-table-column>
-        <el-table-column v-if="canManageSharedSettings" width="120" align="right">
-          <template #header>
-            <AddRowButton label="添加账号合集" :disabled="unavailable || !selectedAccount" @click="openEditor('account')" />
-          </template>
-          <template #default="{ row }">
-            <el-button link type="primary" :disabled="unavailable" @click="openEditor('account', row)">编辑</el-button>
-            <el-button link type="danger" :disabled="unavailable" @click="removeCollection('account', row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </section>
-
-    <section v-else class="collection-panel" v-loading="loading" aria-label="合集映射列表">
+    <section class="collection-panel" v-loading="loading" aria-label="合集映射列表">
       <div class="collection-controls">
         <label for="mapping-platform-collection">平台合集</label>
         <el-select id="mapping-platform-collection" v-model="sourceId" placeholder="选择平台合集" filterable
           no-data-text="请先添加平台合集">
           <el-option v-for="item in workspace.platform_collections" :key="item.id" :value="item.id" :label="item.name" />
         </el-select>
+        <div class="collection-manager-actions">
+          <el-button :disabled="unavailable" @click="platformManagerOpen = true">管理平台合集</el-button>
+          <el-button :disabled="unavailable" @click="accountManagerOpen = true">管理账号合集</el-button>
+        </div>
       </div>
       <el-table :data="mappingRows" row-key="key"
-        :empty-text="!sourceId ? '请选择要维护映射的平台合集' : '当前分组暂无可映射的账号'">
+        :empty-text="!workspace.platform_collections.length ? '暂无平台合集' : !orderedGroups.length ? '暂无账号分组' : '当前分组暂无可映射的账号'">
         <el-table-column label="账号" prop="label" min-width="200" show-overflow-tooltip />
         <el-table-column label="类型" width="88">
           <template #default="{ row }"><span :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span></template>
@@ -86,8 +40,61 @@
       </el-table>
     </section>
 
-    <el-dialog v-model="editorOpen" :title="editorTitle" width="min(480px, 92vw)"
-      :close-on-click-modal="false" :before-close="closeEditor">
+    <el-dialog v-model="platformManagerOpen" title="平台合集" width="min(640px, 94vw)"
+      append-to-body destroy-on-close :before-close="closeDialog">
+      <section class="collection-panel" aria-label="平台合集列表">
+        <el-table :data="workspace.platform_collections" row-key="id" empty-text="暂无平台合集" max-height="55dvh">
+          <el-table-column label="合集名称" prop="name" min-width="240" show-overflow-tooltip />
+          <el-table-column v-if="canManageSharedSettings" width="120" align="right">
+            <template #header>
+              <AddRowButton label="添加平台合集" :disabled="unavailable" @click="openEditor('platform')" />
+            </template>
+            <template #default="{ row }">
+              <el-button link type="primary" :disabled="unavailable" @click="openEditor('platform', row)">编辑</el-button>
+              <el-button link type="danger" :disabled="unavailable" @click="removeCollection('platform', row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
+    </el-dialog>
+
+    <el-dialog v-model="accountManagerOpen" title="账号合集" width="min(760px, 94vw)"
+      append-to-body destroy-on-close :before-close="closeDialog">
+      <el-tabs v-if="orderedGroups.length" v-model="groupId" class="collection-groups" aria-label="账号合集分组">
+        <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
+      </el-tabs>
+      <section class="collection-panel" aria-label="账号合集列表">
+        <div v-if="groupAccounts.length" class="collection-controls">
+          <label for="collection-account">账号</label>
+          <el-select id="collection-account" v-model="accountKey" placeholder="选择账号" filterable>
+            <el-option v-for="account in groupAccounts" :key="account.key" :value="account.key" :label="account.label" />
+          </el-select>
+          <a v-for="link in accountLinks" :key="link.href" :href="link.href" target="_blank" rel="noopener noreferrer"
+            class="collection-link" :title="link.menu">
+            <el-icon aria-hidden="true"><FolderOpened /></el-icon>{{ link.label }}
+          </a>
+        </div>
+        <el-table :data="selectedAccountCollections" row-key="id" max-height="50dvh"
+          :empty-text="orderedGroups.length ? (selectedAccount ? '当前账号暂无合集' : '当前分组暂无可维护合集的账号') : '暂无账号分组'">
+          <el-table-column label="合集名称" prop="name" min-width="220" show-overflow-tooltip />
+          <el-table-column v-if="selectedAccount?.platform === 'bilibili'" label="类型" width="96">
+            <template #default="{ row }"><span :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span></template>
+          </el-table-column>
+          <el-table-column v-if="canManageSharedSettings" width="120" align="right">
+            <template #header>
+              <AddRowButton label="添加账号合集" :disabled="unavailable || !selectedAccount" @click="openEditor('account')" />
+            </template>
+            <template #default="{ row }">
+              <el-button link type="primary" :disabled="unavailable" @click="openEditor('account', row)">编辑</el-button>
+              <el-button link type="danger" :disabled="unavailable" @click="removeCollection('account', row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
+    </el-dialog>
+
+    <el-dialog v-model="editorOpen" :title="editorTitle" width="min(480px, 92vw)" append-to-body
+      :close-on-click-modal="false" :before-close="closeDialog">
       <el-form label-position="top" :disabled="saving" @submit.prevent="saveCollection">
         <el-form-item v-if="draft.resource === 'account'" label="账号"><span>{{ draft.accountLabel }}</span></el-form-item>
         <el-form-item v-if="draft.resource === 'account' && draft.platform === 'bilibili'" label="合集类型">
@@ -111,7 +118,7 @@
 </template>
 
 <script setup>
-import { computed, onActivated, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
 import { FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
@@ -124,7 +131,8 @@ const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/collections/workspace'
 const config = { headers: { 'X-SAU-Web': '1' } }
 const kindLabels = { video: '视频', note: '图文' }
-const activeTab = ref('platform')
+const platformManagerOpen = ref(false)
+const accountManagerOpen = ref(false)
 const groupId = ref()
 const accountKey = ref('')
 const sourceId = ref()
@@ -217,6 +225,12 @@ onActivated(async () => {
   }
 })
 
+onDeactivated(() => {
+  editorOpen.value = false
+  platformManagerOpen.value = false
+  accountManagerOpen.value = false
+})
+
 function openEditor(resource, row) {
   const account = resource === 'account' ? selectedAccount.value : null
   actionError.value = ''
@@ -227,7 +241,7 @@ function openEditor(resource, row) {
   editorOpen.value = true
 }
 
-function closeEditor(done) {
+function closeDialog(done) {
   if (!saving.value) done()
 }
 
@@ -293,18 +307,17 @@ async function saveMapping(row, value) {
 </script>
 
 <style scoped>
-.collection-workspace { --collection-border: #e2e9f1; --collection-header: #f4f7fb; max-width: 1540px; min-width: 0; margin: 0 auto; }
-.collection-tabs :deep(.el-tabs__header) { margin-bottom: 14px; }
+.collection-workspace { max-width: 1540px; min-width: 0; margin: 0 auto; }
 .collection-groups { margin-bottom: 14px; }
 .collection-groups :deep(.el-tabs__header) { margin: 0; }
 .collection-groups :deep(.el-tabs__nav-wrap::after), .collection-groups :deep(.el-tabs__active-bar) { display: none; }
 .collection-groups :deep(.el-tabs__nav) { gap: 6px; }
 .collection-groups :deep(.el-tabs__nav .el-tabs__item) { height: 34px; padding-inline: 12px; border-radius: 7px; color: #56677a; }
 .collection-groups :deep(.el-tabs__item.is-active) { background: #eaf3fe; color: #174d87; font-weight: 600; }
-.collection-panel { border: 1px solid var(--collection-border); border-radius: 12px; overflow: hidden; background: #fff; }
+.collection-panel { --collection-border: #e2e9f1; border: 1px solid var(--collection-border); border-radius: 12px; overflow: hidden; background: #fff; }
 .collection-panel :deep(.el-table) {
   --el-table-border-color: var(--collection-border);
-  --el-table-header-bg-color: var(--collection-header);
+  --el-table-header-bg-color: #f4f7fb;
   --el-table-header-text-color: #1d2939;
   --el-table-row-hover-bg-color: #f4f8fe;
 }
@@ -314,6 +327,8 @@ async function saveMapping(row, value) {
 .collection-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; padding: 14px; }
 .collection-controls > label { font-size: 14px; font-weight: 600; }
 .collection-controls :deep(.el-select) { width: min(100%, 300px); }
+.collection-manager-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.collection-manager-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .collection-link { display: inline-flex; align-items: center; gap: 5px; color: #245b94; font-size: 13px; }
 .kind-label { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 12px; }
 .kind-label.video { background: #e8f2ff; color: #245b94; }
