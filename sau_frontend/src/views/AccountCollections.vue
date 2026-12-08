@@ -4,12 +4,25 @@
       <el-tab-pane label="视频" name="video" />
       <el-tab-pane label="图文" name="note" />
     </el-tabs>
+    <el-tabs v-if="orderedGroups.length" v-model="selectedGroupId" aria-label="账号分组">
+      <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
+    </el-tabs>
 
     <section class="collection-panel" v-loading="loading">
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-      <el-table :key="`${kind}:${visibleCollections.map(item => item.id).join(',')}`"
+      <el-table :key="`${kind}:${selectedGroupId}:${visibleCollections.map(item => item.id).join(',')}`"
         :data="accountTableRows" row-key="id" empty-text="暂无可关联的账号或平台">
         <el-table-column label="账号" min-width="230" fixed="left">
+          <template #header>
+            <span>账号</span>
+            <div v-if="collectionLinks.length" class="platform-collection-links">
+              <a v-for="{ platform, href, menu } in collectionLinks" :key="platform" class="platform-collection-link"
+                :href="href" target="_blank" rel="noopener noreferrer"
+                :title="collectionLinkLabel(platform, menu)" :aria-label="collectionLinkLabel(platform, menu)">
+                {{ platformLabel(platform) }}<el-icon aria-hidden="true"><Link /></el-icon>
+              </a>
+            </div>
+          </template>
           <template #default="{ row: account }">
             <div v-if="account.addRow" class="collection-name">
               <el-select v-if="addingPlatform" :ref="element => { newPlatformSelect = element }" filterable automatic-dropdown
@@ -27,7 +40,7 @@
                 @dragend="accountOrder.end" @keydown="accountOrder.keyboard($event, account.id)" />
               <div class="collection-account">
                 <span :title="account.alias">{{ account.label }}</span>
-                <small>{{ account.alias ? platformLabel(account.platform) : '暂无账号' }}</small>
+                <small>{{ platformLabel(account.platform) }}</small>
               </div>
               <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit"
                 :aria-label="`修改${platformLabel(account.platform)}合集选项`"
@@ -62,13 +75,7 @@
           </template>
           <template #default="{ row: account }">
             <div v-if="!account.addRow" class="collection-name">
-              <a v-if="collectionLinks[account.platform]" class="platform-collection-link"
-                :href="collectionLinks[account.platform].href" target="_blank" rel="noopener noreferrer"
-                :title="collectionLinkLabel(account.platform)"
-                :aria-label="`${item.mappings[account.platform] || '未关联'}，${collectionLinkLabel(account.platform)}`">
-                <span>{{ item.mappings[account.platform] || '未关联' }}</span><el-icon><Link /></el-icon>
-              </a>
-              <span v-else :class="{ 'unlinked-collection': !item.mappings[account.platform] }">
+              <span :class="{ 'unlinked-collection': !item.mappings[account.platform] }">
                 {{ item.mappings[account.platform] || '未关联' }}
               </span>
               <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit"
@@ -153,6 +160,10 @@ const collections = ref([])
 const platformOptions = ref([])
 const catalog = ref([])
 const accounts = ref([])
+const groups = ref([])
+const selectedGroupId = ref()
+const orderedGroups = useListOrder('account-groups', groups, group => group.id).items
+const groupAccounts = computed(() => accounts.value.filter(account => account.group_id === selectedGroupId.value))
 const loading = ref(true)
 const saving = ref(false)
 const loadError = ref('')
@@ -173,7 +184,8 @@ const collectionOrder = useListOrder(() => `collections:${kind.value}`,
   computed(() => collections.value.filter(row => row.kind === kind.value)), row => row.id)
 const visibleCollections = collectionOrder.items
 const addingRow = computed(() => newRow.value?.kind === kind.value)
-const addingPlatform = computed(() => platformPicker.value?.kind === kind.value)
+const addingPlatform = computed(() => platformPicker.value?.kind === kind.value
+  && platformPicker.value.groupId === selectedGroupId.value)
 const visibleOptions = computed(() => platformOptions.value.filter(row => row.kind === kind.value))
 const eligiblePlatforms = computed(() => catalog.value.filter(platform => platform.actions.some(action =>
   kind.value === 'video'
@@ -184,20 +196,20 @@ const configuredPlatforms = computed(() => [...new Set([
   ...visibleOptions.value.map(row => row.platform),
   ...visibleCollections.value.flatMap(row => Object.keys(row.mappings)),
 ])])
-const accountRows = computed(() => configuredPlatforms.value.flatMap(platform => {
-  const matches = accounts.value.filter(account => account.platform === platform)
-  if (!matches.length) return [{ id: platform, platform, label: platformLabel(platform) }]
-  return matches.map(account => ({
+const accountRows = computed(() => configuredPlatforms.value.flatMap(platform => groupAccounts.value
+  .filter(account => account.platform === platform)
+  .map(account => ({
     ...account, id: JSON.stringify([platform, account.alias]), label: account.remark || account.alias,
   }))
-}))
-const accountOrder = useListOrder(() => `collection-accounts:${kind.value}`, accountRows, account => account.id)
-const orderedAccounts = accountOrder.items
-const collectionLinks = computed(() => Object.fromEntries(
-  configuredPlatforms.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
 ))
+const accountOrder = useListOrder(() => `collection-accounts:${kind.value}:${selectedGroupId.value}`, accountRows, account => account.id)
+const orderedAccounts = accountOrder.items
+const collectionLinks = computed(() => [...new Set(orderedAccounts.value.map(account => account.platform))].flatMap(platform => {
+  const link = platformCollectionLink(platform, kind.value)
+  return link ? [{ platform, ...link }] : []
+}))
 const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform =>
-  accounts.value.some(account => account.platform === platform.key)
+  groupAccounts.value.some(account => account.platform === platform.key)
   && !configuredPlatforms.value.includes(platform.key),
 ))
 const accountTableRows = computed(() => canManageSharedSettings.value
@@ -208,8 +220,7 @@ function platformLabel(key) {
   return catalog.value.find(platform => platform.key === key)?.label || key
 }
 
-function collectionLinkLabel(platform) {
-  const { menu } = collectionLinks.value[platform]
+function collectionLinkLabel(platform, menu) {
   return `打开${platformLabel(platform)}合集列表${menu ? `（${menu}）` : ''}，在新标签页打开`
 }
 
@@ -271,7 +282,7 @@ async function submitRow(event) {
 }
 
 async function showPlatformPicker() {
-  platformPicker.value = { kind: kind.value }
+  platformPicker.value = { kind: kind.value, groupId: selectedGroupId.value }
   await nextTick()
   newPlatformSelect.value?.focus()
 }
@@ -409,7 +420,7 @@ async function remove(row) {
 async function removePlatform(platform) {
   const selectedKind = kind.value
   try {
-    await ElMessageBox.confirm(`从当前合集列表移除「${platformLabel(platform)}」，并清除其合集选项及关联？`, '移除平台', {
+    await ElMessageBox.confirm(`清除「${platformLabel(platform)}」在当前合集类型中的平台配置和关联？这会影响所有分组。`, '移除平台', {
       type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
     })
   } catch {
@@ -436,6 +447,13 @@ onMounted(async () => {
       axios.get(api + '/account-maintenance'),
     ])
     accounts.value = maintenance.data.accounts
+    groups.value = [
+      ...(maintenance.data.allow_ungrouped === false ? [] : [{ id: 0, name: '未分组' }]),
+      ...maintenance.data.groups,
+    ]
+    selectedGroupId.value = orderedGroups.value.find(group =>
+      accounts.value.some(account => account.group_id === group.id),
+    )?.id ?? orderedGroups.value[0]?.id
     catalog.value = platforms.data
     collections.value = saved.data
     platformOptions.value = options.data
@@ -465,6 +483,7 @@ onMounted(async () => {
 .collection-name:hover .collection-icon, .collection-name:focus-within .collection-icon { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .collection-name .collection-icon { opacity: 1; pointer-events: auto; } }
 .dialog-actions { display: flex; justify-content: flex-end; }
+.platform-collection-links { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 12px; }
 .platform-collection-link { display: inline-flex; align-items: center; gap: 4px; color: var(--el-color-primary-dark-2); }
 .platform-collection-link:hover { text-decoration: underline; }
 .unlinked-collection { color: #66758a; }
