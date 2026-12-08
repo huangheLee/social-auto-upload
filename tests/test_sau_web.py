@@ -1215,7 +1215,7 @@ class WebWorkspaceTests(unittest.TestCase):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
             cookies = Path(directory) / "cookies"
             cookies.mkdir()
-            for platform in ("tencent", "wechat", "bilibili"):
+            for platform in ("tencent", "wechat", "bilibili", "xiaohongshu"):
                 (cookies / f"{platform}_creator.json").touch()
             endpoint = "/web/collections/accounts"
 
@@ -1227,7 +1227,10 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(save("wechat", ["video"]).status_code, 400)
             self.assertEqual(save("tencent", ["video"]).status_code, 200)
             self.assertEqual(save("wechat", ["note"]).status_code, 200)
-            self.assertEqual(save("bilibili", ["video", "note"]).status_code, 200)
+            self.assertEqual(save("bilibili", ["video", "note"]).status_code, 400)
+            self.assertEqual(save("bilibili", ["video"]).status_code, 200)
+            self.assertEqual(save("bilibili", ["note"]).get_json()["kinds"], ["note"])
+            self.assertEqual(save("xiaohongshu", ["video", "note"]).status_code, 200)
             options = "/web/collections/platform-options"
             response = self.client.put(options + "/video/tencent", json={"names": ["合集"]}, headers=self.headers)
             self.assertEqual(response.status_code, 200)
@@ -1236,7 +1239,7 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(self.client.get(options).get_json(),
                              [{"kind": "shared", "platform": "tencent", "names": ["合集"]}])
             self.assertEqual({row["platform"]: row["kinds"] for row in self.client.get(endpoint).get_json()}, {
-                "tencent": [], "wechat": ["note"], "bilibili": ["video", "note"],
+                "tencent": [], "wechat": ["note"], "bilibili": ["note"], "xiaohongshu": ["video", "note"],
             })
 
     def test_platform_collection_options_share_legacy_names_except_bilibili(self):

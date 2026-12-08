@@ -99,7 +99,11 @@
           </el-select>
         </el-form-item>
         <el-form-item v-if="accountDraft.id" label="合集类型">
-          <el-checkbox-group v-model="accountDraft.kinds">
+          <el-radio-group v-if="accountDraft.platform === 'bilibili'" :model-value="accountDraft.kinds[0] ?? ''"
+            aria-label="合集类型" @update:model-value="kind => { accountDraft.kinds = [kind] }">
+            <el-radio v-for="kind in accountDraft.supportedKinds" :key="kind" :value="kind">{{ kindLabels[kind] }}</el-radio>
+          </el-radio-group>
+          <el-checkbox-group v-else v-model="accountDraft.kinds">
             <el-checkbox v-for="kind in accountDraft.supportedKinds" :key="kind" :value="kind"
               :disabled="accountDraft.supportedKinds.length === 1">{{ kindLabels[kind] }}</el-checkbox>
           </el-checkbox-group>
@@ -333,8 +337,8 @@ function showAccountPicker() {
 function selectAccount(id) {
   const account = availableAccounts.value.find(item => item.id === id)
   if (!account) return
-  const { supportedKinds } = account
-  accountDraft.value = { id, supportedKinds, kinds: supportedKinds.length === 1 ? [...supportedKinds] : [] }
+  const { platform, supportedKinds } = account
+  accountDraft.value = { id, platform, supportedKinds, kinds: supportedKinds.length === 1 ? [...supportedKinds] : [] }
 }
 
 async function addAccount() {

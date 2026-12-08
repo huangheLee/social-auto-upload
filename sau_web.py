@@ -404,6 +404,8 @@ def save_collection_account():
             or alias not in account_aliases(platform)):
         return jsonify(error="请选择已有账号和该平台支持的合集类型"), 400
     kinds = list(dict.fromkeys(kinds))
+    if platform == "bilibili" and len(kinds) > 1:
+        return jsonify(error="哔哩哔哩的合集类型只能选择视频或图文中的一种"), 400
     with collection_database(BASE_DIR) as connection:
         connection.execute("""
             INSERT INTO collection_accounts (platform, alias, kinds) VALUES (?, ?, ?)
