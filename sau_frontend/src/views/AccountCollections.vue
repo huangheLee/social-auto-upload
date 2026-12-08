@@ -72,9 +72,10 @@
         </el-table-column>
         <el-table-column label="账号合集" min-width="210">
           <template #default="{ row }">
-            <el-select v-if="canManageSharedSettings" class="mapping-select" :model-value="row.targetId" filterable clearable
+            <el-select v-if="canManageSharedSettings" class="mapping-select" :model-value="row.targetId"
+              filterable clearable allow-create default-first-option
               :aria-label="`${row.label} ${kindLabels[row.kind]}合集`" :disabled="unavailable"
-              placeholder="未映射" no-data-text="请先在「账号合集」中录入" @change="saveMapping(row, $event)">
+              placeholder="选择或输入已有合集名称" no-data-text="输入平台上已有的合集名，按回车添加" @change="saveMapping(row, $event)">
               <el-option v-for="item in row.options" :key="item.id" :value="item.id" :label="item.name" />
             </el-select>
             <span v-else>{{ row.options.find(item => item.id === row.targetId)?.name || '未映射' }}</span>
@@ -264,13 +265,15 @@ async function removeCollection(resource, row) {
   }
 }
 
-async function saveMapping(row, targetId) {
+async function saveMapping(row, value) {
   if (saving.value) return
   const platformCollectionId = sourceId.value
   saving.value = true
   try {
     await axios.put(endpoint + '/mapping', {
-      platform_collection_id: platformCollectionId, account_collection_id: targetId || null,
+      platform_collection_id: platformCollectionId,
+      account_collection_id: typeof value === 'number' ? value : null,
+      account_collection_name: typeof value === 'string' ? value.trim() || null : null,
       platform: row.platform, alias: row.alias, kind: row.kind,
     }, config)
     await refreshWorkspace()

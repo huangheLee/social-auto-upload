@@ -428,24 +428,39 @@ def save_workspace_collection_mapping():
     if not isinstance(body, dict):
         return jsonify(error="合集映射无效"), 400
     source, target = body.get("platform_collection_id"), body.get("account_collection_id")
+    name = body.get("account_collection_name")
     platform, alias, kind = body.get("platform"), body.get("alias"), body.get("kind")
     inventory = account_inventory()
     if (type(source) is not int or (target is not None and type(target) is not int)
             or (platform, alias) not in inventory or kind not in ("video", "note") or platform not in collection_platforms(kind)):
         return jsonify(error="请选择有效的合集和账号类型"), 400
+    if name is not None and (
+        target is not None or not isinstance(name, str) or not 1 <= len(name.strip()) <= 200 or "\x00" in name
+    ):
+        return jsonify(error="请填写 1–200 个字符的账号合集名称"), 400
     with collection_workspace_database(BASE_DIR, inventory) as connection:
         connection.execute("BEGIN IMMEDIATE")
         key = (source, platform, alias, kind)
-        if target is None:
+        if target is None and name is None:
             connection.execute("""
                 DELETE FROM collection_mappings WHERE platform_collection_id = ? AND platform = ? AND alias = ? AND kind = ?
             """, key)
             return "", 204
         if not connection.execute("SELECT 1 FROM platform_collections WHERE id = ?", (source,)).fetchone():
             return jsonify(error="平台合集已删除"), 404
-        if not connection.execute("""
+        account_kind = platform_collection_kind(kind, platform)
+        if name is not None:
+            details = (platform, alias, account_kind, name.strip())
+            connection.execute("""
+                INSERT INTO account_collections (platform, alias, kind, name) VALUES (?, ?, ?, ?)
+                ON CONFLICT (platform, alias, kind, name) DO NOTHING
+            """, details)
+            target = connection.execute("""
+                SELECT id FROM account_collections WHERE platform = ? AND alias = ? AND kind = ? AND name = ?
+            """, details).fetchone()["id"]
+        elif not connection.execute("""
             SELECT 1 FROM account_collections WHERE id = ? AND platform = ? AND alias = ? AND kind = ?
-        """, (target, platform, alias, platform_collection_kind(kind, platform))).fetchone():
+        """, (target, platform, alias, account_kind)).fetchone():
             return jsonify(error="请选择该账号对应类型的合集"), 400
         connection.execute("""
             INSERT INTO collection_mappings VALUES (?, ?, ?, ?, ?)

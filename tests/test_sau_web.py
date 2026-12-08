@@ -1211,6 +1211,26 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("分组已变化", response.get_json()["error"])
 
+    def test_collection_workspace_can_record_named_account_collection_from_mapping(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            (cookies / "kuaishou_creator.json").touch()
+            endpoint = "/web/collections/workspace"
+            source = self.client.post(endpoint + "/platform", headers=self.headers, json={"name": "统一专题"}).get_json()
+            link = {"platform_collection_id": source["id"], "platform": "kuaishou", "alias": "creator",
+                    "kind": "video", "account_collection_name": " 杨勋03 "}
+            self.assertEqual(self.client.put(endpoint + "/mapping", headers=self.headers,
+                                             json={**link, "platform_collection_id": source["id"] + 1}).status_code, 404)
+            self.assertEqual(self.client.get(endpoint).get_json()["account_collections"], [])
+            for _ in range(2):
+                self.assertEqual(self.client.put(endpoint + "/mapping", headers=self.headers, json=link).status_code, 204)
+            result = self.client.get(endpoint).get_json()
+            [account_collection] = result["account_collections"]
+            self.assertEqual(account_collection["name"], "杨勋03")
+            self.assertEqual(account_collection["kind"], "shared")
+            self.assertEqual(result["mappings"][0]["account_collection_id"], account_collection["id"])
+
     def test_collection_workspace_migrates_names_and_resolves_video_by_account(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), \
                 patch.dict(jobs, clear=True), patch("sau_web.start_next_publish_batch"):
