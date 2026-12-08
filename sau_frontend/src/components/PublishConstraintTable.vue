@@ -18,7 +18,7 @@
           <thead>
           <tr>
             <th scope="col">{{ group.key === 'author' || group.key === 'collection' ? '平台取值' : '发布字段' }}</th>
-            <th v-if="isVideoDeclarationTable && group.key === 'author'" scope="col">启用</th>
+            <th v-if="isVideoDeclarationTable && group.key === 'author'" scope="col" class="declaration-enabled-cell">启用</th>
             <th v-for="platform in platforms" :key="platform.key" scope="col">{{ platform.label }}</th>
           </tr>
         </thead>
@@ -50,7 +50,7 @@
                 @click="editRow(group.key, entry.collection, true)">编辑合集</el-button>
             </th>
             <td v-if="isVideoDeclarationTable && group.key === 'author'" class="declaration-enabled-cell">
-              <el-switch :model-value="entry.enabled" :disabled="!canManageSharedSettings || saving"
+              <el-switch size="small" :model-value="entry.enabled" :disabled="!canManageSharedSettings || saving"
                 :aria-label="`${entry.sourceLabel}启用`"
                 @change="setVideoDeclarationEnabled(entry.key, $event)" />
             </td>
@@ -675,7 +675,7 @@ const rows = computed(() => {
 .constraint-table th:first-child { min-width: 160px; }
 .constraint-table thead th, .section-heading { background: var(--el-fill-color-light); }
 .declaration-disabled { color: var(--el-text-color-placeholder); background: var(--el-fill-color-lighter); }
-.declaration-enabled-cell { width: 72px; min-width: 72px !important; vertical-align: middle !important; }
+.constraint-table .declaration-enabled-cell { width: 40px; min-width: 40px; padding-inline: 8px; vertical-align: middle; text-align: center; white-space: nowrap; }
 .section-heading > div { display: flex; align-items: center; gap: 12px; }
 .constraint-text { background: #eff6ff; }
 .author-mapping-cell { display: flex; align-items: center; gap: 4px; min-height: 24px; }

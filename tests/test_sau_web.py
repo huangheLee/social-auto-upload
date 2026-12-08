@@ -886,6 +886,36 @@ class WebWorkspaceTests(unittest.TestCase):
                 response = self.client.put(f"{endpoint}/douyin", headers=self.headers, json=legacy)
                 self.assertEqual(response.get_json()["admin_confirmation"], "yes")
 
+    def test_publish_queue_login_warning_only_applies_to_running_restricted_platforms(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            history = {"batch": {
+                "platform": "douyin", "action": "upload-video", "state": "running", "code": None,
+                "temp": SimpleNamespace(name=directory), "log": deque(),
+                "targets": [{"platform": "douyin", "alias": "one", "state": "running"},
+                            {"platform": "kuaishou", "alias": "two", "state": "queued"}],
+                "publish_commands": [("douyin", "one", ["douyin", "upload-video"]),
+                                     ("kuaishou", "two", ["kuaishou", "upload-video"])],
+            }}
+            endpoint = "/web/video-platform-preferences"
+            with patch("sau_web.jobs", history):
+                settings = {row["key"]: row["settings"] for row in self.client.get(endpoint).get_json()["platforms"]}
+
+                def set_multi_device(platform, value):
+                    result = self.client.put(f"{endpoint}/{platform}", headers=self.headers,
+                                             json={**settings[platform], "multi_device_online": value})
+                    self.assertEqual(result.status_code, 200)
+
+                def restricted():
+                    return self.client.get("/web/jobs").get_json()[0]["restricted_login_platforms"]
+
+                set_multi_device("kuaishou", "no")
+                self.assertEqual(restricted(), [])
+                set_multi_device("douyin", "no")
+                self.assertEqual(restricted(), ["douyin"])
+                set_multi_device("douyin", "yes")
+                history["batch"]["targets"][1]["state"] = "running"
+                self.assertEqual(restricted(), ["kuaishou"])
+
     def test_platform_enabled_setting_is_exposed_in_catalog_and_preserved_by_legacy_updates(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
             endpoint = "/web/video-platform-preferences"

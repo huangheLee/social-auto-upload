@@ -1760,7 +1760,7 @@ def pending_confirmation_platforms(job):
             and ("targets" not in job or (platform, alias) in pending)}
 
 
-def snapshot(job_id, job, include_log=True, confirmation_preferences=None):
+def snapshot(job_id, job, include_log=True, platform_preferences=None):
     directory = Path(job["temp"].name)
     artifacts = []
     if job["state"] not in {"running", "queued"}:
@@ -1774,11 +1774,17 @@ def snapshot(job_id, job, include_log=True, confirmation_preferences=None):
     }
     pending = pending_confirmation_platforms(job)
     if pending:
-        if confirmation_preferences is None:
-            confirmation_preferences = video_platform_preferences(pending)
+        if platform_preferences is None:
+            platform_preferences = video_platform_preferences(pending)
         response["admin_confirmation"] = any(
-            confirmation_preferences[platform]["admin_confirmation"] == "yes" for platform in pending
+            platform_preferences[platform]["admin_confirmation"] == "yes" for platform in pending
         )
+        if job["state"] == "running":
+            running = {target["platform"] for target in job.get("targets", [job]) if target["state"] == "running"}
+            response["restricted_login_platforms"] = sorted(
+                platform for platform in pending & running
+                if platform_preferences[platform].get("multi_device_online") == "no"
+            )
     originality = {
         (plan.get("platform"), field.get("value"))
         for plan in job.get("publish_parameters") or []
@@ -1827,7 +1833,7 @@ def job_collection():
             visible = [(key, job) for key, job in history if job_visibility(job)]
             pending = set().union(*(pending_confirmation_platforms(job) for _, job in visible))
             preferences = video_platform_preferences(pending) if pending else {}
-            return jsonify([snapshot(key, job, include_log=False, confirmation_preferences=preferences)
+            return jsonify([snapshot(key, job, include_log=False, platform_preferences=preferences)
                             for key, job in visible])
     if request.headers.get("X-SAU-Web") != "1":
         abort(403)

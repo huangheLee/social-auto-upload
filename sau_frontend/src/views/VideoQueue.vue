@@ -248,7 +248,8 @@ function queueReminderText(job) {
     job.admin_confirmation ? '请勿走开，发布需要管理员确认' : '',
     job.wechat_originality ? '原创校验失败时，将按非原创继续发布' : '',
     job.bilibili_originality ? '哔哩哔哩原创视频的作者声明会变更为自制' : '',
-    isDouyinRunning(job) ? '发布过程中，如果在外部浏览器登录抖音创作者中心，可能导致发布失败' : '',
+    ...(job.restricted_login_platforms || []).map(platform =>
+      `发布过程中，如果在外部浏览器登录${platformLabel(platform)}创作者中心，可能导致发布失败`),
   ].filter(Boolean).join('　·　')
 }
 
@@ -287,12 +288,6 @@ watch(orderedHistory, async () => {
 onBeforeUnmount(() => reminderResizeObserver?.disconnect())
 
 function platformLabel(key) { return labels.value[key] || key }
-function isDouyinRunning(job) {
-  if (kind.value !== 'video' || job.state !== 'running') return false
-  const targets = job.targets?.length ? job.targets.filter(target => target.state === 'running') : [job]
-  return targets.some(target => target.platform === 'douyin')
-}
-
 function formatDuration(seconds) {
   if (!seconds) return '时长未知'
   const total = Math.floor(seconds)
