@@ -22,6 +22,6 @@ systemctl --user enable --now sau-restart-worker.service
 
 将 Docker Hub 的 `library/node:22.21.1-bookworm` 和 `library/python:3.10.19-bookworm` 同步到同一命名空间下的 `node` 和 `python` 仓库。在 `.env` 将 `SAU_BUILD_ACR_NAMESPACE` 设置为这个命名空间的名称，例如 `base`。部署账号需能拉取这两个仓库的镜像。[阿里云 ACR 制品订阅](https://help.aliyun.com/zh/acr/user-guide/subscribe-to-image-tags)
 
-未配置 ACR 命名空间时，可以用 `SAU_BUILD_NODE_IMAGE` 和 `SAU_BUILD_PYTHON_IMAGE` 分别指定完整镜像地址，也可以沿用 Dockerfile 中的腾讯云内网镜像地址。腾讯云镜像源需要构建服务器具备内网访问权限。[腾讯云镜像加速文档](https://cloud.tencent.com/document/practice/1207/45596)
+未配置 ACR 命名空间时，Dockerfile 默认从 Amazon ECR Public 拉取这两个 Docker 官方镜像。若旧的 `.env` 中仍有指向 `mirror.ccs.tencentyun.com` 的 `SAU_BUILD_NODE_IMAGE` 或 `SAU_BUILD_PYTHON_IMAGE`，移除这两项即可使用默认值。也可以为它们指定服务器能访问的完整镜像地址。[Docker 官方镜像在 Amazon ECR Public 的发布说明](https://aws.amazon.com/blogs/containers/docker-official-images-now-available-on-amazon-elastic-container-registry-public/)
 
 配置后用 `docker compose build web` 验证构建。

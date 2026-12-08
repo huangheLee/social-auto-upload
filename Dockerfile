@@ -1,7 +1,7 @@
 ARG SAU_BUILD_ACR_REGISTRY=registry-vpc.cn-hangzhou.aliyuncs.com
 ARG SAU_BUILD_ACR_NAMESPACE=
-ARG SAU_BUILD_NODE_IMAGE=mirror.ccs.tencentyun.com/library/node:22.21.1-bookworm
-ARG SAU_BUILD_PYTHON_IMAGE=mirror.ccs.tencentyun.com/library/python:3.10.19-bookworm
+ARG SAU_BUILD_NODE_IMAGE=public.ecr.aws/docker/library/node:22.21.1-bookworm
+ARG SAU_BUILD_PYTHON_IMAGE=public.ecr.aws/docker/library/python:3.10.19-bookworm
 ARG ACR_NODE_IMAGE=${SAU_BUILD_ACR_NAMESPACE:+${SAU_BUILD_ACR_REGISTRY}/${SAU_BUILD_ACR_NAMESPACE}/node:22.21.1-bookworm}
 ARG ACR_PYTHON_IMAGE=${SAU_BUILD_ACR_NAMESPACE:+${SAU_BUILD_ACR_REGISTRY}/${SAU_BUILD_ACR_NAMESPACE}/python:3.10.19-bookworm}
 
