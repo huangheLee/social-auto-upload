@@ -1837,6 +1837,8 @@ def snapshot(job_id, job, include_log=True, platform_preferences=None):
         "state": job["state"], "code": job["code"], "artifacts": artifacts,
         "created_at": job.get("created_at"),
     }
+    if "batch_id" in job:
+        response["batch_id"] = job["batch_id"]
     pending = pending_confirmation_platforms(job)
     if pending:
         if platform_preferences is None:
@@ -2605,6 +2607,7 @@ def submit_note_batch():
         prepared = prepare_publish_jobs({
             **job_owner(config["groups"]),
             "action": "publish-note", "state": "queued", "code": None,
+            "batch_id": uuid4().hex,
             "created_at": time(), "title": config["title"].strip(), "attachments": [], "temp": temp,
             "log": deque(["服务器已接收图文发布任务。\n"], maxlen=TASK_LOG_LINES),
         }, commands, directories, config["groups"])
@@ -2638,6 +2641,7 @@ def submit_video_batch():
     if request.form.get("confirmed") != "1":
         return jsonify(error="请确认发布范围"), 400
     prepared = []
+    batch_id = uuid4().hex
     created_at = time()
     directories = []
     row_number = None
@@ -2729,7 +2733,7 @@ def submit_video_batch():
             prepared.extend(prepare_publish_jobs({
                 **job_owner(config["groups"]),
                 "action": "upload-video", "state": "queued", "code": None,
-                "created_at": created_at,
+                "batch_id": batch_id, "created_at": created_at,
                 "title": video_config["shared"]["title"], "author": author.strip(),
                 "description": video_config["shared"].get("desc", ""),
                 "duration": duration, "video_path": video_path,

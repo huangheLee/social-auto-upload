@@ -10,7 +10,8 @@
     <p v-if="!history.length && !loading && !loadError" class="queue-empty">暂无发布任务</p>
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <el-alert v-if="queueError" :title="queueError" type="error" show-icon :closable="false" />
-    <article v-for="job in orderedHistory" :key="job.id" class="queue-card"
+    <article v-for="{ job, startsBatch, worksLinks } in queueRows" :key="job.id" class="queue-card"
+      :class="{ 'starts-batch': startsBatch }"
       :aria-label="job.title || '发布任务'">
       <header class="queue-card-header">
         <div class="queue-card-title-row">
@@ -63,6 +64,11 @@
               :loading="retrying.has(job.id)" :disabled="!job.can_retry"
               :title="job.can_retry ? '重新加入发布队列' : '此任务没有可重试的发布参数'"
               @click="openRetry(job)">重试</el-button>
+            <el-button v-for="link in worksLinks" :key="link.platform" tag="a" :href="link.href"
+              target="_blank" rel="noopener noreferrer" :title="`打开${platformLabel(link.platform)}作品列表`"
+              type="primary" size="small" plain>
+              {{ worksLinks.length > 1 ? `去查看${platformLabel(link.platform)}` : '去查看' }}
+            </el-button>
             <el-button v-if="!['queued', 'running'].includes(job.state)" type="danger" size="small" plain
               :loading="deleting === job.id" @click="deleteJob(job)">删除记录</el-button>
             <el-tag :type="stateColors[job.state] || 'info'" size="small" effect="light">
@@ -171,6 +177,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import CopyLogButton from '../components/CopyLogButton.vue'
 import TaskBrowser from '../components/TaskBrowser.vue'
 import { copyText } from '../utils/copyText'
+import { platformWorks } from '../utils/platformLinks'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const jobs = ref([])
@@ -242,6 +249,27 @@ const orderedHistory = computed(() => [
   ...history.value.filter(job => job.state === 'queued').reverse(),
   ...history.value.filter(job => !['running', 'queued'].includes(job.state)),
 ])
+
+const queueRows = computed(() => {
+  const batches = new Map()
+  for (const job of orderedHistory.value) {
+    const key = job.batch_id ? `batch:${job.batch_id}`
+      : job.created_at != null ? `submitted:${job.created_at}` : `job:${job.id}`
+    if (!batches.has(key)) batches.set(key, [])
+    batches.get(key).push(job)
+  }
+  return Array.from(batches.values()).flatMap((batch, batchIndex) => batch.map((job, index) => ({
+    job,
+    startsBatch: batchIndex > 0 && index === 0,
+    worksLinks: job.state === 'finished' ? publishedWorksLinks(job) : [],
+  })))
+})
+
+function publishedWorksLinks(job) {
+  const targets = job.targets?.length ? job.targets : [job]
+  const platforms = new Set(targets.filter(target => target.state === 'finished').map(target => target.platform))
+  return Array.from(platforms, platform => ({ platform, href: platformWorks(platform) })).filter(link => link.href)
+}
 
 function queueReminderText(job) {
   return [
@@ -579,6 +607,8 @@ h3 { margin: 0 0 10px; font-size: 14px; }
 .video-queue { min-width: 0; }
 .queue-empty { margin: 0; color: var(--muted); font-size: 13px; }
 .queue-card { margin: 12px 0; border: 1px solid #d8e2ea; border-radius: 12px; background: #fff; }
+.queue-card.starts-batch { position: relative; margin-top: 36px; }
+.queue-card.starts-batch::before { content: ''; position: absolute; inset: -19px 0 auto; border-top: 1px solid #b9c9d6; }
 .queue-card-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -630,6 +660,7 @@ h3 { margin: 0 0 10px; font-size: 14px; }
   overflow-wrap: anywhere;
 }
 .queue-card-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.queue-card-actions a.el-button { text-decoration: none; }
 .publish-parameter-panel { display: grid; gap: 16px; min-height: 52px; max-height: 62vh; overflow: auto; }
 .publish-parameter-plan { min-width: 0; }
 .publish-parameter-flag { display: block; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
