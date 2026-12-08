@@ -6,9 +6,11 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
-from patchright.async_api import Page, TimeoutError as BrowserTimeoutError
+from patchright.async_api import Page, Response, TimeoutError as BrowserTimeoutError
 
 COLLECTION_EDITOR = "https://cp.kuaishou.com/article/publish/collection"
+COLLECTION_MANAGER = "https://cp.kuaishou.com/article/manage/collection"
+COLLECTION_LIST_PATH = "/rest/cp/works/v2/collection/list"
 CHINA_TIME = timezone(timedelta(hours=8))
 DRAWER_ROWS = ".video-list-drawer .video-drawer-list .video-item"
 SELECTED_ROWS = ".selected-video-list-container .selected-list-item"
@@ -30,6 +32,47 @@ def collection_id(value: str | None) -> str | None:
         if re.fullmatch(r"[0-9]+", ids[0]):
             return ids[0]
     raise ValueError("快手合集请填写数字 ID 或快手创作者服务平台的合集编辑链接")
+
+
+async def find_collection_id(page: Page, name: str) -> str:
+    def response_for_page(response: Response, number: int) -> bool:
+        url = urlsplit(response.url)
+        return (
+            url.hostname == "cp.kuaishou.com" and url.path == COLLECTION_LIST_PATH
+            and response.request.method == "POST" and response.request.post_data_json.get("page") == number
+        )
+
+    number = 1
+    async with page.expect_response(lambda response: response_for_page(response, number), timeout=12000) as pending:
+        await page.goto(COLLECTION_MANAGER, wait_until="domcontentloaded")
+    matches = set()
+    while True:
+        response = await pending.value
+        payload = await response.json()
+        data = payload.get("data") or {}
+        rows, total = data.get("list"), data.get("total")
+        if not response.ok or payload.get("result") != 1 or not isinstance(rows, list) or type(total) is not int:
+            raise RuntimeError("快手合集管理页未返回有效的合集列表")
+        for row in rows:
+            if row.get("title") == name:
+                reference = str(row.get("collectionId"))
+                if not re.fullmatch(r"[0-9]+", reference):
+                    raise RuntimeError(f"快手合集「{name}」缺少有效的 ID")
+                matches.add(reference)
+        if len(matches) > 1:
+            raise RuntimeError(f"有多个名为「{name}」的快手合集，请使用合集 ID 或编辑链接")
+        page_size = response.request.post_data_json.get("count")
+        if type(page_size) is not int or page_size <= 0:
+            raise RuntimeError("无法确认快手合集列表的分页信息")
+        if number * page_size >= total:
+            break
+        number += 1
+        next_page = page.locator('.ant-pagination-next button, .el-pagination button.btn-next, button[aria-label="下一页"]').filter(visible=True)
+        async with page.expect_response(lambda response: response_for_page(response, number), timeout=12000) as pending:
+            await next_page.click(timeout=8000)
+    if not matches:
+        raise RuntimeError(f"在快手合集管理页未找到「{name}」")
+    return matches.pop()
 
 
 def caption_key(value: str) -> str:

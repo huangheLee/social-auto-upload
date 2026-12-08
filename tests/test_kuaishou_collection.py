@@ -8,9 +8,12 @@ from patchright.async_api import async_playwright
 from uploader.ks_uploader.collection import (
     CHINA_TIME,
     COLLECTION_EDITOR,
+    COLLECTION_LIST_PATH,
+    COLLECTION_MANAGER,
     add_published_video,
     collection_id,
     existing_work_dates,
+    find_collection_id,
 )
 
 
@@ -57,7 +60,7 @@ class KuaishouCollectionTests(unittest.TestCase):
                 rows = row("新作品", "01-01 00:00") + row("新作品", date, atlas=True)
                 if published:
                     rows += row("新作品", date, added=saved)
-                await route.fulfill(content_type="text/html", body=f"""
+                await route.fulfill(content_type="text/html; charset=utf-8", body=f"""
                     <button class="continue-add-btn" onclick="drawer.hidden = false">添加作品</button>
                     <div class="selected-video-list-container" id="selected">{selected if saved else ''}</div>
                     <div class="collection-container__btns">
@@ -80,7 +83,7 @@ class KuaishouCollectionTests(unittest.TestCase):
                 nonlocal saved, requested_saves
                 saved = True
                 requested_saves += 1
-                await route.fulfill(content_type="text/html", body=escape("合集管理"))
+                await route.fulfill(content_type="text/html; charset=utf-8", body=escape("合集管理"))
 
             async with async_playwright() as playwright:
                 browser = await playwright.chromium.launch(headless=True, channel="chrome")
@@ -94,6 +97,45 @@ class KuaishouCollectionTests(unittest.TestCase):
                 self.assertTrue(saved)
                 await add_published_video(page, editor, "新作品", previous, now)
                 self.assertEqual(requested_saves, 1)
+                await browser.close()
+
+        asyncio.run(scenario())
+
+    def test_resolve_collection_from_paginated_management_responses(self):
+        async def scenario():
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.launch(headless=True, channel="chrome")
+                page = await browser.new_page()
+                first_title = "其他合集"
+                requested_pages = []
+
+                async def serve_manager(route):
+                    await route.fulfill(content_type="text/html; charset=utf-8", body=f"""
+                        <div class="ant-pagination-next"><button onclick="load(2)">下一页</button></div>
+                        <script>
+                            const load = page => fetch('{COLLECTION_LIST_PATH}?__NS_sig3=test', {{
+                                method: 'POST', headers: {{'Content-Type': 'application/json'}},
+                                body: JSON.stringify({{count: 1, page}}),
+                            }});
+                            load(1);
+                        </script>
+                    """)
+
+                async def serve_list(route):
+                    number = route.request.post_data_json["page"]
+                    requested_pages.append(number)
+                    await route.fulfill(json={"result": 1, "data": {"total": 2, "list": [{
+                        "collectionId": 265551377 + number,
+                        "title": first_title if number == 1 else "杨勋03",
+                    }]}})
+
+                await page.route(COLLECTION_MANAGER, serve_manager)
+                await page.route(f"**{COLLECTION_LIST_PATH}**", serve_list)
+                self.assertEqual(await find_collection_id(page, "杨勋03"), "265551379")
+                first_title = "杨勋03"
+                with self.assertRaisesRegex(RuntimeError, "有多个名为"):
+                    await find_collection_id(page, "杨勋03")
+                self.assertEqual(requested_pages, [1, 2, 1, 2])
                 await browser.close()
 
         asyncio.run(scenario())

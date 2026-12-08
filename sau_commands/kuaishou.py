@@ -48,7 +48,7 @@ def register(platform_parsers):
     kuaishou_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     kuaishou_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional thumbnail path")
     kuaishou_upload_video_parser.add_argument(
-        "--collection", help="Existing collection name, or collection ID/editor URL for immediate video publishing"
+        "--collection", help="Add to an existing collection by name, ID or editor URL after immediate publishing"
     )
     kuaishou_upload_video_parser.add_argument("--allow-download", choices=("yes", "no"), help="Set video download permission")
     kuaishou_upload_video_parser.add_argument("--author-declaration", choices=("none", *KUAISHOU_DECLARATIONS), default="none")
