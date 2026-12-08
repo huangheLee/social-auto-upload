@@ -161,7 +161,7 @@
             <label class="field" for="video-collection">
               <span>合集</span>
               <el-select automatic-dropdown id="video-collection" v-model="collectionId" filterable clearable
-                :disabled="submitting" placeholder="选择本地视频合集">
+                :disabled="submitting" placeholder="选择平台合集">
                 <el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" />
               </el-select>
               <small v-if="collectionError" class="field-note missing">{{ collectionError }}</small>
@@ -325,6 +325,8 @@ const bilibiliTidGroups = [
   { label: '动物圈', options: [['动物圈（主分区）', 217], ['喵星人', 218], ['汪星人', 219], ['动物二创', 220], ['野生动物', 221], ['小宠异宠', 222], ['动物综合', 75]] },
 ].map(group => ({ label: group.label, options: group.options.map(([label, value]) => ({ label, value })) }))
 const collections = ref([])
+const accountCollections = ref([])
+const collectionMappings = ref([])
 const collectionError = ref('')
 const previewOrientation = ref('landscape')
 let nextRowId = 0
@@ -392,14 +394,17 @@ const platformCoverError = computed(() => Object.entries(extraCoverErrors)
   .find(([key]) => platforms.value.includes(key.split('.')[1]))?.[1] || '')
 const canSubmit = computed(() => !loading.value && !submitting.value && targets.value.length > 0
   && !platformCoverError.value && rows.value.length > 0 && rows.value.every(row => hasVideoSource(row) && !videoCoverError(row)))
-const selectedCollection = computed(() => collections.value.find(item => item.id === collectionId.value))
-const mappedPlatforms = computed(() => platforms.value.filter(key => selectedCollection.value?.mappings[key]))
-const collectionSummary = computed(() => platforms.value.map(key => {
-  const name = selectedCollection.value?.mappings[key]
-  const autoCollection = options.value.find(item => item.key === key)?.video.fields
+const mappedCollections = computed(() => {
+  const names = new Map(accountCollections.value.map(row => [row.id, row.name]))
+  return new Map(collectionMappings.value.filter(row => row.kind === 'video' && row.platform_collection_id === collectionId.value)
+    .map(row => [accountKey(row), names.get(row.account_collection_id)]))
+})
+const collectionSummary = computed(() => targets.value.map(account => {
+  const name = mappedCollections.value.get(accountKey(account))
+  const autoCollection = options.value.find(item => item.key === account.platform)?.video.fields
     .some(field => ['collection', 'playlist'].includes(field.key))
   const collection = name && !autoCollection ? `${name}（发布后手动归集）` : name || '未关联'
-  return `${platformLabel(key)}：${collection}`
+  return `${platformLabel(account.platform)} · ${account.alias}：${collection}`
 }).join('；'))
 const allAdvancedPlatformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
   ...item, fields: item.video.fields.filter(field => ['schedule', 'tid', 'tags'].includes(field.key)),
@@ -647,8 +652,8 @@ async function submit() {
     error.value = '请选择一个或多个发布账号'
     return
   }
-  if (collectionId.value && !mappedPlatforms.value.length) {
-    error.value = '所选合集未关联任何当前发布平台'
+  if (collectionId.value && !targets.value.some(account => mappedCollections.value.get(accountKey(account)))) {
+    error.value = '所选合集未关联任何当前发布账号'
     return
   }
   for (const [index, row] of rows.value.entries()) {
@@ -701,7 +706,7 @@ async function submit() {
     platforms: platforms.value,
     groups: groupIds.value,
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
-    collection_id: collectionId.value || null,
+    platform_collection_id: collectionId.value || null,
     author_declaration: unifiedAuthorDeclaration.value,
     work_declaration: workDeclaration.value,
     publish_overrides: publishOverrides,
@@ -767,10 +772,14 @@ function showPublishSettingsNotification(message, title = '发布设置提醒') 
 }
 
 onActivated(async () => {
-  axios.get(api + '/collections').then(({ data }) => {
-    collections.value = data.filter(item => item.kind === 'video')
+  axios.get(api + '/collections/workspace').then(({ data }) => {
+    collections.value = data.platform_collections
+    accountCollections.value = data.account_collections
+    collectionMappings.value = data.mappings
+    collectionError.value = ''
+    if (!collections.value.some(item => item.id === collectionId.value)) collectionId.value = undefined
   }).catch(cause => {
-    collectionError.value = cause.response?.data?.error || '加载本地合集失败'
+    collectionError.value = cause.response?.data?.error || '加载平台合集失败'
   })
   axios.get(api + '/video-author-declaration-status').then(({ data }) => {
     disabledAuthorDeclarations.value = Object.entries(data)

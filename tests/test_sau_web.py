@@ -1211,6 +1211,51 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("分组已变化", response.get_json()["error"])
 
+    def test_collection_workspace_migrates_names_and_resolves_video_by_account(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), \
+                patch.dict(jobs, clear=True), patch("sau_web.start_next_publish_batch"):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            for alias in ("first", "second"):
+                (cookies / f"douyin_{alias}.json").touch()
+            base = "/web/collections"
+            for kind in ("video", "note"):
+                response = self.client.post(base, headers=self.headers, json={
+                    "kind": kind, "name": "统一专题", "mappings": {"douyin": f"旧合集 {kind}"},
+                })
+                self.assertEqual(response.status_code, 201)
+            endpoint = base + "/workspace"
+            workspace = self.client.get(endpoint).get_json()
+            [source] = workspace["platform_collections"]
+            self.assertEqual(source["name"], "统一专题")
+            self.assertEqual({row["kind"] for row in workspace["mappings"]}, {"video", "note"})
+            self.assertEqual(len(workspace["mappings"]), 4)
+            response = self.client.post(endpoint + "/account", headers=self.headers, json={
+                "platform": "douyin", "alias": "second", "kind": "video", "name": "第二账号专用",
+            })
+            self.assertEqual(response.status_code, 200, response.get_json())
+            account_collection = response.get_json()
+            link = {"platform_collection_id": source["id"], "account_collection_id": account_collection["id"],
+                    "platform": "douyin", "alias": "second", "kind": "video"}
+            self.assertEqual(self.client.put(endpoint + "/mapping", headers=self.headers,
+                                             json={**link, "alias": "first"}).status_code, 400)
+            self.assertEqual(self.client.put(endpoint + "/mapping", headers=self.headers, json=link).status_code, 204)
+            config = {"platforms": ["douyin"], "groups": [0], "platform_collection_id": source["id"],
+                      "targets": [["douyin", "first"], ["douyin", "second"]], "shared": {"title": "标题"}}
+            response = self.client.post("/web/video-batches", headers=self.headers, data={
+                "config": json.dumps(config), "confirmed": "1", "video": (io.BytesIO(b"video"), "video.mp4"),
+            })
+            self.assertEqual(response.status_code, 202, response.get_json())
+            commands = {job["targets"][0]["alias"]: job["commands"][0][2] for job in jobs.values()}
+            self.assertIn("--collection=旧合集 video", commands["first"])
+            self.assertIn("--collection=第二账号专用", commands["second"])
+            self.assertEqual(self.client.delete(f"{endpoint}/account/{account_collection['id']}",
+                                                headers=self.headers).status_code, 204)
+            self.assertEqual(len(self.client.get(endpoint).get_json()["mappings"]), 3)
+            self.assertEqual(self.client.delete(f"{endpoint}/platform/{source['id']}",
+                                                headers=self.headers).status_code, 204)
+            self.assertEqual(self.client.get(endpoint).get_json()["platform_collections"], [])
+
     def test_collection_account_types_follow_platform_support_and_removal_keeps_configuration(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
             cookies = Path(directory) / "cookies"
