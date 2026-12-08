@@ -88,12 +88,15 @@ onActivated(loadCatalog)
 .declaration-section h2 { margin: 0 0 14px; color: #2b4050; font-size: 16px; font-weight: 650; line-height: 1.4; }
 .declaration-section :deep(.field-group) { margin: 0; }
 .declaration-section :deep(.field-group-title) { margin-bottom: 11px; color: #344b5c; font-size: 14px; }
-.declaration-section :deep(.table-scroll) { border: 1px solid #e5ebef; border-radius: 8px; }
-.declaration-section :deep(.constraint-table) { background: #fff; }
+.declaration-section :deep(.table-scroll) { width: fit-content; max-width: 100%; border: 1px solid #e5ebef; border-radius: 8px; }
+.declaration-section :deep(.constraint-table) { width: max-content; background: #fff; }
 .declaration-section :deep(.constraint-table th),
-.declaration-section :deep(.constraint-table td) { padding: 11px 13px; border-color: #e7edf1; }
-.declaration-section :deep(.constraint-table thead th) { background: #f5f8fa; color: #415768; font-size: 12px; font-weight: 650; }
+.declaration-section :deep(.constraint-table td) { min-width: 0; padding: 11px 13px; border-color: #e7edf1; }
+.declaration-section :deep(.constraint-table th:first-child) { min-width: 0; }
+.declaration-section :deep(.constraint-table thead th) { background: #f5f8fa; color: #415768; font-size: 12px; font-weight: 650; white-space: nowrap; }
 .declaration-section :deep(.constraint-table tbody th) { background: #fbfcfd; color: #354b5a; font-weight: 600; }
+.declaration-section :deep(.constraint-table tbody th:first-child) { max-width: 190px; }
+.declaration-section :deep(.author-mapping-cell > span) { max-width: 220px; }
 .declaration-section :deep(.constraint-table tbody tr:hover td),
 .declaration-section :deep(.constraint-table tbody tr:hover th) { background-color: #f7fafb; }
 @media (max-width: 640px) {
