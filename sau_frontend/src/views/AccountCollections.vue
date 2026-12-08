@@ -201,7 +201,10 @@ const orderedAccounts = accountOrder.items
 const collectionLinks = computed(() => Object.fromEntries(
   platformOrder.items.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
 ))
-const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform => !platformOrder.items.value.includes(platform.key)))
+const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform =>
+  accounts.value.some(account => account.platform === platform.key)
+  && !platformOrder.items.value.includes(platform.key),
+))
 const accountTableRows = computed(() => canManageSharedSettings.value
   ? [...orderedAccounts.value, { id: 'add-row', addRow: true }]
   : orderedAccounts.value)
