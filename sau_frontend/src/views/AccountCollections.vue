@@ -41,18 +41,21 @@
         <el-table-column label="账号" prop="label" min-width="165" show-overflow-tooltip>
           <template #default="{ row }">{{ row.label || '—' }}</template>
         </el-table-column>
-        <el-table-column label="类型" width="152" class-name="mapping-type-column">
+        <el-table-column label="类型" width="108">
           <template #default="{ row }">
-            <div v-if="row.kind" class="mapping-type">
-              <span :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span>
-              <a v-if="row.link" class="mapping-link" :href="row.link.href" target="_blank" rel="noopener noreferrer"
-                :title="row.link.menu || '打开原平台合集'" :aria-label="`打开 ${row.label} ${kindLabels[row.kind]}合集`">
-                <el-icon aria-hidden="true"><FolderOpened /></el-icon>合集
-              </a>
-            </div>
+            <span v-if="row.kind" :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="账号合集" min-width="210" class-name="account-mapping-column">
+        <el-table-column label="账号合集" width="108">
+          <template #default="{ row }">
+            <a v-if="row.link" class="mapping-link" :href="row.link.href" target="_blank" rel="noopener noreferrer"
+              :title="row.link.menu || '打开原平台合集'" :aria-label="`打开 ${row.label} ${kindLabels[row.kind]}合集`">
+              <el-icon aria-hidden="true"><FolderOpened /></el-icon>合集
+            </a>
+            <span v-else-if="row.kind">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="对应合集" min-width="210" class-name="account-mapping-column">
           <template #default="{ row }">
             <el-select v-if="editingMappingKey === row.key" ref="mappingSelect" class="mapping-select"
               :model-value="row.targetId ?? noMapping" filterable automatic-dropdown :fit-input-width="true"
@@ -99,6 +102,21 @@
             </div>
           </template>
         </el-table-column>
+        <el-table-column label="描述" min-width="260">
+          <template #default="{ row }">
+            <dl v-if="row.kind" class="mapping-description">
+              <dt>合集类型</dt>
+              <dd>{{ collectionTypeLabels[row.collectionType] }}</dd>
+              <dt>可选合集</dt>
+              <dd>
+                <ul v-if="row.options.length" class="mapping-description-options">
+                  <li v-for="item in row.options" :key="item.id">{{ item.name }}</li>
+                </ul>
+                <span v-else>暂无合集</span>
+              </dd>
+            </dl>
+          </template>
+        </el-table-column>
       </el-table>
     </section>
 
@@ -112,6 +130,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import AddRowButton from '../components/AddRowButton.vue'
 import { canManageSharedSettings } from '../stores/workspaceAccess'
+import { collectionTypeLabels } from '../utils/collectionTypes'
 import { useListOrder } from '../utils/listOrder'
 import { platformCollectionLink, platformWorks, platformWorksMenu } from '../utils/platformLinks'
 
@@ -143,7 +162,8 @@ const groupAccounts = computed(() => accounts.value.filter(account => account.gr
   const platform = catalog.value.find(item => item.key === account.platform)
   if (!platform?.collectionKinds.length) return []
   return [{
-    ...account, kinds: platform.collectionType === 'shared' ? ['shared'] : platform.collectionKinds,
+    ...account, collectionType: platform.collectionType,
+    kinds: platform.collectionType === 'shared' ? ['shared'] : platform.collectionKinds,
     key: JSON.stringify([account.platform, account.alias]),
     label: `${account.remark || account.alias} · ${platform.label}`,
   }]
@@ -174,7 +194,7 @@ const sourceMappings = computed(() => new Map(workspace.value.mappings.map(row =
 const mappingAccounts = computed(() => groupAccounts.value.map(account => {
   const options = accountOptions.value.get(account.key) || []
   return account.kinds.map(kind => ({
-    platform: account.platform, alias: account.alias, label: account.label, kind,
+    platform: account.platform, alias: account.alias, label: account.label, kind, collectionType: account.collectionType,
     link: accountCollectionLink(account.platform, account.alias, kind),
     options: options.filter(item => item.kind === 'shared' || item.kind === kind),
   }))
@@ -212,7 +232,7 @@ async function refreshWorkspace() {
 }
 
 function mappingCellSpan({ row, columnIndex }) {
-  if (row.collection.id === null) return columnIndex === 0 ? [1, 4] : [0, 0]
+  if (row.collection.id === null) return columnIndex === 0 ? [1, 6] : [0, 0]
   if (columnIndex === 0) return row.platformSpan ? [row.platformSpan, 1] : [0, 0]
   if (columnIndex === 1) return row.accountSpan ? [row.accountSpan, 1] : [0, 0]
 }
@@ -400,7 +420,7 @@ async function saveMapping(row, value) {
 .collection-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .collection-row-error { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); }
 .collection-panel :deep(td.account-mapping-column), .collection-panel :deep(td.account-mapping-column > .cell) { padding: 0; }
-.mapping-type, .mapping-value, .mapping-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mapping-value, .mapping-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mapping-value { width: 100%; min-height: 50px; padding: 9px 14px; box-sizing: border-box; }
 .mapping-value-editable { border: 0; background: transparent; color: inherit; font: inherit; text-align: start; }
 .mapping-value-editable:not(:disabled) { cursor: pointer; }
@@ -409,11 +429,15 @@ async function saveMapping(row, value) {
   outline: 1px solid var(--el-color-primary-light-5);
   outline-offset: -2px;
 }
-.mapping-edit-hint, .mapping-link { flex: none; color: var(--el-color-primary); opacity: 0; }
-.mapping-value-editable:not(:disabled):hover .mapping-edit-hint, .mapping-value-editable:focus-visible .mapping-edit-hint,
-.collection-panel :deep(td.mapping-type-column:hover) .mapping-link, .mapping-link:focus-visible { opacity: 1; }
-@media (hover: none) { .mapping-value-editable:not(:disabled) .mapping-edit-hint, .mapping-link { opacity: 1; } }
-.mapping-link { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.mapping-edit-hint { flex: none; color: var(--el-color-primary); opacity: 0; }
+.mapping-value-editable:not(:disabled):hover .mapping-edit-hint, .mapping-value-editable:focus-visible .mapping-edit-hint { opacity: 1; }
+@media (hover: none) { .mapping-value-editable:not(:disabled) .mapping-edit-hint { opacity: 1; } }
+.mapping-link { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--el-color-primary); }
+.mapping-description { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px; margin: 0; font-size: 13px; }
+.mapping-description dt { font-weight: 600; }
+.mapping-description dd { margin: 0; }
+.mapping-description-options { display: flex; flex-wrap: wrap; gap: 3px 5px; margin: 0; padding: 0; list-style: none; }
+.mapping-description-options li { padding-inline: 5px; border-radius: 4px; background: var(--el-fill-color-light); overflow-wrap: anywhere; }
 .mapping-option-actions { display: flex; flex: none; align-items: center; gap: 8px; }
 .mapping-option-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .mapping-option-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }

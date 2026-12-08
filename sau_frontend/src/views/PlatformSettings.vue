@@ -71,6 +71,7 @@ import PlatformFieldRules from '../components/PlatformFieldRules.vue'
 import PlatformSettingCell from '../components/PlatformSettingCell.vue'
 import PublishConstraintTable from '../components/PublishConstraintTable.vue'
 import OrderHandle from '../components/OrderHandle.vue'
+import { collectionTypeLabels } from '../utils/collectionTypes'
 import { useListOrder } from '../utils/listOrder'
 
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
@@ -86,9 +87,6 @@ const multiDeviceTooltip = '在外部浏览器登录账号，将导致账号认�
 const confirmationTooltip = '发布最后一步需要人工确认'
 const loginVerificationTooltip = '登录操作需要多次验证，请保持耐心'
 const publicationRequirements = { kuaishou: '实名认证', bilibili: '答题转正' }
-const collectionTypeLabels = {
-  none: '无', video: '仅视频', note: '仅图文', independent: '两者独立', shared: '两者共用',
-}
 const mutedSettingValues = {
   allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],
   login_identity_verification: ['no'],
