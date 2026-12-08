@@ -3,6 +3,8 @@ services:
     build:
       context: .
       args:
+        SAU_BUILD_NODE_IMAGE:
+        SAU_BUILD_PYTHON_IMAGE:
         PIP_INDEX_URL: "${SAU_BUILD_PIP_INDEX_URL:-https://pypi.org/simple/}"
     image: sau-web:local
     init: true

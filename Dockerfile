@@ -1,4 +1,7 @@
-FROM node:22.21.1-bookworm AS builder
+ARG SAU_BUILD_NODE_IMAGE=mirror.ccs.tencentyun.com/library/node:22.21.1-bookworm
+ARG SAU_BUILD_PYTHON_IMAGE=mirror.ccs.tencentyun.com/library/python:3.10.19-bookworm
+
+FROM ${SAU_BUILD_NODE_IMAGE} AS builder
 
 WORKDIR /frontend
 COPY sau_frontend/package.json .
@@ -6,7 +9,7 @@ RUN npm install --no-audit --no-fund
 COPY sau_frontend .
 RUN npm run build
 
-FROM python:3.10.19-bookworm
+FROM ${SAU_BUILD_PYTHON_IMAGE}
 
 WORKDIR /app
 
