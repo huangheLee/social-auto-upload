@@ -34,9 +34,9 @@
                 title="修改平台共有的合集选项" :disabled="unavailable" @click="editPlatform(account.platform)">
                 <el-icon><EditPen /></el-icon>
               </button>
-              <button v-if="canManageSharedSettings && configuredPlatforms.includes(account.platform)" type="button"
-                class="collection-icon collection-remove" :aria-label="`清除${platformLabel(account.platform)}合集配置`"
-                title="清除平台合集配置" :disabled="unavailable" @click="removePlatform(account.platform)">×</button>
+              <button v-if="canManageSharedSettings && account.alias" type="button"
+                class="collection-icon collection-remove" :aria-label="`从内容合集移除${account.label}行`"
+                title="从内容合集移除该平台行" :disabled="unavailable" @click="removePlatform(account.platform)">×</button>
             </div>
           </template>
         </el-table-column>
