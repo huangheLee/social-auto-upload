@@ -368,20 +368,25 @@ def list_collections():
 def collection_workspace():
     inventory = account_inventory()
     member = workspace_member()
-    visible = set(inventory)
-    if member is not None:
-        with account_database(BASE_DIR) as connection:
-            groups = {(row["platform"], row["alias"]): row["group_id"] or 0
-                      for row in connection.execute("SELECT platform, alias, group_id FROM accounts")}
-        visible = {account for account in visible if groups.get(account, 0) in member["group_ids"]}
     with collection_workspace_database(BASE_DIR, inventory) as connection:
+        connection.execute("BEGIN")
+        visible = set(inventory)
+        if member is not None:
+            groups = {(row["platform"], row["alias"]): row["group_id"] or 0
+                      for row in connection.execute("SELECT platform, alias, group_id FROM account_data.accounts")}
+            visible = {account for account in visible if groups.get(account, 0) in member["group_ids"]}
         return jsonify(
             platform_collections=[dict(row) for row in connection.execute(
-                "SELECT * FROM platform_collections ORDER BY name, id")],
+                "SELECT * FROM platform_collections ORDER BY name, id")
+                if member is None or row["group_id"] in member["group_ids"]],
             account_collections=[dict(row) for row in connection.execute(
                 "SELECT * FROM account_collections ORDER BY name, id") if (row["platform"], row["alias"]) in visible],
-            mappings=[dict(row) for row in connection.execute(
-                "SELECT * FROM collection_mappings") if (row["platform"], row["alias"]) in visible],
+            mappings=[dict(row) for row in connection.execute("""
+                SELECT m.* FROM collection_mappings m
+                JOIN platform_collections p ON p.id = m.platform_collection_id
+                LEFT JOIN account_data.accounts a ON a.platform = m.platform AND a.alias = m.alias
+                WHERE p.group_id = COALESCE(a.group_id, 0)
+            """) if (row["platform"], row["alias"]) in visible],
         )
 
 
@@ -419,6 +424,7 @@ def edit_workspace_collection(resource, entry_id=None):
         return jsonify(error=f"合集名称需为 1–{limit} 个字符"), 400
     try:
         with collection_workspace_database(BASE_DIR, inventory) as connection:
+            connection.execute("BEGIN IMMEDIATE")
             if request.method == "DELETE":
                 if connection.execute(f"DELETE FROM {table} WHERE id = ?", (entry_id,)).rowcount == 0:
                     abort(404)
@@ -427,7 +433,14 @@ def edit_workspace_collection(resource, entry_id=None):
                 if connection.execute(f"UPDATE {table} SET name = ? WHERE id = ?", (name.strip(), entry_id)).rowcount == 0:
                     abort(404)
             elif resource == "platform":
-                entry_id = connection.execute("INSERT INTO platform_collections (name) VALUES (?)", (name.strip(),)).lastrowid
+                group_id = body.get("group_id", 0)
+                if type(group_id) is not int or (group_id != 0 and not connection.execute(
+                    "SELECT 1 FROM account_data.account_groups WHERE id = ?", (group_id,),
+                ).fetchone()):
+                    return jsonify(error="请选择有效的账号分组"), 400
+                entry_id = connection.execute(
+                    "INSERT INTO platform_collections (group_id, name) VALUES (?, ?)", (group_id, name.strip()),
+                ).lastrowid
             else:
                 platform, alias, kind = body.get("platform"), body.get("alias"), body.get("kind")
                 if (platform, alias) not in inventory or kind not in ("video", "note") or platform not in collection_platforms(kind):
@@ -460,14 +473,21 @@ def save_workspace_collection_mapping():
         return jsonify(error="请填写 1–200 个字符的账号合集名称"), 400
     with collection_workspace_database(BASE_DIR, inventory) as connection:
         connection.execute("BEGIN IMMEDIATE")
+        source_collection = connection.execute("SELECT group_id FROM platform_collections WHERE id = ?", (source,)).fetchone()
+        if not source_collection:
+            return jsonify(error="平台合集已删除"), 404
+        account = connection.execute(
+            "SELECT group_id FROM account_data.accounts WHERE platform = ? AND alias = ?", (platform, alias),
+        ).fetchone()
+        group_id = (account["group_id"] or 0) if account else 0
+        if group_id != source_collection["group_id"]:
+            return jsonify(error="只能为同一分组的账号设置合集映射"), 400
         key = (source, platform, alias, kind)
         if target is None and name is None:
             connection.execute("""
                 DELETE FROM collection_mappings WHERE platform_collection_id = ? AND platform = ? AND alias = ? AND kind = ?
             """, key)
             return "", 204
-        if not connection.execute("SELECT 1 FROM platform_collections WHERE id = ?", (source,)).fetchone():
-            return jsonify(error="平台合集已删除"), 404
         account_kind = platform_collection_kind(kind, platform)
         if name is not None:
             details = (platform, alias, account_kind, name.strip())
@@ -750,21 +770,39 @@ def video_collection_mappings(collection_id, platforms):
     return mappings
 
 
-def workspace_video_collection(collection_id, targets):
-    if type(collection_id) is not int:
+def workspace_video_collection(selection, targets, groups):
+    if type(selection) is not int and (
+        not isinstance(selection, str) or not 1 <= len(selection) <= 80 or selection != selection.strip() or "\x00" in selection
+    ):
         raise ValueError("请选择有效的平台合集")
-    requested = set(targets)
     with collection_workspace_database(BASE_DIR, account_inventory()) as connection:
-        if not connection.execute("SELECT 1 FROM platform_collections WHERE id = ?", (collection_id,)).fetchone():
-            raise ValueError("平台合集已删除，请刷新后重新选择")
+        connection.execute("BEGIN")
+        membership = {(row["platform"], row["alias"]): row["group_id"] or 0 for row in connection.execute(
+            "SELECT platform, alias, group_id FROM account_data.accounts"
+        )}
+        requested = {account: membership.get(account, 0) for account in targets}
+        target_groups = set(requested.values())
+        if not target_groups.issubset(groups):
+            raise ValueError("所选账号分组已变化，请刷新后重新确认发布范围")
+        if type(selection) is int:
+            source = connection.execute("SELECT name, group_id FROM platform_collections WHERE id = ?", (selection,)).fetchone()
+            if not source or source["group_id"] not in target_groups:
+                raise ValueError("所选分组中没有该平台合集，请刷新后重新选择")
+            selection = source["name"]
+        source_groups = {row["group_id"] for row in connection.execute(
+            "SELECT group_id FROM platform_collections WHERE name = ?", (selection,),
+        )}
+        if target_groups.isdisjoint(source_groups):
+            raise ValueError("所选分组中没有该平台合集，请刷新后重新选择")
         mappings = {
             (row["platform"], row["alias"]): row["name"]
             for row in connection.execute("""
-                SELECT m.platform, m.alias, c.name FROM collection_mappings m
+                SELECT m.platform, m.alias, p.group_id, c.name FROM collection_mappings m
+                JOIN platform_collections p ON p.id = m.platform_collection_id
                 JOIN account_collections c ON c.id = m.account_collection_id
-                WHERE m.platform_collection_id = ? AND m.kind = 'video'
-            """, (collection_id,))
-            if (row["platform"], row["alias"]) in requested
+                WHERE p.name = ? AND m.kind = 'video'
+            """, (selection,))
+            if requested.get((row["platform"], row["alias"])) == row["group_id"]
         }
     if not mappings:
         raise ValueError("所选合集未关联任何当前发布账号")
@@ -1007,18 +1045,19 @@ def delete_account_group(group_id):
         abort(403)
     if group_id == 0:
         return jsonify(error="不能删除「未分组」"), 400
-    with jobs_lock, account_database(BASE_DIR) as connection:
+    with jobs_lock, collection_workspace_database(BASE_DIR, account_inventory()) as connection:
         if any(job["state"] in {"queued", "running"} and job.get("group_id") == group_id for job in jobs.values()):
             return jsonify(error="请等待此分组的任务完成后再删除"), 409
         connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute("""
-            DELETE FROM account_groups WHERE id = ?
-            AND NOT EXISTS (SELECT 1 FROM accounts WHERE group_id = ?)
+            DELETE FROM account_data.account_groups WHERE id = ?
+            AND NOT EXISTS (SELECT 1 FROM account_data.accounts WHERE group_id = ?)
         """, (group_id, group_id))
         if cursor.rowcount == 0:
-            if connection.execute("SELECT 1 FROM account_groups WHERE id = ?", (group_id,)).fetchone():
+            if connection.execute("SELECT 1 FROM account_data.account_groups WHERE id = ?", (group_id,)).fetchone():
                 return jsonify(error="分组内还有账号，请先移动账号"), 409
             return jsonify(error="分组不存在"), 404
+        connection.execute("DELETE FROM platform_collections WHERE group_id = ?", (group_id,))
     return jsonify(ok=True)
 
 
@@ -2090,10 +2129,16 @@ def video_batch_commands(parser, commands, config, directory, *, media_suffix=""
             raise ValueError(f"{PLATFORM_NAMES[platform]}：{exc}") from exc
     targets = selected_batch_targets(list(dict.fromkeys(keys)), groups, config.get("targets"))
     account_mappings = None
-    if config.get("platform_collection_id") is not None:
-        if collection_mappings is not None:
+    collection_name = config.get("platform_collection_name")
+    collection_id = config.get("platform_collection_id")
+    if collection_name is not None or collection_id is not None:
+        if collection_mappings is not None or (collection_name is not None and collection_id is not None):
             raise ValueError("请选择一个发布合集")
-        account_mappings = workspace_video_collection(config["platform_collection_id"], targets)
+        if collection_name is not None and not isinstance(collection_name, str):
+            raise ValueError("请选择有效的平台合集")
+        if collection_id is not None and type(collection_id) is not int:
+            raise ValueError("请选择有效的平台合集")
+        account_mappings = workspace_video_collection(collection_name if collection_name is not None else collection_id, targets, groups)
     video = request.files.get(f"video{media_suffix}")
     uploaded = bool(video and video.filename)
     video_url = config.get("video_url", "")

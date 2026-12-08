@@ -1361,6 +1361,102 @@ class WebWorkspaceTests(unittest.TestCase):
                                                 headers=self.headers).status_code, 204)
             self.assertEqual(self.client.get(endpoint).get_json()["platform_collections"], [])
 
+    def test_grouped_platform_collections_and_cross_group_video_publish(self):
+        from sau_accounts import record_login
+
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)), \
+                patch.dict(jobs, clear=True), patch("sau_web.start_next_publish_batch"):
+            base = Path(directory)
+            cookies = base / "cookies"
+            cookies.mkdir()
+            groups = []
+            for alias in ("first", "second"):
+                result = self.client.post("/web/account-maintenance/groups", headers=self.headers, json={"name": alias})
+                self.assertEqual(result.status_code, 201)
+                groups.append(result.get_json()["id"])
+                (cookies / f"douyin_{alias}.json").touch()
+                record_login(base, "douyin", alias, groups[-1])
+            endpoint = "/web/collections/workspace"
+
+            def create_source(group, name="同名专题"):
+                return self.client.post(endpoint + "/platform", headers=self.headers, json={"group_id": group, "name": name})
+
+            sources = [create_source(group).get_json() for group in groups]
+            self.assertEqual([row["group_id"] for row in sources], groups)
+            self.assertNotEqual(sources[0]["id"], sources[1]["id"])
+            self.assertEqual(create_source(groups[0]).status_code, 409)
+            for source, alias in zip(sources, ("first", "second")):
+                mapping = {"platform_collection_id": source["id"], "platform": "douyin", "alias": alias,
+                           "kind": "video", "account_collection_name": f"{alias} 合集"}
+                other = sources[1] if alias == "first" else sources[0]
+                self.assertEqual(self.client.put(endpoint + "/mapping", headers=self.headers,
+                                                 json={**mapping, "platform_collection_id": other["id"]}).status_code, 400)
+                self.assertEqual(self.client.put(endpoint + "/mapping", headers=self.headers, json=mapping).status_code, 204)
+
+            with patch("sau_web.workspace_member", return_value={"menus": ["/collections"], "group_ids": groups[:1]}):
+                visible = self.client.get(endpoint).get_json()
+            self.assertEqual(visible["platform_collections"], sources[:1])
+            self.assertEqual([row["alias"] for row in visible["mappings"]], ["first"])
+
+            config = {"platforms": ["douyin"], "groups": groups, "platform_collection_name": "同名专题",
+                      "targets": [["douyin", "first"], ["douyin", "second"]], "shared": {"title": "标题"}}
+            response = self.client.post("/web/video-batches", headers=self.headers, data={
+                "config": json.dumps(config), "confirmed": "1", "video": (io.BytesIO(b"video"), "video.mp4"),
+            })
+            self.assertEqual(response.status_code, 202, response.get_json())
+            commands = {job["targets"][0]["alias"]: job["commands"][0][2] for job in jobs.values()}
+            self.assertIn("--collection=first 合集", commands["first"])
+            self.assertIn("--collection=second 合集", commands["second"])
+            source_id = sources[0]["id"]
+            self.assertEqual(self.client.delete(f"{endpoint}/platform/{source_id}", headers=self.headers).status_code, 204)
+            remaining = self.client.get(endpoint).get_json()
+            self.assertEqual(remaining["platform_collections"], sources[1:])
+            self.assertEqual([row["alias"] for row in remaining["mappings"]], ["second"])
+
+    def test_migration_distributes_existing_workspace_mappings_by_group(self):
+        from sau_accounts import record_login
+        from sau_collections import collection_database
+
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            base = Path(directory)
+            (base / "cookies").mkdir()
+            groups = {}
+            for alias in ("one", "two", "empty"):
+                response = self.client.post("/web/account-maintenance/groups", headers=self.headers, json={"name": alias})
+                groups[alias] = response.get_json()["id"]
+                if alias != "empty":
+                    (base / "cookies" / f"douyin_{alias}.json").touch()
+                    record_login(base, "douyin", alias, groups[alias])
+            with collection_database(base) as connection:
+                connection.executescript("""
+                    CREATE TABLE platform_collections (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+                    CREATE TABLE account_collections (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT, alias TEXT, kind TEXT, name TEXT,
+                        UNIQUE (platform, alias, kind, name)
+                    );
+                    CREATE TABLE collection_workspace_migrations (name TEXT PRIMARY KEY);
+                    INSERT INTO collection_workspace_migrations VALUES ('legacy_collections');
+                    INSERT INTO platform_collections VALUES (5, '旧平台合集');
+                    INSERT INTO account_collections VALUES (7, 'douyin', 'one', 'shared', '旧账号合集');
+                    CREATE TABLE collection_mappings (
+                        platform_collection_id INTEGER REFERENCES platform_collections(id) ON DELETE CASCADE,
+                        platform TEXT, alias TEXT, kind TEXT, account_collection_id INTEGER
+                    );
+                    INSERT INTO collection_mappings VALUES (5, 'douyin', 'one', 'video', 7);
+                """)
+            endpoint = "/web/collections/workspace"
+            workspace = self.client.get(endpoint).get_json()
+            by_group = {row["group_id"]: row for row in workspace["platform_collections"]}
+            self.assertEqual(set(by_group), set(groups.values()))
+            self.assertEqual({row["name"] for row in by_group.values()}, {"旧平台合集"})
+            self.assertEqual(workspace["mappings"][0]["platform_collection_id"], by_group[groups["one"]]["id"])
+            self.assertEqual(workspace["mappings"][0]["account_collection_id"], 7)
+            self.assertEqual(self.client.get(endpoint).get_json(), workspace)
+            self.assertEqual(self.client.delete(f"/web/account-maintenance/groups/{groups['empty']}",
+                                                headers=self.headers).status_code, 200)
+            self.assertEqual({row["group_id"] for row in self.client.get(endpoint).get_json()["platform_collections"]},
+                             {groups["one"], groups["two"]})
+
     def test_collection_account_types_follow_platform_support_and_removal_keeps_configuration(self):
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
             cookies = Path(directory) / "cookies"

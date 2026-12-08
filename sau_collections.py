@@ -3,6 +3,8 @@ from contextlib import closing, contextmanager
 import json
 import sqlite3
 
+from sau_accounts import account_database
+
 
 @contextmanager
 def collection_database(base):
@@ -61,7 +63,10 @@ def platform_collection_kind(kind, platform):
 
 @contextmanager
 def collection_workspace_database(base, accounts):
+    with account_database(base):
+        pass
     with collection_database(base) as connection:
+        connection.execute("ATTACH DATABASE ? AS account_data", (str(base / "db" / "web_accounts.db"),))
         connection.executescript("""
             CREATE TABLE IF NOT EXISTS platform_collections (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE
@@ -82,12 +87,73 @@ def collection_workspace_database(base, accounts):
                 name TEXT PRIMARY KEY
             );
         """)
-        if not connection.execute("SELECT 1 FROM collection_workspace_migrations").fetchone():
+        if not connection.execute("SELECT 1 FROM collection_workspace_migrations WHERE name = 'platform_collection_groups'").fetchone():
             connection.execute("BEGIN IMMEDIATE")
-            if not connection.execute("SELECT 1 FROM collection_workspace_migrations").fetchone():
+            migrations = {row["name"] for row in connection.execute("SELECT name FROM collection_workspace_migrations")}
+            if "legacy_collections" not in migrations:
                 migrate_collection_workspace(connection, accounts)
+            if "platform_collection_groups" not in migrations:
+                migrate_platform_collection_groups(connection, accounts)
             connection.commit()
         yield connection
+
+
+def migrate_platform_collection_groups(connection, accounts):
+    """Copy formerly shared names into existing groups and keep each account's mapping with its group."""
+    groups = [row["id"] for row in connection.execute("SELECT id FROM account_data.account_groups ORDER BY id")]
+    membership = {(row["platform"], row["alias"]): row["group_id"] or 0 for row in connection.execute(
+        "SELECT platform, alias, group_id FROM account_data.accounts"
+    )}
+    group_zero_mapping = connection.execute("""
+        SELECT 1 FROM collection_mappings m
+        LEFT JOIN account_data.accounts a ON a.platform = m.platform AND a.alias = m.alias
+        WHERE COALESCE(a.group_id, 0) = 0 LIMIT 1
+    """).fetchone()
+    if not groups or group_zero_mapping or any(not membership.get(account, 0) for account in accounts):
+        groups.insert(0, 0)
+    connection.execute("""
+        CREATE TABLE grouped_platform_collections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, name TEXT NOT NULL,
+            UNIQUE (group_id, name)
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE grouped_collection_mappings (
+            platform_collection_id INTEGER NOT NULL REFERENCES grouped_platform_collections(id) ON DELETE CASCADE,
+            platform TEXT NOT NULL, alias TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('video', 'note')),
+            account_collection_id INTEGER NOT NULL REFERENCES account_collections(id) ON DELETE CASCADE,
+            PRIMARY KEY (platform_collection_id, platform, alias, kind)
+        )
+    """)
+    # Preserve old IDs once, then allocate fresh IDs for copies in the other groups.
+    connection.execute("""
+        INSERT INTO grouped_platform_collections (id, group_id, name)
+        SELECT id, ?, name FROM platform_collections
+    """, (groups[0],))
+    connection.execute("""
+        UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE(
+            (SELECT seq FROM sqlite_sequence WHERE name = 'platform_collections'), 0
+        )) WHERE name = 'grouped_platform_collections'
+    """)
+    for group_id in groups[1:]:
+        connection.execute("""
+            INSERT INTO grouped_platform_collections (group_id, name)
+            SELECT ?, name FROM platform_collections
+        """, (group_id,))
+    connection.execute("""
+        INSERT INTO grouped_collection_mappings
+        SELECT grouped.id, m.platform, m.alias, m.kind, m.account_collection_id
+        FROM collection_mappings m
+        JOIN platform_collections legacy ON legacy.id = m.platform_collection_id
+        LEFT JOIN account_data.accounts a ON a.platform = m.platform AND a.alias = m.alias
+        JOIN grouped_platform_collections grouped ON grouped.name = legacy.name AND grouped.group_id = COALESCE(a.group_id, 0)
+    """)
+    connection.execute("DROP TABLE collection_mappings")
+    connection.execute("DROP TABLE platform_collections")
+    connection.execute("ALTER TABLE grouped_platform_collections RENAME TO platform_collections")
+    connection.execute("ALTER TABLE grouped_collection_mappings RENAME TO collection_mappings")
+    connection.execute("INSERT INTO collection_workspace_migrations VALUES ('platform_collection_groups')")
 
 
 def migrate_collection_workspace(connection, accounts):

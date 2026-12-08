@@ -8,7 +8,7 @@
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <section class="collection-panel" v-loading="loading" aria-label="合集映射列表">
       <el-table :data="mappingRows" row-key="key" :span-method="mappingCellSpan"
-        :cell-class-name="mappingCellClass" empty-text="暂无平台合集">
+        :cell-class-name="mappingCellClass" :empty-text="groupId == null ? '暂无账号分组' : '暂无平台合集'">
         <el-table-column label="平台合集" width="180" class-name="platform-collection-column">
           <template #default="{ row }">
             <div v-if="platformDraft?.id === row.collection.id" class="platform-name-editor">
@@ -41,10 +41,18 @@
         <el-table-column label="账号" prop="label" min-width="165" show-overflow-tooltip>
           <template #default="{ row }">{{ row.label || '—' }}</template>
         </el-table-column>
-        <el-table-column label="类型" width="88">
-          <template #default="{ row }"><span v-if="row.kind" :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span></template>
+        <el-table-column label="类型" width="136" class-name="mapping-type-column">
+          <template #default="{ row }">
+            <div v-if="row.kind" class="mapping-type">
+              <span :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span>
+              <a v-if="row.link" class="mapping-link" :href="row.link.href" target="_blank" rel="noopener noreferrer"
+                :title="row.link.menu || '打开原平台合集'" :aria-label="`打开 ${row.label} ${kindLabels[row.kind]}合集`">
+                <el-icon aria-hidden="true"><FolderOpened /></el-icon>合集
+              </a>
+            </div>
+          </template>
         </el-table-column>
-        <el-table-column label="账号合集" min-width="210">
+        <el-table-column label="账号合集" min-width="210" class-name="account-mapping-column">
           <template #default="{ row }">
             <el-select v-if="editingMappingKey === row.key" ref="mappingSelect" class="mapping-select"
               :model-value="row.targetId ?? noMapping" filterable automatic-dropdown :fit-input-width="true"
@@ -80,17 +88,14 @@
                 <AddRowButton v-else label="添加账号合集" :disabled="saving" @click="editAccountOption()" />
               </template>
             </el-select>
+            <button v-else-if="row.kind && canManageSharedSettings" type="button" class="mapping-value mapping-value-editable"
+              :disabled="unavailable" :aria-label="`编辑 ${row.collection.name} · ${row.label} ${kindLabels[row.kind]}合集（${row.targetName}）`"
+              @click="openMappingEditor(row)">
+              <span class="collection-name" :title="row.targetName">{{ row.targetName }}</span>
+              <el-icon class="mapping-edit-hint" aria-hidden="true"><EditPen /></el-icon>
+            </button>
             <div v-else-if="row.kind" class="mapping-value">
               <span class="collection-name" :title="row.targetName">{{ row.targetName }}</span>
-              <div class="mapping-cell-actions">
-                <el-button v-if="canManageSharedSettings" link type="primary" :icon="EditPen" :disabled="unavailable"
-                  :aria-label="`编辑 ${row.collection.name} · ${row.label} ${kindLabels[row.kind]}合集`"
-                  @click="openMappingEditor(row)">编辑</el-button>
-                <a v-if="row.link" class="mapping-link" :href="row.link.href" target="_blank" rel="noopener noreferrer"
-                  :title="row.link.menu || '打开原平台合集'" :aria-label="`打开 ${row.label} ${kindLabels[row.kind]}合集`">
-                  <el-icon aria-hidden="true"><FolderOpened /></el-icon>合集
-                </a>
-              </div>
             </div>
           </template>
         </el-table-column>
@@ -175,7 +180,7 @@ const mappingAccounts = computed(() => groupAccounts.value.map(account => {
 }))
 const mappingRows = computed(() => {
   const accounts = mappingAccounts.value
-  const rows = workspace.value.platform_collections.flatMap(collection => {
+  const rows = workspace.value.platform_collections.filter(collection => collection.group_id === groupId.value).flatMap(collection => {
     if (!accounts.length) return [{ collection, platformSpan: 1, accountSpan: 1, key: `platform-${collection.id}` }]
     const collectionRows = accounts.flatMap(accountKinds => {
       const accountRows = accountKinds.map(account => {
@@ -191,10 +196,11 @@ const mappingRows = computed(() => {
     collectionRows[0].platformUnmapped = collectionRows.every(row => row.targetId == null)
     return collectionRows
   })
-  if (canManageSharedSettings.value) rows.push({ key: 'add-platform', collection: { id: null } })
+  if (canManageSharedSettings.value && groupId.value != null) rows.push({ key: 'add-platform', collection: { id: null } })
   return rows
 })
 watch(groupId, () => {
+  platformDraft.value = null
   editingMappingKey.value = null
   accountDraft.value = null
 })
@@ -259,7 +265,7 @@ async function savePlatformCollection(event) {
   platformEditError.value = ''
   try {
     const url = `${endpoint}/platform`
-    if (id === null) await axios.post(url, { name: name.trim() }, config)
+    if (id === null) await axios.post(url, { name: name.trim(), group_id: groupId.value }, config)
     else await axios.put(`${url}/${id}`, { name: name.trim() }, config)
     platformDraft.value = null
     await refreshWorkspace()
@@ -392,18 +398,27 @@ async function saveMapping(row, value) {
 @media (hover: none) { .platform-name-actions { opacity: 1; } }
 .collection-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .collection-row-error { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); }
-.mapping-value, .mapping-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mapping-value { min-height: 32px; }
-.mapping-cell-actions, .mapping-option-actions { display: flex; flex: none; align-items: center; gap: 8px; }
-.mapping-cell-actions { opacity: 0; }
-.mapping-value:hover .mapping-cell-actions, .mapping-value:focus-within .mapping-cell-actions { opacity: 1; }
-@media (hover: none) { .mapping-cell-actions { opacity: 1; } }
-.mapping-link { display: inline-flex; align-items: center; gap: 4px; color: var(--el-color-primary); }
+.collection-panel :deep(td.account-mapping-column), .collection-panel :deep(td.account-mapping-column > .cell) { padding: 0; }
+.mapping-type, .mapping-value, .mapping-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mapping-value { width: 100%; min-height: 50px; padding: 9px 14px; box-sizing: border-box; }
+.mapping-value-editable { border: 0; background: transparent; color: inherit; font: inherit; text-align: start; }
+.mapping-value-editable:not(:disabled) { cursor: pointer; }
+.mapping-value-editable:not(:disabled):hover, .mapping-value-editable:focus-visible {
+  background: var(--el-color-primary-light-9);
+  outline: 1px solid var(--el-color-primary-light-5);
+  outline-offset: -2px;
+}
+.mapping-edit-hint, .mapping-link { flex: none; color: var(--el-color-primary); opacity: 0; }
+.mapping-value-editable:not(:disabled):hover .mapping-edit-hint, .mapping-value-editable:focus-visible .mapping-edit-hint,
+.collection-panel :deep(td.mapping-type-column:hover) .mapping-link, .mapping-link:focus-visible { opacity: 1; }
+@media (hover: none) { .mapping-value-editable:not(:disabled) .mapping-edit-hint, .mapping-link { opacity: 1; } }
+.mapping-link { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.mapping-option-actions { display: flex; flex: none; align-items: center; gap: 8px; }
 .mapping-option-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .mapping-option-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .mapping-option-editor .collection-row-error { grid-column: 1 / -1; margin-top: 0; }
 .kind-label { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 12px; }
 .kind-label.video { background: #e8f2ff; color: #245b94; }
 .kind-label.note { background: #eeeafb; color: #5b4492; }
-.mapping-select { width: min(100%, 340px); }
+.mapping-select { width: min(calc(100% - 28px), 340px); margin: 9px 14px; vertical-align: middle; }
 </style>

@@ -160,12 +160,12 @@
             </div>
             <label class="field" for="video-collection">
               <span>合集</span>
-              <el-select automatic-dropdown id="video-collection" v-model="collectionId" filterable clearable
-                :disabled="submitting" placeholder="选择平台合集">
-                <el-option v-for="item in collections" :key="item.id" :label="item.name" :value="item.id" />
+              <el-select automatic-dropdown id="video-collection" v-model="collectionName" filterable clearable
+                :disabled="submitting || !targets.length" :placeholder="targets.length ? '选择平台合集' : '请先选择发布账号'">
+                <el-option v-for="name in availableCollectionNames" :key="name" :label="name" :value="name" />
               </el-select>
               <small v-if="collectionError" class="field-note missing">{{ collectionError }}</small>
-              <small v-else-if="collectionId && platforms.length" class="field-note">{{ collectionSummary }}</small>
+              <small v-else-if="collectionName && platforms.length" class="field-note">{{ collectionSummary }}</small>
             </label>
             <label v-if="authorDeclarationOptions.length" class="field" for="video-author-declaration">
               <span>创作声明</span>
@@ -286,7 +286,7 @@ const options = ref([])
 const accounts = ref([])
 const groups = ref([])
 const selectedAccountKeys = ref([])
-const collectionId = ref()
+const collectionName = ref()
 const unifiedAuthorDeclaration = ref('')
 const allAuthorDeclarationOptions = [
   '无需标注', '含AI生成内容', '含虚构演绎内容', '含营销信息', '个人观点，仅供参考',
@@ -394,9 +394,19 @@ const platformCoverError = computed(() => Object.entries(extraCoverErrors)
   .find(([key]) => platforms.value.includes(key.split('.')[1]))?.[1] || '')
 const canSubmit = computed(() => !loading.value && !submitting.value && targets.value.length > 0
   && !platformCoverError.value && rows.value.length > 0 && rows.value.every(row => hasVideoSource(row) && !videoCoverError(row)))
+const availableCollectionNames = computed(() => [...new Set(collections.value
+  .filter(collection => groupIds.value.includes(collection.group_id))
+  .map(collection => collection.name))])
+watch(availableCollectionNames, names => {
+  if (collectionName.value && !names.includes(collectionName.value)) collectionName.value = undefined
+})
 const mappedCollections = computed(() => {
   const names = new Map(accountCollections.value.map(row => [row.id, row.name]))
-  return new Map(collectionMappings.value.filter(row => row.kind === 'video' && row.platform_collection_id === collectionId.value)
+  const sources = new Map(collections.value.filter(row => row.name === collectionName.value)
+    .map(row => [row.id, row.group_id]))
+  const targetGroups = new Map(targets.value.map(account => [accountKey(account), account.group_id]))
+  return new Map(collectionMappings.value.filter(row => row.kind === 'video' && sources.has(row.platform_collection_id)
+    && sources.get(row.platform_collection_id) === targetGroups.get(accountKey(row)))
     .map(row => [accountKey(row), names.get(row.account_collection_id)]))
 })
 const collectionSummary = computed(() => targets.value.map(account => {
@@ -471,7 +481,7 @@ function resetVideoDraft() {
   rows.value.forEach(releaseRow)
   rows.value = [newRow()]
   selectedRows.value.clear()
-  collectionId.value = undefined
+  collectionName.value = undefined
   Object.assign(publishOverrides, defaultPublishOptions)
   advancedOpen.value = false
   for (const key of Object.keys(settings)) settings[key] = defaultPlatformSettings(key)
@@ -655,7 +665,7 @@ async function submit() {
     error.value = '请选择一个或多个发布账号'
     return
   }
-  if (collectionId.value && !targets.value.some(account => mappedCollections.value.get(accountKey(account)))) {
+  if (collectionName.value && !targets.value.some(account => mappedCollections.value.get(accountKey(account)))) {
     error.value = '所选合集未关联任何当前发布账号'
     return
   }
@@ -709,7 +719,7 @@ async function submit() {
     platforms: platforms.value,
     groups: groupIds.value,
     targets: targets.value.map(({ platform, alias }) => [platform, alias]),
-    platform_collection_id: collectionId.value || null,
+    platform_collection_name: collectionName.value || null,
     author_declaration: unifiedAuthorDeclaration.value,
     work_declaration: workDeclaration.value,
     publish_overrides: publishOverrides,
@@ -732,7 +742,7 @@ async function submit() {
   try {
     await ElMessageBox.confirm(
       `将把 ${rows.value.length} 条视频分别提交到 ${targets.value.length} 个账号，共 ${rows.value.length * targets.value.length} 项发布。`
-        + (collectionId.value ? ` 合集关联：${collectionSummary.value}。` : ''),
+        + (collectionName.value ? ` 合集关联：${collectionSummary.value}。` : ''),
       '确认批量发布', { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' },
     )
     data.append('confirmed', '1')
@@ -780,7 +790,6 @@ onActivated(async () => {
     accountCollections.value = data.account_collections
     collectionMappings.value = data.mappings
     collectionError.value = ''
-    if (!collections.value.some(item => item.id === collectionId.value)) collectionId.value = undefined
   }).catch(cause => {
     collectionError.value = cause.response?.data?.error || '加载平台合集失败'
   })
