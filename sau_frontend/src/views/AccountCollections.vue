@@ -14,12 +14,12 @@
             <div v-if="account.addRow" class="collection-name">
               <el-select v-if="addingPlatform" :ref="element => { newPlatformSelect = element }" filterable automatic-dropdown
                 aria-label="关联平台" placeholder="选择平台" :disabled="saving"
+                no-data-text="没有可添加的平台"
                 @change="addPlatform" @keydown.esc="cancelPlatform">
                 <el-option v-for="platform in availablePlatforms" :key="platform.key"
                   :label="platform.label" :value="platform.key" />
               </el-select>
-              <AddRowButton v-else label="添加账号"
-                :disabled="unavailable || !availablePlatforms.length" @click="showPlatformPicker" />
+              <AddRowButton v-else label="添加平台" :disabled="unavailable" @click="showPlatformPicker" />
             </div>
             <div v-else class="collection-name">
               <OrderHandle v-if="orderedAccounts.length > 1" :label="`拖动排序账号 ${account.label}`"
@@ -34,7 +34,7 @@
                 title="修改平台共有的合集选项" :disabled="unavailable" @click="editPlatform(account.platform)">
                 <el-icon><EditPen /></el-icon>
               </button>
-              <button v-if="canManageSharedSettings && account.alias" type="button"
+              <button v-if="canManageSharedSettings" type="button"
                 class="collection-icon collection-remove" :aria-label="`从内容合集移除${account.label}行`"
                 title="从内容合集移除该平台行" :disabled="unavailable" @click="removePlatform(account.platform)">×</button>
             </div>
@@ -184,12 +184,7 @@ const configuredPlatforms = computed(() => [...new Set([
   ...visibleOptions.value.map(row => row.platform),
   ...visibleCollections.value.flatMap(row => Object.keys(row.mappings)),
 ])])
-const platformOrder = useListOrder(() => `collection-platforms:${kind.value}`, computed(() => [...new Set([
-  ...configuredPlatforms.value,
-  ...eligiblePlatforms.value.filter(platform => accounts.value.some(account => account.platform === platform.key))
-    .map(platform => platform.key),
-])]))
-const accountRows = computed(() => platformOrder.items.value.flatMap(platform => {
+const accountRows = computed(() => configuredPlatforms.value.flatMap(platform => {
   const matches = accounts.value.filter(account => account.platform === platform)
   if (!matches.length) return [{ id: platform, platform, label: platformLabel(platform) }]
   return matches.map(account => ({
@@ -199,11 +194,11 @@ const accountRows = computed(() => platformOrder.items.value.flatMap(platform =>
 const accountOrder = useListOrder(() => `collection-accounts:${kind.value}`, accountRows, account => account.id)
 const orderedAccounts = accountOrder.items
 const collectionLinks = computed(() => Object.fromEntries(
-  platformOrder.items.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
+  configuredPlatforms.value.map(platform => [platform, platformCollectionLink(platform, kind.value)]),
 ))
 const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform =>
   accounts.value.some(account => account.platform === platform.key)
-  && !platformOrder.items.value.includes(platform.key),
+  && !configuredPlatforms.value.includes(platform.key),
 ))
 const accountTableRows = computed(() => canManageSharedSettings.value
   ? [...orderedAccounts.value, { id: 'add-row', addRow: true }]
@@ -414,7 +409,7 @@ async function remove(row) {
 async function removePlatform(platform) {
   const selectedKind = kind.value
   try {
-    await ElMessageBox.confirm(`清除「${platformLabel(platform)}」的合集选项及所有合集关联？`, '清除平台合集配置', {
+    await ElMessageBox.confirm(`从当前合集列表移除「${platformLabel(platform)}」，并清除其合集选项及关联？`, '移除平台', {
       type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
     })
   } catch {
