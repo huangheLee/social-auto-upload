@@ -7,56 +7,60 @@
 
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" />
     <section class="collection-panel" v-loading="loading" aria-label="合集映射列表">
-      <div class="collection-controls">
-        <label for="mapping-platform-collection">平台合集</label>
-        <el-select id="mapping-platform-collection" v-model="sourceId" placeholder="选择平台合集" filterable
-          no-data-text="请先添加平台合集">
-          <el-option v-for="item in workspace.platform_collections" :key="item.id" :value="item.id" :label="item.name" />
-        </el-select>
-        <div class="collection-manager-actions">
-          <el-button :disabled="unavailable" @click="platformManagerOpen = true">管理平台合集</el-button>
-          <el-button :disabled="unavailable" @click="accountManagerOpen = true">管理账号合集</el-button>
-        </div>
+      <div class="collection-controls collection-manager-actions">
+        <el-button :disabled="unavailable" @click="accountManagerOpen = true">管理账号合集</el-button>
       </div>
-      <el-table :data="mappingRows" row-key="key"
-        :empty-text="!workspace.platform_collections.length ? '暂无平台合集' : !orderedGroups.length ? '暂无账号分组' : '当前分组暂无可映射的账号'">
-        <el-table-column label="账号" prop="label" min-width="200" show-overflow-tooltip />
+      <el-table :data="mappingRows" row-key="key" :span-method="mappingCellSpan" empty-text="暂无平台合集">
+        <el-table-column label="平台合集" min-width="245" class-name="platform-collection-column">
+          <template #default="{ row }">
+            <div v-if="platformDraft?.id === row.collection.id" class="platform-name-editor">
+              <div class="platform-name-controls">
+                <el-input ref="platformNameInput" v-model="platformDraft.name" aria-label="平台合集名称"
+                  :aria-invalid="!!platformEditError" :maxlength="80" :disabled="saving"
+                  placeholder="输入合集名称" @keydown.enter.prevent="savePlatformCollection"
+                  @keydown.esc.stop.prevent="platformDraft = null" />
+                <el-button link type="primary" :disabled="unavailable || !platformDraft.name.trim()"
+                  @click="savePlatformCollection">保存</el-button>
+                <el-button link :disabled="saving" @click="platformDraft = null">取消</el-button>
+              </div>
+              <div v-if="platformEditError" class="collection-row-error" role="alert">{{ platformEditError }}</div>
+            </div>
+            <AddRowButton v-else-if="row.collection.id === null" label="添加平台合集"
+              :disabled="unavailable || !!platformDraft" @click="editPlatformRow()" />
+            <div v-else class="platform-name-cell">
+              <span class="collection-name" :title="row.collection.name">{{ row.collection.name }}</span>
+              <div v-if="canManageSharedSettings" class="platform-name-actions">
+                <el-button link type="primary" :icon="EditPen" title="编辑名称"
+                  :aria-label="`编辑平台合集 ${row.collection.name}`" :disabled="unavailable || !!platformDraft"
+                  @click="editPlatformRow(row.collection)" />
+                <el-button link type="danger" :icon="Delete" title="删除合集"
+                  :aria-label="`删除平台合集 ${row.collection.name}`" :disabled="unavailable || !!platformDraft"
+                  @click="removeCollection('platform', row.collection)" />
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="账号" prop="label" min-width="165" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.label || '—' }}</template>
+        </el-table-column>
         <el-table-column label="类型" width="88">
-          <template #default="{ row }"><span :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span></template>
+          <template #default="{ row }"><span v-if="row.kind" :class="['kind-label', row.kind]">{{ kindLabels[row.kind] }}</span></template>
         </el-table-column>
         <el-table-column label="账号合集" min-width="210">
           <template #default="{ row }">
-            <el-select v-if="canManageSharedSettings" class="mapping-select" :model-value="row.targetId"
+            <el-select v-if="row.kind && canManageSharedSettings" class="mapping-select" :model-value="row.targetId"
               filterable clearable allow-create default-first-option
-              :aria-label="`${row.label} ${kindLabels[row.kind]}合集`" :disabled="unavailable"
+              :aria-label="`${row.collection.name} · ${row.label} ${kindLabels[row.kind]}合集`" :disabled="unavailable"
               :placeholder="row.platform === 'kuaishou' && row.kind === 'video' ? '合集名称、ID 或编辑链接' : '选择或输入已有合集名称'"
               :no-data-text="row.platform === 'kuaishou' && row.kind === 'video' ? '输入合集名称、ID 或编辑链接，按回车添加' : '输入平台上已有的合集名，按回车添加'"
               @change="saveMapping(row, $event)">
               <el-option v-for="item in row.options" :key="item.id" :value="item.id" :label="item.name" />
             </el-select>
-            <span v-else>{{ row.options.find(item => item.id === row.targetId)?.name || '未映射' }}</span>
+            <span v-else-if="row.kind">{{ row.options.find(item => item.id === row.targetId)?.name || '未映射' }}</span>
           </template>
         </el-table-column>
       </el-table>
     </section>
-
-    <el-dialog v-model="platformManagerOpen" title="平台合集" width="min(640px, 94vw)"
-      append-to-body destroy-on-close :before-close="closeDialog">
-      <section class="collection-panel" aria-label="平台合集列表">
-        <el-table :data="workspace.platform_collections" row-key="id" empty-text="暂无平台合集" max-height="55dvh">
-          <el-table-column label="合集名称" prop="name" min-width="240" show-overflow-tooltip />
-          <el-table-column v-if="canManageSharedSettings" width="120" align="right">
-            <template #header>
-              <AddRowButton label="添加平台合集" :disabled="unavailable" @click="openEditor('platform')" />
-            </template>
-            <template #default="{ row }">
-              <el-button link type="primary" :disabled="unavailable" @click="openEditor('platform', row)">编辑</el-button>
-              <el-button link type="danger" :disabled="unavailable" @click="removeCollection('platform', row)">删除</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </section>
-    </el-dialog>
 
     <el-dialog v-model="accountManagerOpen" title="账号合集" width="min(760px, 94vw)"
       append-to-body destroy-on-close :before-close="closeDialog">
@@ -82,10 +86,10 @@
           </el-table-column>
           <el-table-column v-if="canManageSharedSettings" width="120" align="right">
             <template #header>
-              <AddRowButton label="添加账号合集" :disabled="unavailable || !selectedAccount" @click="openEditor('account')" />
+              <AddRowButton label="添加账号合集" :disabled="unavailable || !selectedAccount" @click="openAccountEditor()" />
             </template>
             <template #default="{ row }">
-              <el-button link type="primary" :disabled="unavailable" @click="openEditor('account', row)">编辑</el-button>
+              <el-button link type="primary" :disabled="unavailable" @click="openAccountEditor(row)">编辑</el-button>
               <el-button link type="danger" :disabled="unavailable" @click="removeCollection('account', row)">删除</el-button>
             </template>
           </el-table-column>
@@ -95,17 +99,17 @@
 
     <el-dialog v-model="editorOpen" :title="editorTitle" width="min(480px, 92vw)" append-to-body
       :close-on-click-modal="false" :before-close="closeDialog">
-      <el-form label-position="top" :disabled="saving" @submit.prevent="saveCollection">
-        <el-form-item v-if="draft.resource === 'account'" label="账号"><span>{{ draft.accountLabel }}</span></el-form-item>
-        <el-form-item v-if="draft.resource === 'account' && draft.platform === 'bilibili'" label="合集类型">
+      <el-form label-position="top" :disabled="saving" @submit.prevent="saveAccountCollection">
+        <el-form-item label="账号"><span>{{ draft.accountLabel }}</span></el-form-item>
+        <el-form-item v-if="draft.platform === 'bilibili'" label="合集类型">
           <el-radio-group v-if="!draft.id" v-model="draft.kind" aria-label="合集类型">
             <el-radio v-for="kind in draft.kinds" :key="kind" :value="kind">{{ kindLabels[kind] }}</el-radio>
           </el-radio-group>
           <span v-else>{{ kindLabels[draft.kind] }}</span>
         </el-form-item>
         <el-form-item label="合集名称">
-          <el-input v-model="draft.name" aria-label="合集名称" :maxlength="draft.resource === 'platform' ? 80 : 200"
-            :placeholder="draft.resource === 'account' && draft.platform === 'kuaishou' ? '可填写合集名称、ID 或编辑链接' : undefined" />
+          <el-input v-model="draft.name" aria-label="合集名称" :maxlength="200"
+            :placeholder="draft.platform === 'kuaishou' ? '可填写合集名称、ID 或编辑链接' : undefined" />
         </el-form-item>
         <el-alert v-if="actionError" :title="actionError" type="error" show-icon :closable="false" />
         <div class="dialog-actions">
@@ -118,8 +122,8 @@
 </template>
 
 <script setup>
-import { computed, onActivated, onDeactivated, ref, watch } from 'vue'
-import { FolderOpened } from '@element-plus/icons-vue'
+import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
+import { Delete, EditPen, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import AddRowButton from '../components/AddRowButton.vue'
@@ -131,11 +135,12 @@ const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/collections/workspace'
 const config = { headers: { 'X-SAU-Web': '1' } }
 const kindLabels = { video: '视频', note: '图文' }
-const platformManagerOpen = ref(false)
+const platformDraft = ref(null)
+const platformNameInput = ref()
+const platformEditError = ref('')
 const accountManagerOpen = ref(false)
 const groupId = ref()
 const accountKey = ref('')
-const sourceId = ref()
 const groups = ref([])
 const orderedGroups = useListOrder('account-groups', groups, group => group.id).items
 const accounts = ref([])
@@ -182,17 +187,26 @@ const accountLinks = computed(() => {
   }
   return [...destinations.values()]
 })
-const sourceMappings = computed(() => new Map(workspace.value.mappings
-  .filter(row => row.platform_collection_id === sourceId.value)
-  .map(row => [JSON.stringify([row.platform, row.alias, row.kind]), row.account_collection_id])))
-const mappingRows = computed(() => sourceId.value ? groupAccounts.value.flatMap(account => account.kinds.map(kind => {
-  const key = JSON.stringify([account.platform, account.alias, kind])
-  return {
-    ...account, key, kind, targetId: sourceMappings.value.get(key),
-    options: (accountOptions.value.get(account.key) || []).filter(item => item.kind === 'shared' || item.kind === kind),
-  }
-})) : [])
-const editorTitle = computed(() => (draft.value.id ? '编辑' : '添加') + (draft.value.resource === 'platform' ? '平台合集' : '账号合集'))
+const sourceMappings = computed(() => new Map(workspace.value.mappings.map(row => [
+  JSON.stringify([row.platform_collection_id, row.platform, row.alias, row.kind]), row.account_collection_id,
+])))
+const mappingAccounts = computed(() => groupAccounts.value.flatMap(account => account.kinds.map(kind => ({
+  ...account, kind,
+  options: (accountOptions.value.get(account.key) || []).filter(item => item.kind === 'shared' || item.kind === kind),
+}))))
+const mappingRows = computed(() => {
+  const accounts = mappingAccounts.value
+  const rows = workspace.value.platform_collections.flatMap(collection => {
+    if (!accounts.length) return [{ collection, platformSpan: 1, key: `platform-${collection.id}` }]
+    return accounts.map((account, index) => {
+      const key = JSON.stringify([collection.id, account.platform, account.alias, account.kind])
+      return { ...account, collection, key, platformSpan: index === 0 ? accounts.length : 0, targetId: sourceMappings.value.get(key) }
+    })
+  })
+  if (canManageSharedSettings.value) rows.push({ key: 'add-platform', collection: { id: null } })
+  return rows
+})
+const editorTitle = computed(() => draft.value.id ? '编辑账号合集' : '添加账号合集')
 
 watch(groupAccounts, list => {
   if (!list.some(account => account.key === accountKey.value)) accountKey.value = list[0]?.key || ''
@@ -201,7 +215,11 @@ watch(groupAccounts, list => {
 async function refreshWorkspace() {
   const { data } = await axios.get(endpoint)
   workspace.value = data
-  if (!data.platform_collections.some(item => item.id === sourceId.value)) sourceId.value = data.platform_collections[0]?.id
+}
+
+function mappingCellSpan({ row, columnIndex }) {
+  if (row.collection.id === null) return columnIndex === 0 ? [1, 4] : [0, 0]
+  if (columnIndex === 0) return row.platformSpan ? [row.platformSpan, 1] : [0, 0]
 }
 
 onActivated(async () => {
@@ -227,15 +245,42 @@ onActivated(async () => {
 
 onDeactivated(() => {
   editorOpen.value = false
-  platformManagerOpen.value = false
+  platformDraft.value = null
   accountManagerOpen.value = false
 })
 
-function openEditor(resource, row) {
-  const account = resource === 'account' ? selectedAccount.value : null
+async function editPlatformRow(row) {
+  platformEditError.value = ''
+  platformDraft.value = { id: row?.id ?? null, name: row?.name ?? '' }
+  await nextTick()
+  platformNameInput.value?.focus()
+}
+
+async function savePlatformCollection(event) {
+  if (event?.isComposing || saving.value || !platformDraft.value?.name.trim()) return
+  const { id, name } = platformDraft.value
+  saving.value = true
+  platformEditError.value = ''
+  try {
+    const url = `${endpoint}/platform`
+    if (id === null) await axios.post(url, { name: name.trim() }, config)
+    else await axios.put(`${url}/${id}`, { name: name.trim() }, config)
+    platformDraft.value = null
+    await refreshWorkspace()
+  } catch (cause) {
+    const message = cause.response?.data?.error
+    if (platformDraft.value) platformEditError.value = message || '保存平台合集失败'
+    else ElMessage.error(message || '平台合集已保存，刷新列表失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function openAccountEditor(row) {
+  const account = selectedAccount.value
   actionError.value = ''
   draft.value = {
-    resource, id: row?.id, name: row?.name || '', platform: account?.platform, alias: account?.alias,
+    id: row?.id, name: row?.name || '', platform: account?.platform, alias: account?.alias,
     accountLabel: account?.label, kinds: account?.kinds || [], kind: row?.kind || account?.kinds[0],
   }
   editorOpen.value = true
@@ -245,14 +290,14 @@ function closeDialog(done) {
   if (!saving.value) done()
 }
 
-async function saveCollection() {
-  const { resource, id, platform, alias, kind } = draft.value
+async function saveAccountCollection() {
+  const { id, platform, alias, kind } = draft.value
   const name = draft.value.name.trim()
   if (saving.value || !name) return
   actionError.value = ''
   saving.value = true
   try {
-    const url = `${endpoint}/${resource}`
+    const url = `${endpoint}/account`
     if (id) await axios.put(`${url}/${id}`, { name }, config)
     else await axios.post(url, { name, platform, alias, kind }, config)
     editorOpen.value = false
@@ -288,11 +333,10 @@ async function removeCollection(resource, row) {
 
 async function saveMapping(row, value) {
   if (saving.value) return
-  const platformCollectionId = sourceId.value
   saving.value = true
   try {
     await axios.put(endpoint + '/mapping', {
-      platform_collection_id: platformCollectionId,
+      platform_collection_id: row.collection.id,
       account_collection_id: typeof value === 'number' ? value : null,
       account_collection_name: typeof value === 'string' ? value.trim() || null : null,
       platform: row.platform, alias: row.alias, kind: row.kind,
@@ -323,12 +367,23 @@ async function saveMapping(row, value) {
 }
 .collection-panel :deep(th.el-table__cell) { padding-block: 10px; }
 .collection-panel :deep(td.el-table__cell) { padding-block: 9px; }
+.collection-panel :deep(td.platform-collection-column) { vertical-align: top; }
 .collection-panel :deep(.cell) { padding-inline: 14px; }
+.platform-name-cell, .platform-name-controls { display: flex; align-items: center; gap: 8px; }
+.platform-name-cell { min-height: 32px; }
+.platform-name-editor { max-width: 360px; }
+.platform-name-controls :deep(.el-input) { flex: 1; min-width: 0; }
+.platform-name-controls :deep(.el-button + .el-button), .platform-name-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.platform-name-actions { display: flex; flex: none; gap: 6px; margin-inline-start: auto; opacity: 0; }
+.collection-panel :deep(td.platform-collection-column:hover) .platform-name-actions,
+.platform-name-cell:focus-within .platform-name-actions { opacity: 1; }
+@media (hover: none) { .platform-name-actions { opacity: 1; } }
+.collection-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.collection-row-error { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); }
 .collection-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; padding: 14px; }
 .collection-controls > label { font-size: 14px; font-weight: 600; }
 .collection-controls :deep(.el-select) { width: min(100%, 300px); }
-.collection-manager-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
-.collection-manager-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.collection-manager-actions { justify-content: flex-end; }
 .collection-link { display: inline-flex; align-items: center; gap: 5px; color: #245b94; font-size: 13px; }
 .kind-label { display: inline-block; padding: 1px 7px; border-radius: 5px; font-size: 12px; }
 .kind-label.video { background: #e8f2ff; color: #245b94; }
