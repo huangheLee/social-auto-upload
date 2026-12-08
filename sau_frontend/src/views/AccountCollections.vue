@@ -1,38 +1,17 @@
 <template>
-  <main class="collection-workspace" :class="{ embedded: embeddedKind }">
-    <el-tabs v-if="!embeddedKind" v-model="selectedKind" aria-label="合集类型">
-      <el-tab-pane label="视频" name="video" />
-      <el-tab-pane label="图文" name="note" />
-    </el-tabs>
+  <main class="collection-workspace">
     <el-tabs v-if="orderedGroups.length" v-model="selectedGroupId" aria-label="账号分组">
       <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
     </el-tabs>
 
     <section class="collection-panel" v-loading="loading">
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-      <el-table :key="`${kind}:${selectedGroupId}:${visibleCollections.map(item => item.id).join(',')}`"
+      <el-table :key="`${selectedGroupId}:${visibleCollections.map(item => item.id).join(',')}`"
         :data="accountTableRows" row-key="id" empty-text="暂无可关联的账号或平台">
         <el-table-column label="账号" min-width="230" fixed="left">
-          <template #header>
-            <span>账号</span>
-            <div v-if="collectionLinks.length" class="platform-collection-links">
-              <a v-for="{ platform, href, menu } in collectionLinks" :key="platform" class="platform-collection-link"
-                :href="href" target="_blank" rel="noopener noreferrer"
-                :title="collectionLinkLabel(platform, menu)" :aria-label="collectionLinkLabel(platform, menu)">
-                {{ platformLabel(platform) }}<el-icon aria-hidden="true"><Link /></el-icon>
-              </a>
-            </div>
-          </template>
           <template #default="{ row: account }">
             <div v-if="account.addRow" class="collection-name">
-              <el-select v-if="addingPlatform" :ref="element => { newPlatformSelect = element }" filterable automatic-dropdown
-                aria-label="关联平台" placeholder="选择平台" :disabled="saving"
-                no-data-text="没有可添加的平台"
-                @change="addPlatform" @keydown.esc="cancelPlatform">
-                <el-option v-for="platform in availablePlatforms" :key="platform.key"
-                  :label="platform.label" :value="platform.key" />
-              </el-select>
-              <AddRowButton v-else label="添加平台" :disabled="unavailable" @click="showPlatformPicker" />
+              <AddRowButton label="添加账号" :disabled="unavailable" @click="showAccountPicker" />
             </div>
             <div v-else class="collection-name">
               <OrderHandle v-if="orderedAccounts.length > 1" :label="`拖动排序账号 ${account.label}`"
@@ -40,16 +19,21 @@
                 @dragend="accountOrder.end" @keydown="accountOrder.keyboard($event, account.id)" />
               <div class="collection-account">
                 <span :title="account.alias">{{ account.label }}</span>
-                <small>{{ platformLabel(account.platform) }}</small>
+                <small>{{ platformLabel(account.platform) }} · {{ account.kinds.map(kind => kindLabels[kind]).join('、') }}</small>
               </div>
+              <a v-for="link in account.links" :key="link.href" class="collection-icon collection-link"
+                :href="link.href" target="_blank" rel="noopener noreferrer"
+                :title="collectionLinkLabel(account.platform, link)" :aria-label="collectionLinkLabel(account.platform, link)">
+                <el-icon aria-hidden="true"><FolderOpened /></el-icon>
+              </a>
               <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit"
                 :aria-label="`修改${platformLabel(account.platform)}合集选项`"
-                title="修改平台共有的合集选项" :disabled="unavailable" @click="editPlatform(account.platform)">
+                title="修改平台共有的合集选项" :disabled="unavailable" @click="editPlatform(account)">
                 <el-icon><EditPen /></el-icon>
               </button>
               <button v-if="canManageSharedSettings" type="button"
                 class="collection-icon collection-remove" :aria-label="`从内容合集移除${account.label}行`"
-                title="从内容合集移除该平台行" :disabled="unavailable" @click="removePlatform(account.platform)">×</button>
+                title="从内容合集移除该账号行" :disabled="unavailable" @click="removeAccount(account)">×</button>
             </div>
           </template>
         </el-table-column>
@@ -64,7 +48,10 @@
               <OrderHandle v-if="visibleCollections.length > 1" :label="`拖动排序合集 ${item.name}`"
                 :data-order-key="item.id" @dragstart="collectionOrder.start($event, item.id, 'column')"
                 @dragend="collectionOrder.end" @keydown="collectionOrder.keyboard($event, item.id, true)" />
-              <span>{{ item.name }}</span>
+              <div class="collection-account">
+                <span>{{ item.name }}</span>
+                <small>{{ kindLabels[item.kind] }}</small>
+              </div>
               <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${item.name}`"
                 title="修改合集名称" :disabled="unavailable" @click="editName(item)">
                 <el-icon><EditPen /></el-icon>
@@ -74,7 +61,7 @@
             </div>
           </template>
           <template #default="{ row: account }">
-            <div v-if="!account.addRow" class="collection-name">
+            <div v-if="account.kinds?.includes(item.kind)" class="collection-name">
               <span :class="{ 'unlinked-collection': !item.mappings[account.platform] }">
                 {{ item.mappings[account.platform] || '未关联' }}
               </span>
@@ -84,18 +71,59 @@
                 <el-icon><EditPen /></el-icon>
               </button>
             </div>
+            <span v-else-if="!account.addRow" class="unlinked-collection">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="addingRow ? 210 : 64">
+        <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="64">
           <template #header>
-            <el-input v-if="addingRow" :ref="element => { newRowInput = element }" v-model="newRow.name" maxlength="80"
-              aria-label="新本地合集名称" placeholder="输入合集名称" :disabled="saving"
-              @keydown.enter="submitRow" @keydown.esc="cancelRow" />
-            <AddRowButton v-else label="添加合集" :disabled="unavailable" @click="addRow" />
+            <AddRowButton label="添加合集" :disabled="unavailable" @click="addRow" />
           </template>
         </el-table-column>
       </el-table>
     </section>
+
+    <el-dialog v-model="accountPickerOpen" title="添加账号" width="min(480px, 92vw)"
+      :before-close="closeDialog" :close-on-click-modal="false">
+      <el-form label-position="top" :disabled="saving" @submit.prevent="addAccount">
+        <el-form-item label="账号">
+          <el-select :model-value="accountDraft.id" filterable placeholder="选择当前分组的账号"
+            no-data-text="当前分组没有可添加的账号" @change="selectAccount">
+            <el-option v-for="account in availableAccounts" :key="account.id" :value="account.id"
+              :label="`${platformLabel(account.platform)} · ${account.label}`" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="accountDraft.id" label="合集类型">
+          <el-checkbox-group v-model="accountDraft.kinds">
+            <el-checkbox v-for="kind in accountDraft.supportedKinds" :key="kind" :value="kind"
+              :disabled="accountDraft.supportedKinds.length === 1">{{ kindLabels[kind] }}</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+        <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
+        <div class="dialog-actions">
+          <el-button :disabled="saving" @click="accountPickerOpen = false">取消</el-button>
+          <el-button type="primary" native-type="submit" :loading="saving" :disabled="!accountDraft.kinds.length">添加</el-button>
+        </div>
+      </el-form>
+    </el-dialog>
+
+    <el-dialog v-model="newCollectionOpen" title="添加合集" width="min(480px, 92vw)"
+      :before-close="closeDialog" :close-on-click-modal="false">
+      <el-form label-position="top" :disabled="saving" @submit.prevent="submitRow">
+        <el-form-item label="合集类型">
+          <el-radio-group v-model="newRow.kind" aria-label="合集类型">
+            <el-radio v-for="(label, kind) in kindLabels" :key="kind" :value="kind">{{ label }}</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="合集名称">
+          <el-input v-model="newRow.name" maxlength="80" aria-label="新本地合集名称" placeholder="输入合集名称" />
+        </el-form-item>
+        <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
+        <div class="dialog-actions">
+          <el-button :disabled="saving" @click="newCollectionOpen = false">取消</el-button>
+          <el-button type="primary" native-type="submit" :loading="saving" :disabled="!newRow.name.trim()">添加</el-button>
+        </div>
+      </el-form>
+    </el-dialog>
 
     <el-dialog v-model="linkOpen" title="修改平台合集关联"
       width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
@@ -104,7 +132,7 @@
           <small>同平台账号共用此关联。</small>
           <el-select v-model="linkDraft.name" automatic-dropdown filterable clearable
             aria-label="平台合集" placeholder="选择合集" no-data-text="请先在账号行录入平台合集选项">
-            <el-option v-for="name in knownNames(linkDraft.platform)" :key="name" :label="name" :value="name" />
+            <el-option v-for="name in knownNames(linkDraft.platform, linkDraft.kind)" :key="name" :label="name" :value="name" />
           </el-select>
         </el-form-item>
         <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
@@ -119,14 +147,17 @@
       width="min(480px, 92vw)" :before-close="closeDialog" :close-on-click-modal="false">
       <el-form label-position="top" :disabled="saving" @submit.prevent="savePlatform">
         <el-form-item label="平台">
-          <el-select automatic-dropdown v-model="platformDraft.platform" disabled>
-            <el-option v-for="platform in eligiblePlatforms"
-              :key="platform.key" :label="platform.label" :value="platform.key" />
-          </el-select>
+          <span>{{ platformLabel(platformDraft.platform) }}</span>
+        </el-form-item>
+        <el-form-item v-if="platformDraft.platform === 'bilibili'" label="合集类型">
+          <el-radio-group :model-value="platformDraft.kind" @change="selectPlatformKind">
+            <el-radio v-for="kind in platformDraft.kinds" :key="kind" :value="kind">{{ kindLabels[kind] }}</el-radio>
+          </el-radio-group>
         </el-form-item>
         <el-form-item label="平台已有合集名称">
           <el-input v-model="platformDraft.names" type="textarea" :rows="4"
             placeholder="每行一个名称，可从平台创作后台复制粘贴" />
+          <small v-if="platformDraft.platform !== 'bilibili'">视频和图文共用这些合集选项。</small>
         </el-form-item>
         <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
         <div class="dialog-actions">
@@ -139,8 +170,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { EditPen, Link } from '@element-plus/icons-vue'
+import { computed, nextTick, onActivated, ref } from 'vue'
+import { EditPen, FolderOpened } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import AddRowButton from '../components/AddRowButton.vue'
@@ -152,14 +183,12 @@ import { platformCollectionLink } from '../utils/platformLinks'
 const api = (import.meta.env.VITE_API_BASE_URL || '') + '/web'
 const endpoint = api + '/collections'
 const config = { headers: { 'X-SAU-Web': '1' } }
-const props = defineProps({ kind: { type: String, default: '' } })
-const embeddedKind = computed(() => !!props.kind)
-const selectedKind = ref('video')
-const kind = computed(() => props.kind || selectedKind.value)
+const kindLabels = { video: '视频', note: '图文' }
 const collections = ref([])
 const platformOptions = ref([])
 const catalog = ref([])
 const accounts = ref([])
+const accountSelections = ref([])
 const groups = ref([])
 const selectedGroupId = ref()
 const orderedGroups = useListOrder('account-groups', groups, group => group.id).items
@@ -174,43 +203,35 @@ const linkDraft = ref({})
 const nameDraft = ref(null)
 const nameInput = ref(null)
 const platformDraft = ref({})
-const newRow = ref(null)
-const platformPicker = ref(null)
-const newRowInput = ref(null)
-const newPlatformSelect = ref(null)
+const newCollectionOpen = ref(false)
+const newRow = ref({ kind: 'video', name: '' })
+const accountPickerOpen = ref(false)
+const accountDraft = ref({ id: '', kinds: [], supportedKinds: [] })
 
 const unavailable = computed(() => !canManageSharedSettings.value || loading.value || saving.value || !!loadError.value)
-const collectionOrder = useListOrder(() => `collections:${kind.value}`,
-  computed(() => collections.value.filter(row => row.kind === kind.value)), row => row.id)
+const collectionOrder = useListOrder('collections:all', collections, row => row.id)
 const visibleCollections = collectionOrder.items
-const addingRow = computed(() => newRow.value?.kind === kind.value)
-const addingPlatform = computed(() => platformPicker.value?.kind === kind.value
-  && platformPicker.value.groupId === selectedGroupId.value)
-const visibleOptions = computed(() => platformOptions.value.filter(row => row.kind === kind.value))
-const eligiblePlatforms = computed(() => catalog.value.filter(platform => platform.actions.some(action =>
-  kind.value === 'video'
-    ? action.key === 'upload-video' && action.fields.some(field => ['collection', 'playlist'].includes(field.key))
-    : ['upload-note', 'upload-article'].includes(action.key),
-)))
-const configuredPlatforms = computed(() => [...new Set([
-  ...visibleOptions.value.map(row => row.platform),
-  ...visibleCollections.value.flatMap(row => Object.keys(row.mappings)),
-])])
-const accountRows = computed(() => configuredPlatforms.value.flatMap(platform => groupAccounts.value
-  .filter(account => account.platform === platform)
-  .map(account => ({
-    ...account, id: JSON.stringify([platform, account.alias]), label: account.remark || account.alias,
-  }))
-))
-const accountOrder = useListOrder(() => `collection-accounts:${kind.value}:${selectedGroupId.value}`, accountRows, account => account.id)
-const orderedAccounts = accountOrder.items
-const collectionLinks = computed(() => [...new Set(orderedAccounts.value.map(account => account.platform))].flatMap(platform => {
-  const link = platformCollectionLink(platform, kind.value)
-  return link ? [{ platform, ...link }] : []
+const groupCollectionAccounts = computed(() => groupAccounts.value.map(account => {
+  const { platform, alias } = account
+  const supportedKinds = catalog.value.find(item => item.key === platform)?.collectionKinds || []
+  const selection = accountSelections.value.find(row => row.platform === platform && row.alias === alias)
+  const kinds = supportedKinds.filter(kind => selection
+    ? selection.kinds.includes(kind)
+    : platformOptions.value.some(row => row.platform === platform && ['shared', kind].includes(row.kind))
+      || collections.value.some(row => row.kind === kind && row.mappings[platform]))
+  const links = new Map()
+  for (const kind of kinds) {
+    const link = platformCollectionLink(platform, kind)
+    if (link && !links.has(link.href)) links.set(link.href, { ...link, kind })
+  }
+  return { ...account, id: JSON.stringify([platform, alias]), label: account.remark || alias,
+    supportedKinds, kinds, links: [...links.values()] }
 }))
-const availablePlatforms = computed(() => eligiblePlatforms.value.filter(platform =>
-  groupAccounts.value.some(account => account.platform === platform.key)
-  && !configuredPlatforms.value.includes(platform.key),
+const accountRows = computed(() => groupCollectionAccounts.value.filter(account => account.kinds.length))
+const accountOrder = useListOrder(() => `collection-accounts:all:${selectedGroupId.value}`, accountRows, account => account.id)
+const orderedAccounts = accountOrder.items
+const availableAccounts = computed(() => groupCollectionAccounts.value.filter(account =>
+  account.supportedKinds.length && !account.kinds.length,
 ))
 const accountTableRows = computed(() => canManageSharedSettings.value
   ? [...orderedAccounts.value, { id: 'add-row', addRow: true }]
@@ -220,14 +241,16 @@ function platformLabel(key) {
   return catalog.value.find(platform => platform.key === key)?.label || key
 }
 
-function collectionLinkLabel(platform, menu) {
-  return `打开${platformLabel(platform)}合集列表${menu ? `（${menu}）` : ''}，在新标签页打开`
+function collectionLinkLabel(platform, { menu, kind }) {
+  return `打开${platformLabel(platform)}${platform === 'bilibili' ? kindLabels[kind] : ''}合集列表${menu ? `（${menu}）` : ''}，在新标签页打开`
 }
 
-function knownNames(platform) {
+function knownNames(platform, kind) {
+  const optionKind = platform === 'bilibili' ? kind : 'shared'
   return [...new Set([
-    ...(visibleOptions.value.find(row => row.platform === platform)?.names || []),
-    ...visibleCollections.value.map(row => row.mappings[platform]).filter(Boolean),
+    ...(platformOptions.value.find(row => row.platform === platform && row.kind === optionKind)?.names || []),
+    ...collections.value.filter(row => optionKind === 'shared' || row.kind === kind)
+      .map(row => row.mappings[platform]).filter(Boolean),
   ])]
 }
 
@@ -242,66 +265,71 @@ function cancelNameEdit() {
   if (!saving.value) nameDraft.value = null
 }
 
-function editPlatform(platform) {
-  platformDraft.value = {
-    kind: kind.value, platform, names: knownNames(platform).join('\n'),
-  }
+function editPlatform({ platform, kinds }) {
+  platformDraft.value = { platform, kinds }
+  selectPlatformKind(kinds[0])
   actionError.value = ''
   platformOpen.value = true
 }
 
-async function addRow() {
-  newRow.value = { id: 'new', kind: kind.value, name: '', mappings: {} }
-  await nextTick()
-  newRowInput.value?.focus()
+function selectPlatformKind(kind) {
+  const { platform } = platformDraft.value
+  Object.assign(platformDraft.value, { kind, names: knownNames(platform, kind).join('\n') })
+  actionError.value = ''
 }
 
-function cancelRow() {
-  if (!saving.value) newRow.value = null
+function addRow() {
+  newRow.value = { kind: 'video', name: '' }
+  actionError.value = ''
+  newCollectionOpen.value = true
 }
 
-async function submitRow(event) {
-  if (saving.value || event?.isComposing || event?.keyCode === 229) return
-  const { kind, name, mappings } = newRow.value
-  if (!name.trim()) {
-    ElMessage.warning('请填写本地合集名称')
-    newRowInput.value?.focus()
-    return
-  }
+async function submitRow() {
+  const { kind, name } = newRow.value
+  if (saving.value || !name.trim()) return
   saving.value = true
   try {
-    await saveRow({ kind, name, mappings })
-    newRow.value = null
+    await saveRow({ kind, name, mappings: {} })
+    newCollectionOpen.value = false
   } catch (cause) {
-    ElMessage.error(cause.response?.data?.error || '保存合集失败')
-  } finally {
-    saving.value = false
-    await nextTick()
-    newRowInput.value?.focus()
-  }
-}
-
-async function showPlatformPicker() {
-  platformPicker.value = { kind: kind.value, groupId: selectedGroupId.value }
-  await nextTick()
-  newPlatformSelect.value?.focus()
-}
-
-function cancelPlatform() {
-  if (!saving.value) platformPicker.value = null
-}
-
-async function addPlatform(platform) {
-  if (saving.value || !platform) return
-  saving.value = true
-  try {
-    await savePlatformOptions(platformPicker.value.kind, platform, [])
-    platformPicker.value = null
-  } catch (cause) {
-    ElMessage.error(cause.response?.data?.error || '关联平台失败')
+    actionError.value = cause.response?.data?.error || '保存合集失败'
   } finally {
     saving.value = false
   }
+}
+
+function showAccountPicker() {
+  accountDraft.value = { id: '', kinds: [], supportedKinds: [] }
+  actionError.value = ''
+  accountPickerOpen.value = true
+}
+
+function selectAccount(id) {
+  const account = availableAccounts.value.find(item => item.id === id)
+  if (!account) return
+  const { supportedKinds } = account
+  accountDraft.value = { id, supportedKinds, kinds: supportedKinds.length === 1 ? [...supportedKinds] : [] }
+}
+
+async function addAccount() {
+  const { id, kinds } = accountDraft.value
+  const account = availableAccounts.value.find(item => item.id === id)
+  if (saving.value || !account || !kinds.length) return
+  saving.value = true
+  actionError.value = ''
+  try {
+    await saveAccountKinds(account, kinds)
+    accountPickerOpen.value = false
+  } catch (cause) {
+    actionError.value = cause.response?.data?.error || '添加账号失败'
+  } finally {
+    saving.value = false
+  }
+}
+
+async function saveAccountKinds({ platform, alias }, kinds) {
+  const { data } = await axios.put(endpoint + '/accounts', { platform, alias, kinds }, config)
+  accountSelections.value = [...accountSelections.value.filter(row => row.platform !== platform || row.alias !== alias), data]
 }
 
 function closeDialog(done) {
@@ -360,13 +388,13 @@ async function savePlatform() {
 
 async function savePlatformOptions(kind, platform, names) {
   const { data } = await axios.put(`${endpoint}/platform-options/${kind}/${platform}`, { names }, config)
-  const index = platformOptions.value.findIndex(row => row.kind === kind && row.platform === platform)
+  const index = platformOptions.value.findIndex(row => row.kind === data.kind && row.platform === platform)
   if (index < 0) platformOptions.value.push(data)
   else platformOptions.value[index] = data
 }
 
 function editLink(row, platform) {
-  linkDraft.value = { id: row.id, rowName: row.name, platform, name: row.mappings[platform] || '' }
+  linkDraft.value = { id: row.id, kind: row.kind, rowName: row.name, platform, name: row.mappings[platform] || '' }
   actionError.value = ''
   linkOpen.value = true
 }
@@ -417,46 +445,46 @@ async function remove(row) {
   }
 }
 
-async function removePlatform(platform) {
-  const selectedKind = kind.value
+async function removeAccount(account) {
   try {
-    await ElMessageBox.confirm(`清除「${platformLabel(platform)}」在当前合集类型中的平台配置和关联？这会影响所有分组。`, '移除平台', {
-      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    await ElMessageBox.confirm(`从「内容合集」移除账号行「${account.label}」？`, '移除账号行', {
+      type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消',
     })
   } catch {
     return
   }
   saving.value = true
   try {
-    await axios.delete(`${endpoint}/platform-options/${selectedKind}/${platform}`, config)
-    platformOptions.value = platformOptions.value.filter(row => row.kind !== selectedKind || row.platform !== platform)
-    for (const row of collections.value) {
-      if (row.kind === selectedKind) delete row.mappings[platform]
-    }
+    await saveAccountKinds(account, [])
   } catch (cause) {
-    ElMessage.error(cause.response?.data?.error || '清除平台合集配置失败')
+    ElMessage.error(cause.response?.data?.error || '移除账号行失败')
   } finally {
     saving.value = false
   }
 }
 
-onMounted(async () => {
+onActivated(async () => {
+  loading.value = true
+  loadError.value = ''
   try {
-    const [platforms, saved, options, maintenance] = await Promise.all([
+    const [platforms, saved, options, maintenance, selections] = await Promise.all([
       axios.get(api + '/catalog'), axios.get(endpoint), axios.get(endpoint + '/platform-options'),
-      axios.get(api + '/account-maintenance'),
+      axios.get(api + '/account-maintenance'), axios.get(endpoint + '/accounts'),
     ])
     accounts.value = maintenance.data.accounts
     groups.value = [
       ...(maintenance.data.allow_ungrouped === false ? [] : [{ id: 0, name: '未分组' }]),
       ...maintenance.data.groups,
     ]
-    selectedGroupId.value = orderedGroups.value.find(group =>
-      accounts.value.some(account => account.group_id === group.id),
-    )?.id ?? orderedGroups.value[0]?.id
+    if (!orderedGroups.value.some(group => group.id === selectedGroupId.value)) {
+      selectedGroupId.value = orderedGroups.value.find(group =>
+        accounts.value.some(account => account.group_id === group.id),
+      )?.id ?? orderedGroups.value[0]?.id
+    }
     catalog.value = platforms.data
     collections.value = saved.data
     platformOptions.value = options.data
+    accountSelections.value = selections.data
   } catch (cause) {
     loadError.value = cause.response?.data?.error || '加载合集失败'
   } finally {
@@ -467,7 +495,6 @@ onMounted(async () => {
 
 <style scoped>
 .collection-workspace { max-width: 1540px; margin: 0 auto; color: #182433; }
-.collection-workspace.embedded { max-width: none; }
 .collection-panel { padding: 16px; border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
 .collection-account { display: grid; line-height: 1.4; }
 .collection-account small { color: var(--el-text-color-secondary); }
@@ -476,16 +503,13 @@ onMounted(async () => {
 .collection-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #337ecc; font: inherit; cursor: pointer; }
 .collection-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .collection-icon:disabled { cursor: not-allowed; opacity: .45; }
-.collection-edit:hover:not(:disabled) { background: #d9ecff; }
+.collection-edit:hover:not(:disabled), .collection-link:hover { background: #d9ecff; }
 .collection-remove { color: #b23b3b; font-size: 17px; }
 .collection-remove:hover:not(:disabled) { background: #fef0f0; }
 .collection-name .collection-icon { width: 26px; height: 26px; opacity: 0; pointer-events: none; }
 .collection-name:hover .collection-icon, .collection-name:focus-within .collection-icon { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .collection-name .collection-icon { opacity: 1; pointer-events: auto; } }
 .dialog-actions { display: flex; justify-content: flex-end; }
-.platform-collection-links { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 12px; }
-.platform-collection-link { display: inline-flex; align-items: center; gap: 4px; color: var(--el-color-primary-dark-2); }
-.platform-collection-link:hover { text-decoration: underline; }
 .unlinked-collection { color: #66758a; }
 .dialog-actions { margin: 16px 0 0; }
 </style>

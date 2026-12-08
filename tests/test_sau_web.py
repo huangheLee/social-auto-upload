@@ -1211,6 +1211,67 @@ class WebWorkspaceTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("分组已变化", response.get_json()["error"])
 
+    def test_collection_account_types_follow_platform_support_and_removal_keeps_configuration(self):
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            cookies = Path(directory) / "cookies"
+            cookies.mkdir()
+            for platform in ("tencent", "wechat", "bilibili"):
+                (cookies / f"{platform}_creator.json").touch()
+            endpoint = "/web/collections/accounts"
+
+            def save(platform, kinds):
+                return self.client.put(endpoint, json={"platform": platform, "alias": "creator", "kinds": kinds},
+                                       headers=self.headers)
+
+            self.assertEqual(save("tencent", ["note"]).status_code, 400)
+            self.assertEqual(save("wechat", ["video"]).status_code, 400)
+            self.assertEqual(save("tencent", ["video"]).status_code, 200)
+            self.assertEqual(save("wechat", ["note"]).status_code, 200)
+            self.assertEqual(save("bilibili", ["video", "note"]).status_code, 200)
+            options = "/web/collections/platform-options"
+            response = self.client.put(options + "/video/tencent", json={"names": ["合集"]}, headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(save("tencent", []).status_code, 200)
+            self.assertTrue((cookies / "tencent_creator.json").is_file())
+            self.assertEqual(self.client.get(options).get_json(),
+                             [{"kind": "shared", "platform": "tencent", "names": ["合集"]}])
+            self.assertEqual({row["platform"]: row["kinds"] for row in self.client.get(endpoint).get_json()}, {
+                "tencent": [], "wechat": ["note"], "bilibili": ["video", "note"],
+            })
+
+    def test_platform_collection_options_share_legacy_names_except_bilibili(self):
+        from sau_collections import collection_database
+
+        with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
+            with collection_database(Path(directory)) as connection:
+                connection.executemany("INSERT INTO collection_platform_options VALUES (?, ?, ?)", [
+                    ("video", "xiaohongshu", json.dumps(["视频合集", "重复合集"])),
+                    ("note", "xiaohongshu", json.dumps(["图文合集", "重复合集"])),
+                    ("video", "bilibili", json.dumps(["B站视频"])),
+                    ("note", "bilibili", json.dumps(["B站图文"])),
+                ])
+            endpoint = "/web/collections/platform-options"
+
+            def options():
+                return {(row["kind"], row["platform"]): row["names"]
+                        for row in self.client.get(endpoint).get_json()}
+
+            self.assertEqual(options()[("shared", "xiaohongshu")], ["视频合集", "重复合集", "图文合集"])
+            response = self.client.put(endpoint + "/note/xiaohongshu", json={"names": ["共用合集"]},
+                                       headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(options()[("shared", "xiaohongshu")], ["共用合集"])
+            for kind in ("video", "note"):
+                response = self.client.post("/web/collections", json={
+                    "kind": kind, "name": "专题", "mappings": {"xiaohongshu": "共用合集", "bilibili": kind},
+                }, headers=self.headers)
+                self.assertEqual(response.status_code, 201)
+            self.assertEqual(self.client.delete(endpoint + "/video/xiaohongshu", headers=self.headers).status_code, 200)
+            self.assertEqual(self.client.delete(endpoint + "/note/bilibili", headers=self.headers).status_code, 200)
+            self.assertEqual(options(), {("video", "bilibili"): ["B站视频"]})
+            mappings = {row["kind"]: row["mappings"] for row in self.client.get("/web/collections").get_json()}
+            self.assertEqual(mappings, {"video": {"bilibili": "video"}, "note": {}})
+
     def test_local_collection_mapping_is_resolved_per_platform_before_queueing(self):
         endpoint = "/web/collections"
         with TemporaryDirectory() as directory, patch("sau_web.BASE_DIR", Path(directory)):
@@ -1227,7 +1288,7 @@ class WebWorkspaceTests(unittest.TestCase):
             self.assertEqual(self.client.put(options + "/video/douyin", json={"names": [" 抖音更新 ", "抖音更新"]},
                                              headers=self.headers).status_code, 200)
             self.assertEqual(self.client.get(options).get_json(),
-                             [{"kind": "video", "platform": "douyin", "names": ["抖音更新"]}])
+                             [{"kind": "shared", "platform": "douyin", "names": ["抖音更新"]}])
             saved = self.client.post(endpoint, json=video, headers=self.headers)
             self.assertEqual(saved.status_code, 201)
             collection_id = saved.get_json()["id"]

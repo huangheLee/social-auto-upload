@@ -28,6 +28,14 @@ def collection_database(base):
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS collection_accounts (
+                platform TEXT NOT NULL,
+                alias TEXT NOT NULL,
+                kinds TEXT NOT NULL,
+                PRIMARY KEY (platform, alias)
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS author_declaration_mappings (
                 unified_value TEXT PRIMARY KEY,
                 mappings TEXT NOT NULL
@@ -44,3 +52,7 @@ def collection_database(base):
 
 def collection_record(row):
     return {**dict(row), "mappings": json.loads(row["mappings"])}
+
+
+def platform_collection_kind(kind, platform):
+    return kind if platform == "bilibili" else "shared"

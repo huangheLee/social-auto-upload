@@ -396,7 +396,10 @@ const selectedCollection = computed(() => collections.value.find(item => item.id
 const mappedPlatforms = computed(() => platforms.value.filter(key => selectedCollection.value?.mappings[key]))
 const collectionSummary = computed(() => platforms.value.map(key => {
   const name = selectedCollection.value?.mappings[key]
-  return `${platformLabel(key)}：${name || '未关联'}`
+  const autoCollection = options.value.find(item => item.key === key)?.video.fields
+    .some(field => ['collection', 'playlist'].includes(field.key))
+  const collection = name && !autoCollection ? `${name}（发布后手动归集）` : name || '未关联'
+  return `${platformLabel(key)}：${collection}`
 }).join('；'))
 const allAdvancedPlatformSettings = computed(() => options.value.filter(item => platforms.value.includes(item.key)).map(item => ({
   ...item, fields: item.video.fields.filter(field => ['schedule', 'tid', 'tags'].includes(field.key)),

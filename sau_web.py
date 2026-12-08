@@ -28,7 +28,7 @@ from werkzeug.exceptions import Forbidden
 
 from conf import BASE_DIR
 from sau_cli import build_parser
-from sau_collections import collection_database, collection_record
+from sau_collections import collection_database, collection_record, platform_collection_kind
 from sau_accounts import (
     CHECK_INTERVAL, LOGIN_GROUP_ENV, account_database, account_group_id, group_folder_names, grouped_cookie_path,
     record_check, record_login, record_login_in_alias_group, resolve_cookie_path, set_cookie_group,
@@ -180,6 +180,7 @@ def enforce_member_endpoints():
     permissions = {
         "list_collections": ("/collections", "/publish-video", "/platform-settings"),
         "list_collection_platform_options": ("/collections", "/platform-settings", "/publish-video"),
+        "list_collection_accounts": ("/collections",),
         "list_author_declaration_mappings": ("/platform-settings", "/author-declarations", "/publish-video", "/publish-note"),
         "list_video_author_declaration_status": ("/author-declarations", "/publish-video"),
         "update_video_author_declaration_status": ("/author-declarations",),
@@ -264,7 +265,8 @@ def collection_platforms(kind):
     return {
         key for key, group in commands.items()
         if "upload-video" in group.choices
-        and any(field.dest in {"collection", "playlist"} for field in fields(group.choices["upload-video"]))
+        and (key in {"bilibili", "xiaohongshu"}
+             or any(field.dest in {"collection", "playlist"} for field in fields(group.choices["upload-video"])))
     }
 
 
@@ -360,10 +362,54 @@ def list_collections():
 @web.get("/collections/platform-options")
 def list_collection_platform_options():
     with collection_database(BASE_DIR) as connection:
+        options = {}
+        for row in connection.execute("SELECT * FROM collection_platform_options ORDER BY rowid"):
+            platform = row["platform"]
+            kind = platform_collection_kind(row["kind"], platform)
+            options.setdefault((kind, platform), {}).update(dict.fromkeys(json.loads(row["names"])))
         return jsonify([
-            {"kind": row["kind"], "platform": row["platform"], "names": json.loads(row["names"])}
-            for row in connection.execute("SELECT * FROM collection_platform_options ORDER BY rowid")
+            {"kind": kind, "platform": platform, "names": list(names)}
+            for (kind, platform), names in options.items()
         ])
+
+
+@web.get("/collections/accounts")
+def list_collection_accounts():
+    member = workspace_member()
+    groups = None
+    if member is not None:
+        with account_database(BASE_DIR) as connection:
+            groups = {(row["platform"], row["alias"]): row["group_id"] or 0
+                      for row in connection.execute("SELECT platform, alias, group_id FROM accounts")}
+    with collection_database(BASE_DIR) as connection:
+        return jsonify([
+            {"platform": row["platform"], "alias": row["alias"], "kinds": json.loads(row["kinds"])}
+            for row in connection.execute("SELECT platform, alias, kinds FROM collection_accounts")
+            if groups is None or groups.get((row["platform"], row["alias"]), 0) in member["group_ids"]
+        ])
+
+
+@web.put("/collections/accounts")
+def save_collection_account():
+    if request.headers.get("X-SAU-Web") != "1":
+        abort(403)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="请选择已有账号和该平台支持的合集类型"), 400
+    platform, alias, kinds = body.get("platform"), body.get("alias"), body.get("kinds")
+    if (not isinstance(platform, str) or platform not in command_catalog()[1]
+            or not isinstance(alias, str) or not account_name(alias)
+            or not isinstance(kinds, list) or len(kinds) > 2
+            or any(kind not in ("video", "note") or platform not in collection_platforms(kind) for kind in kinds)
+            or alias not in account_aliases(platform)):
+        return jsonify(error="请选择已有账号和该平台支持的合集类型"), 400
+    kinds = list(dict.fromkeys(kinds))
+    with collection_database(BASE_DIR) as connection:
+        connection.execute("""
+            INSERT INTO collection_accounts (platform, alias, kinds) VALUES (?, ?, ?)
+            ON CONFLICT (platform, alias) DO UPDATE SET kinds = excluded.kinds
+        """, (platform, alias, json.dumps(kinds)))
+    return jsonify(platform=platform, alias=alias, kinds=kinds)
 
 
 @web.get("/author-declaration-mappings")
@@ -467,12 +513,18 @@ def save_collection_platform_options(kind, platform):
     ):
         return jsonify(error="平台合集名称需为 1–200 个字符"), 400
     names = list(dict.fromkeys(name.strip() for name in names))
+    option_kind = platform_collection_kind(kind, platform)
     with collection_database(BASE_DIR) as connection:
+        if option_kind == "shared":
+            connection.execute(
+                "DELETE FROM collection_platform_options WHERE platform = ? AND kind <> ?",
+                (platform, option_kind),
+            )
         connection.execute("""
             INSERT INTO collection_platform_options (kind, platform, names) VALUES (?, ?, ?)
             ON CONFLICT (kind, platform) DO UPDATE SET names = excluded.names
-        """, (kind, platform, json.dumps(names, ensure_ascii=False)))
-    return jsonify(kind=kind, platform=platform, names=names)
+        """, (option_kind, platform, json.dumps(names, ensure_ascii=False)))
+    return jsonify(kind=option_kind, platform=platform, names=names)
 
 
 @web.delete("/collections/platform-options/<kind>/<platform>")
@@ -482,8 +534,13 @@ def delete_collection_platform_options(kind, platform):
     if kind not in ("video", "note") or platform not in collection_platforms(kind):
         return jsonify(error="请选择支持的平台"), 400
     with collection_database(BASE_DIR) as connection:
-        connection.execute("DELETE FROM collection_platform_options WHERE kind = ? AND platform = ?", (kind, platform))
-        for row in connection.execute("SELECT * FROM collections WHERE kind = ?", (kind,)).fetchall():
+        if platform_collection_kind(kind, platform) == "shared":
+            connection.execute("DELETE FROM collection_platform_options WHERE platform = ?", (platform,))
+            rows = connection.execute("SELECT * FROM collections").fetchall()
+        else:
+            connection.execute("DELETE FROM collection_platform_options WHERE kind = ? AND platform = ?", (kind, platform))
+            rows = connection.execute("SELECT * FROM collections WHERE kind = ?", (kind,)).fetchall()
+        for row in rows:
             mappings = collection_record(row)["mappings"]
             if platform in mappings:
                 del mappings[platform]
@@ -574,6 +631,7 @@ def no_cache(response):
 @web.get("/catalog")
 def catalog():
     _, platforms = command_catalog()
+    collection_support = {kind: collection_platforms(kind) for kind in ("video", "note")}
     rules = stored_publish_rules()
     preferences = video_platform_preferences(platforms)
     wechat_source = preferences["wechat"]["source_declaration"]
@@ -584,6 +642,7 @@ def catalog():
         {
             "key": platform, "label": PLATFORM_NAMES.get(platform, platform),
             "enabled": preferences[platform]["enabled"] == "yes",
+            "collectionKinds": [kind for kind, supported in collection_support.items() if platform in supported],
             "actions": [
                 {
                     "key": key, "label": ACTION_NAMES.get(key, key),

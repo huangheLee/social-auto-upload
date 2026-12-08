@@ -232,7 +232,7 @@ onActivated(async () => {
     const results = await Promise.all(requests)
     if (props.kind !== 'declarations') {
       collections.value = results[0].data.filter(row => row.kind === props.kind)
-      collectionOptions.value = results[1].data.filter(row => row.kind === props.kind)
+      collectionOptions.value = results[1].data.filter(row => row.kind === props.kind || row.kind === 'shared')
     }
     if (hasAuthorMappings) {
       const resultIndex = props.kind === 'declarations' ? 0 : results.length - 1
