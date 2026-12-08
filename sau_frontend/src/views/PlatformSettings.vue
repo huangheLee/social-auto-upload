@@ -30,6 +30,9 @@
               <span v-else-if="field.key === 'publication_requirement'">
                 {{ publicationRequirements[row.key] || '—' }}
               </span>
+              <span v-else-if="field.key === 'collection_type'">
+                {{ row.settings.enabled === 'yes' ? (collectionTypes[row.key] || '无') : '无' }}
+              </span>
               <el-tooltip v-else :content="settingTooltip(field.key, row.settings[field.key])" placement="top"
                 :disabled="!settingTooltip(field.key, row.settings[field.key])">
                 <PlatformSettingCell :value="displayedSetting(row, field.key)" :label="`${row.label} ${field.label}`"
@@ -83,6 +86,10 @@ const multiDeviceTooltip = '在外部浏览器登录账号，将导致账号认�
 const confirmationTooltip = '发布最后一步需要人工确认'
 const loginVerificationTooltip = '登录操作需要多次验证，请保持耐心'
 const publicationRequirements = { kuaishou: '实名认证', bilibili: '答题转正' }
+const collectionTypes = {
+  douyin: '两者共用', kuaishou: '两者共用', xiaohongshu: '两者共用',
+  bilibili: '两者独立', tencent: '仅视频', wechat: '仅图文',
+}
 const mutedSettingValues = {
   allow_download: ['no'], originality: ['no', 'none'], admin_confirmation: ['no'],
   login_identity_verification: ['no'],
@@ -91,11 +98,12 @@ const mutedSettingValues = {
 const highlightedSettingValues = {
   admin_confirmation: ['yes'], login_identity_verification: ['yes'], multi_device_online: ['no'],
 }
-const columnWidths = { platform: 140, publication_requirement: 140, login_identity_verification: 145, source_declaration: 145,
+const columnWidths = { platform: 140, publication_requirement: 140, enabled: 88, login_identity_verification: 145, source_declaration: 145,
   multi_device_online: 150, cover_aspect_ratio: 145 }
 const columns = computed(() => [
   { key: 'platform', label: '平台' },
   { key: 'publication_requirement', label: '发布要求' },
+  { key: 'collection_type', label: '合集类型' },
   ...fields.value.filter(field => field.key !== 'source_declaration' && field.key !== 'cover_aspect_ratio')
     .map(field => field.key === 'author_declaration' ? { ...field, label: '创作声明' } : field),
 ])
