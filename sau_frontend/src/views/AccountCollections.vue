@@ -1,18 +1,23 @@
 <template>
   <main class="collection-workspace">
-    <el-tabs v-if="orderedGroups.length" v-model="selectedGroupId" aria-label="账号分组">
-      <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
-    </el-tabs>
+    <header class="collection-page-header">
+      <el-tabs v-if="orderedGroups.length" v-model="selectedGroupId" class="collection-groups" aria-label="账号分组">
+        <el-tab-pane v-for="group in orderedGroups" :key="group.id" :label="group.name" :name="group.id" />
+      </el-tabs>
+      <p v-if="!loading && !loadError" class="collection-counts">
+        {{ orderedAccounts.length }} 个账号<span aria-hidden="true">·</span>{{ visibleCollections.length }} 个合集
+      </p>
+    </header>
 
-    <section ref="collectionPanel" class="collection-panel" v-loading="loading">
+    <section ref="collectionPanel" class="collection-panel" v-loading="loading" aria-label="合集关联">
       <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
       <el-table :key="`${selectedGroupId}:${visibleCollections.map(item => item.id).join(',')}`"
-        :data="accountTableRows" :fit="false" row-key="id" empty-text="暂无可关联的账号或平台">
-        <el-table-column label="账号" :width="accountColumnWidth" :resizable="false" fixed="left">
+        :data="accountTableRows" :fit="false" row-key="id" :row-class-name="({ row }) => row.addRow ? 'collection-add-row' : ''"
+        :empty-text="selectedGroupId === undefined ? '暂无账号分组' : '当前分组暂无已添加的账号'">
+        <el-table-column label="账号" :width="accountColumnWidth" :resizable="false"
+          :fixed="panelWidth >= 460 ? 'left' : false">
           <template #default="{ row: account }">
-            <div v-if="account.addRow" class="collection-name">
-              <AddRowButton label="添加账号" :disabled="unavailable" @click="showAccountPicker" />
-            </div>
+            <AddRowButton v-if="account.addRow" label="添加账号" :disabled="unavailable" @click="showAccountPicker" />
             <div v-else class="collection-name">
               <OrderHandle v-if="orderedAccounts.length > 1" :label="`拖动排序账号 ${account.label}`"
                 :data-order-key="account.id" @dragstart="accountOrder.start($event, account.id, 'row')"
@@ -39,7 +44,9 @@
         </el-table-column>
         <el-table-column label="类型" :width="typeColumnWidth" :resizable="false">
           <template #default="{ row: account }">
-            <span v-if="!account.addRow">{{ account.kinds.map(kind => kindLabels[kind]).join('、') }}</span>
+            <span v-if="!account.addRow" class="collection-kinds">
+              <span v-for="kind in account.kinds" :key="kind" class="collection-kind" :class="`is-${kind}`">{{ kindLabels[kind] }}</span>
+            </span>
           </template>
         </el-table-column>
         <el-table-column v-for="item in visibleCollections" :key="item.id"
@@ -49,25 +56,27 @@
               :ref="element => { nameInput = element }" v-model="nameDraft.name"
               aria-label="修改本地合集名称" maxlength="80" :disabled="saving"
               @keydown.enter="saveName(item, $event)" @keydown.esc="cancelNameEdit" />
-            <div v-else class="collection-name">
+            <div v-else class="collection-name collection-heading">
               <OrderHandle v-if="visibleCollections.length > 1" :label="`拖动排序合集 ${item.name}`"
                 :data-order-key="item.id" @dragstart="collectionOrder.start($event, item.id, 'column')"
                 @dragend="collectionOrder.end" @keydown="collectionOrder.keyboard($event, item.id, true)" />
               <div class="collection-account">
                 <span class="collection-text" :title="item.name">{{ item.name }}</span>
-                <small>{{ kindLabels[item.kind] }}</small>
+                <small class="collection-kind" :class="`is-${item.kind}`">{{ kindLabels[item.kind] }}</small>
               </div>
-              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${item.name}`"
-                title="修改合集名称" :disabled="unavailable" @click="editName(item)">
-                <el-icon><EditPen /></el-icon>
-              </button>
-              <button v-if="canManageSharedSettings" type="button" class="collection-icon collection-remove" :aria-label="`删除合集 ${item.name}`"
-                title="删除合集" :disabled="unavailable" @click="remove(item)">×</button>
+              <div v-if="canManageSharedSettings" class="collection-heading-actions">
+                <button type="button" class="collection-icon collection-edit" :aria-label="`修改合集名称 ${item.name}`"
+                  title="修改合集名称" :disabled="unavailable" @click="editName(item)">
+                  <el-icon><EditPen /></el-icon>
+                </button>
+                <button type="button" class="collection-icon collection-remove" :aria-label="`删除合集 ${item.name}`"
+                  title="删除合集" :disabled="unavailable" @click="remove(item)">×</button>
+              </div>
             </div>
           </template>
           <template #default="{ row: account }">
             <div v-if="account.kinds?.includes(item.kind)" class="collection-name">
-              <span class="collection-text" :class="{ 'unlinked-collection': !item.mappings[account.platform] }"
+              <span class="collection-text" :class="item.mappings[account.platform] ? 'linked-collection' : 'unlinked-collection'"
                 :title="item.mappings[account.platform]">
                 {{ item.mappings[account.platform] || '未关联' }}
               </span>
@@ -77,10 +86,11 @@
                 <el-icon><EditPen /></el-icon>
               </button>
             </div>
-            <span v-else-if="!account.addRow" class="unlinked-collection">—</span>
+            <span v-else-if="!account.addRow" class="unlinked-collection" aria-label="该账号未启用此合集类型">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="addColumnWidth" :resizable="false">
+        <el-table-column v-if="canManageSharedSettings" key="new-collection" :width="addColumnWidth" :resizable="false"
+          :fixed="panelWidth >= 460 ? 'right' : false">
           <template #header>
             <AddRowButton label="添加合集" :disabled="unavailable" @click="addRow" />
           </template>
@@ -223,9 +233,9 @@ const collectionOrder = useListOrder('collections:all', collections, row => row.
 const visibleCollections = collectionOrder.items
 const collectionPanel = ref(null)
 const panelWidth = ref(0)
-const typeColumnWidth = 96
+const typeColumnWidth = 112
 const addColumnWidth = 56
-const accountColumnWidth = computed(() => Math.max(180, Math.min(260, Math.floor(panelWidth.value * 0.24))))
+const accountColumnWidth = computed(() => Math.max(192, Math.min(264, Math.floor(panelWidth.value * 0.24))))
 const collectionColumnWidth = computed(() => {
   const reservedWidth = accountColumnWidth.value + typeColumnWidth + (canManageSharedSettings.value ? addColumnWidth : 0)
   const availablePerCollection = (panelWidth.value - reservedWidth) / Math.max(1, visibleCollections.value.length)
@@ -521,13 +531,93 @@ onActivated(async () => {
 </script>
 
 <style scoped>
-.collection-workspace { max-width: 1540px; margin: 0 auto; color: #182433; }
-.collection-panel { padding: 16px; border: 1px solid #e0e7ed; border-radius: 12px; background: #fff; }
-.collection-account { display: grid; min-width: 0; line-height: 1.4; }
-.collection-account small { color: var(--el-text-color-secondary); }
-.collection-name { display: flex; align-items: center; gap: 4px; max-width: 100%; }
+.collection-workspace {
+  --collection-ink: #1d2939;
+  --collection-muted: #56677a;
+  --collection-border: #e2e9f1;
+  --collection-header: #f4f7fb;
+  max-width: 1540px;
+  min-width: 0;
+  margin: 0 auto;
+  color: var(--collection-ink);
+}
+.collection-page-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 14px; }
+.collection-counts { margin: 0 0 0 auto; color: var(--collection-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.collection-counts span { margin-inline: 8px; }
+.collection-groups { flex: 1 1 280px; min-width: 0; }
+.collection-groups :deep(.el-tabs__header) { margin: 0; }
+.collection-groups :deep(.el-tabs__nav-wrap::after),
+.collection-groups :deep(.el-tabs__active-bar) { display: none; }
+.collection-groups :deep(.el-tabs__nav) { gap: 6px; }
+.collection-groups :deep(.el-tabs__nav .el-tabs__item) {
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding-inline: 14px;
+  color: var(--collection-muted);
+  font-size: 13px;
+}
+.collection-groups :deep(.el-tabs__item:hover) { background: #f0f5fb; }
+.collection-groups :deep(.el-tabs__item.is-active) { border-color: #cfe0f5; background: #eaf3fe; color: #174d87; font-weight: 600; }
+.collection-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--collection-border);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 8px #172b4d09;
+}
+.collection-panel > :deep(.el-alert) { border-radius: 0; }
+.collection-panel :deep(.el-table) {
+  --el-table-border-color: var(--collection-border);
+  --el-table-header-bg-color: var(--collection-header);
+  --el-table-header-text-color: var(--collection-ink);
+  --el-table-text-color: var(--collection-ink);
+  --el-table-row-hover-bg-color: #f4f8fe;
+}
+.collection-panel :deep(.el-table__header-wrapper) { background: var(--collection-header); }
+.collection-panel :deep(th.el-table__cell) { padding-block: 12px; }
+.collection-panel :deep(td.el-table__cell) { padding-block: 11px; }
+.collection-panel :deep(.cell) { padding-inline: 12px; }
+.collection-panel :deep(.collection-add-row td) { background: #fafcff; border-bottom: 0; }
+.collection-panel :deep(.el-table__empty-text) { color: var(--collection-muted); line-height: 1.5; }
+.collection-account { display: grid; min-width: 0; align-items: start; gap: 4px; line-height: 1.4; }
+.collection-account > .collection-text { font-weight: 600; }
+.collection-account small { color: var(--collection-muted); font-size: 12px; }
+.collection-kinds { display: flex; flex-wrap: wrap; gap: 4px; }
+.collection-kind {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 19px;
+  white-space: nowrap;
+}
+.collection-kind.is-video { background: #e8f2ff; color: #245b94; }
+.collection-kind.is-note { background: #eeeafb; color: #5b4492; }
+.collection-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.collection-heading { position: relative; }
+.collection-heading-actions {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 2px;
+  border-radius: 5px;
+  background: var(--collection-header);
+  opacity: 0;
+  pointer-events: none;
+}
+.collection-heading:hover .collection-heading-actions,
+.collection-heading:focus-within .collection-heading-actions { opacity: 1; }
 .collection-name span { overflow-wrap: anywhere; }
 .collection-text { display: -webkit-box; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.linked-collection { font-weight: 500; }
+.unlinked-collection { color: var(--collection-muted); font-size: 12px; }
 .collection-icon { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #337ecc; font: inherit; cursor: pointer; }
 .collection-icon:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .collection-icon:disabled { cursor: not-allowed; opacity: .45; }
@@ -536,8 +626,9 @@ onActivated(async () => {
 .collection-remove:hover:not(:disabled) { background: #fef0f0; }
 .collection-name .collection-icon { width: 26px; height: 26px; opacity: 0; pointer-events: none; }
 .collection-name:hover .collection-icon, .collection-name:focus-within .collection-icon { opacity: 1; pointer-events: auto; }
-@media (hover: none) { .collection-name .collection-icon { opacity: 1; pointer-events: auto; } }
-.dialog-actions { display: flex; justify-content: flex-end; }
-.unlinked-collection { color: #66758a; }
-.dialog-actions { margin: 16px 0 0; }
+@media (hover: none) {
+  .collection-name .collection-icon { opacity: 1; pointer-events: auto; }
+  .collection-heading-actions { position: static; transform: none; opacity: 1; }
+}
+.dialog-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
 </style>
